@@ -44,6 +44,10 @@ export type TaskLinkKind = (typeof TASK_LINK_KINDS)[number]
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/
 
 /** The space segment that stands for the caller's own personal tasks, in place of a project id. */
+/** Longest task description, whether written whole or grown by `appendToDescription`. */
+export const TASK_DESCRIPTION_MAX = 50_000
+export const TASK_DESCRIPTION_TOO_LONG = `Description must be ${TASK_DESCRIPTION_MAX} characters or fewer`
+
 export const PERSONAL_SPACE = 'personal'
 
 /** Personal tasks show as `ME-12`; no project may use this key, so `ME-n` always means the caller's own task. */

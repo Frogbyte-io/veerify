@@ -1,5 +1,5 @@
 {
-  "id": "ebe18af4-8cd5-44c9-916a-e8425220a629",
+  "id": "9bb34d4f-67b5-40fc-a622-d92d16e7bf08",
   "prevId": "d34d750e-5889-473b-9904-ea6b219f5e96",
   "version": "7",
   "dialect": "postgresql",
@@ -5896,22 +5896,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "conversation_snooze_due_idx": {
-          "name": "conversation_snooze_due_idx",
-          "columns": [
-            {
-              "expression": "snoozed_until",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"conversation\".\"status\" = 'snoozed' and \"conversation\".\"snoozed_until\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -20363,6 +20347,14 @@
         "github_repo_connection_direction_check": {
           "name": "github_repo_connection_direction_check",
           "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"
+        },
+        "github_repo_connection_default_type_check": {
+          "name": "github_repo_connection_default_type_check",
+          "value": "\"github_repo_connection\".\"default_type\" is null or \"github_repo_connection\".\"default_type\" in ('bug','story','task')"
+        },
+        "github_repo_connection_default_priority_check": {
+          "name": "github_repo_connection_default_priority_check",
+          "value": "\"github_repo_connection\".\"default_priority\" is null or \"github_repo_connection\".\"default_priority\" in ('none','low','medium','high','urgent')"
         }
       },
       "isRLSEnabled": false

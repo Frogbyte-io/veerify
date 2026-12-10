@@ -19349,6 +19349,35 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/github-account": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Whether to ask the caller to connect GitHub",
+      "description": "For the Tasks page's \"Connect GitHub\" prompt: whether GitHub sign-in is available on this server, whether the caller has a GitHub account connected, and how many repositories are connected to Tasks in the projects of the active workspace they can open (Tasks on). Issues assigned to someone on GitHub reach their tasks only once their GitHub account is connected. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskGithubAccount",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ available, linked, connectedRepositories }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/tasks/images/{imageId}": {
     "get": {
       "tags": [
@@ -20273,7 +20302,7 @@ export const openapiPaths = {
                 "appendToDescription": {
                   "type": "string",
                   "maxLength": 2000,
-                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                  "description": "A line added at the end of the description as it is when the write runs (not with description); 400 when the result would exceed 50000 characters"
                 },
                 "expectAssigned": {
                   "type": "string",
@@ -23093,7 +23122,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Import picked GitHub issues as tasks",
-      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the key when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the task's key and projectId when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "importTaskGithubIssues",
       "security": [
         {
@@ -23143,7 +23172,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "results[] ({ number, outcome, task? })"
+          "description": "results[] ({ number, outcome, task? }); task is { id, key } for imported and { key, projectId } (or null) for already_linked"
         },
         "400": {
           "description": "Validation failed"

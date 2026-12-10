@@ -37,7 +37,7 @@ import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
 import { queueLabelPush } from '~/server/services/github/labels'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
-import { lockAccessSnapshot, roleIn } from './access-lock'
+import { lockAccessSnapshot, lockProjectParents, roleIn } from './access-lock'
 import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
@@ -52,6 +52,8 @@ import {
   PERSONAL_SPACE,
   PERSONAL_TASK_KEY,
   positionBetween,
+  TASK_DESCRIPTION_MAX,
+  TASK_DESCRIPTION_TOO_LONG,
   TASK_STATUSES,
   type TaskPriority,
   type TaskStatus,
@@ -243,14 +245,19 @@ async function assertAssignable(projectId: string, assigneeIds: string[] | undef
   }
 }
 
-/** A conversation to link must still exist; held (`for share`) until the task is stored. */
-async function assertLiveConversation(tx: Tx, conversationId: string | undefined) {
+/**
+ * A conversation to link must still exist (in `projectId`, for a project task); held (`for share`) until the task is
+ * stored. A project task locks the project's parents first (`lockProjectParents`), so this never waits on a
+ * project deletion that is itself waiting on the conversation.
+ */
+async function assertLiveConversation(tx: Tx, conversationId: string | undefined, projectId: string | null = null) {
   if (!conversationId) return
   const [row] = await tx
-    .select({ id: conversation.id })
+    .select({ id: conversation.id, projectId: conversation.projectId })
     .from(conversation)
     .where(and(eq(conversation.id, conversationId), isNull(conversation.deletedAt)))
     .for('share')
+  if (row && projectId && row.projectId !== projectId) badRequest('This conversation belongs to another project')
   if (!row) {
     throw createError({
       statusCode: 404,
@@ -408,11 +415,15 @@ export async function createTaskDetailed(
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
-    // First after the task lock: the guard locks the project before any row of it (a project deletion's order).
+    // Parents before the conversation (the connection guard locks it), as a workspace or project deletion locks them
+    // before cascading into its conversations; otherwise holding the conversation while the insert waits for the
+    // project can deadlock.
+    if (input.inboxConversationId) await lockProjectParents(tx, project.id)
+    // Then the guard, before any other row of the project (a project deletion's order).
     await options.guard?.(tx)
     settings ??= await ensureTaskSettings(project, tx)
     await assertProjectEpic(tx, project.id, input.epicId)
-    await assertLiveConversation(tx, input.inboxConversationId)
+    await assertLiveConversation(tx, input.inboxConversationId, project.id)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
@@ -641,6 +652,8 @@ export async function updateTask(
       fields.description = base
         ? `${base}${base.endsWith('\n') ? '' : '\n'}${appendToDescription}`
         : appendToDescription
+      // The same bound as a whole description, so appends cannot grow it past what an edit accepts.
+      if (fields.description.length > TASK_DESCRIPTION_MAX) badRequest(TASK_DESCRIPTION_TOO_LONG)
     }
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,

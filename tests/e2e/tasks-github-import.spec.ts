@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { eq } from 'drizzle-orm'
 import { project } from '../../server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, taskGithubIssue } from '../../server/database/schema/github'
-import { task } from '../../server/database/schema/tasks'
+import { task, taskProjectSettings } from '../../server/database/schema/tasks'
 import { db } from './helpers/db'
 import {
   createFakeIssueStore,
@@ -177,6 +177,30 @@ test('repository settings: one-way warns what is not sent back, and the defaults
   await expect(row.getByTestId('task-github-repo-summary')).toHaveText('Two-way · no automatic import')
 })
 
+test('the Tasks page asks someone without GitHub to connect it, until they dismiss it', async ({ page }) => {
+  await setup(page)
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  const banner = page.getByTestId('tasks-github-connect')
+  await expect(banner).toContainText('Connect GitHub to see your GitHub assignments in My tasks', {
+    timeout: 30_000,
+  })
+  await expect(banner.getByTestId('tasks-github-connect-scope')).toHaveText(
+    'Covers issues in the 1 GitHub repository connected to your Veerify projects.'
+  )
+  await banner.getByTestId('tasks-github-connect-help').click()
+  await expect(page.getByTestId('tasks-github-connect-help-content')).toContainText(
+    'Issues in other repositories are not included.'
+  )
+  await page.keyboard.press('Escape')
+  await expect(banner.getByTestId('tasks-github-connect-button')).toBeEnabled()
+  await shot(page, 'tasks-github-connect')
+  await banner.getByTestId('tasks-github-connect-dismiss').click()
+  await expect(banner).toHaveCount(0)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-page')).toBeVisible()
+  await expect(page.getByTestId('tasks-github-connect')).toHaveCount(0)
+})
+
 test('pick and import: filter Unassigned, import two issues, they land in Backlog and leave the list', async ({
   page,
 }) => {
@@ -224,6 +248,33 @@ test('pick and import: filter Unassigned, import two issues, they land in Backlo
   // Listed again (All), they show as tasks with their keys.
   await picker.getByTestId('task-github-import-filter-all').click()
   await expect(picker.getByTestId(`task-github-import-status-${unassignedA.number}`)).toContainText('Already a task')
+
+  // On the task page, a one-way repository says that changes made here stay in Veerify; two-way says nothing.
+  const [linked] = await db
+    .select({ number: task.number, key: taskProjectSettings.key })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(eq(taskGithubIssue.issueNodeId, unassignedA.node_id))
+  const taskUrl = `/tasks/${linked!.key}-${linked!.number}?project=${projectId}`
+  await page.goto(taskUrl, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-github-issue')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-github-one-way')).toHaveCount(0)
+  await db
+    .update(githubRepoConnection)
+    .set({ syncDirection: 'from_github' })
+    .where(eq(githubRepoConnection.id, connectionId))
+  try {
+    await page.goto(taskUrl, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('task-github-one-way')).toHaveText(
+      'One-way sync (GitHub → Veerify): changes here are not sent to GitHub.'
+    )
+  } finally {
+    await db
+      .update(githubRepoConnection)
+      .set({ syncDirection: 'both' })
+      .where(eq(githubRepoConnection.id, connectionId))
+  }
 })
 
 test('select all picks the importable issues the filter shows, then imports them together', async ({ page }) => {
