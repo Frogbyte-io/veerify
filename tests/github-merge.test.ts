@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { IssueFields } from '../server/services/github/mapping'
-import { mergeAssignees, mergeComment, mergeIssue } from '../server/services/github/merge'
+import { mergeAssignees, mergeComment, mergeIssue, mergeLabels } from '../server/services/github/merge'
 
 const base: IssueFields = {
   title: 'Crash',
@@ -141,5 +141,43 @@ describe('mentions compare case-insensitively', () => {
     expect(
       mergeComment({ body: 'cc @alice', updatedAt: at }, { body: 'cc @Alice!', updatedAt: at }, 'cc @ALICE').action
     ).toBe('apply_remote')
+  })
+})
+
+describe('mergeLabels (08B: mapped GitHub labels, by id)', () => {
+  it('applies GitHub’s adds and removes to the task', () => {
+    expect(mergeLabels([1, 2], [1, 3], [1, 2])).toEqual({
+      merged: [1, 3],
+      applyLocal: true,
+      push: false,
+      snapshot: [1, 3],
+    })
+  })
+
+  it('pushes the task’s adds and removes', () => {
+    expect(mergeLabels([1, 3], [1, 2], [1, 2])).toEqual({
+      merged: [1, 3],
+      applyLocal: false,
+      push: true,
+      snapshot: [1, 2],
+    })
+  })
+
+  it('merges changes on both sides label by label, never a conflict', () => {
+    // GitHub added 4, the task removed 1.
+    expect(mergeLabels([2], [1, 2, 4], [1, 2])).toMatchObject({ merged: [2, 4], applyLocal: true, push: true })
+  })
+
+  it('a newly mapped label (not in the snapshot) ends in the union', () => {
+    expect(mergeLabels([5], [6], [])).toMatchObject({ merged: [5, 6], applyLocal: true, push: true })
+  })
+
+  it('converges when both sides agree', () => {
+    expect(mergeLabels([2, 1], [1, 2], [])).toEqual({
+      merged: [1, 2],
+      applyLocal: false,
+      push: false,
+      snapshot: [1, 2],
+    })
   })
 })
