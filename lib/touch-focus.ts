@@ -12,8 +12,9 @@ export function isTouchScreen(): boolean {
 }
 
 /**
- * For `@open-auto-focus` of a reka-ui SheetContent, PopoverContent or DialogContent: on touch screens the content
- * itself takes focus (reka-ui does that when the event is prevented) instead of its first field.
+ * For `@open-auto-focus` of a reka-ui SheetContent, PopoverContent or DialogContent: on touch screens it skips
+ * reka-ui's move of focus to the first field, so no field is focused and the keyboard stays closed. Focus is still
+ * trapped in the content and Escape still closes it.
  */
 export function keepKeyboardClosed(event: Event): void {
   if (isTouchScreen()) event.preventDefault()

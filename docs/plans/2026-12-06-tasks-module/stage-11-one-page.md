@@ -310,7 +310,7 @@ hasMore }`:
   / "AI isn't set up for this workspace, so the title is your first sentence" (short, no error styling). "Write title"
   calls the endpoint and fills the field. Create with an empty title: calls the endpoint with a 3 s client timeout,
   then the fallback, then creates. A task is never renamed after it is created. The project picker defaults to the
-  page's project filter, else Personal (09's picker, with No project added after Personal).
+  page's project filter, else No project (Personal for the Personal filter and My tasks; 09's picker, with No project added after Personal).
 
 ## Global Constraints
 
@@ -554,12 +554,12 @@ provider `fetch`).
 ### Task 3: Description-first quick-create
 
 **Files:** `components/tasks/TaskQuickCreateDialog.vue` (description first, live suggestion, "Write title", Create with
-an empty title, hints; project default = filter else Personal; No project in the picker), `lib/task-create-target.ts`,
+an empty title, hints; project default = filter else No project (Personal for Personal / My tasks); No project in the picker), `lib/task-create-target.ts`,
 tests `tests/e2e/tasks-new-task.spec.ts`.
 
 - [ ] Playwright (no AI key in e2e, so the fallback path; the AI path is covered by the integration test and one e2e
       with a stubbed endpoint): typing a description fills the title; typing a title stops the suggestion; Create with
-      an empty title creates the first-sentence title; the project defaults to the filter, else Personal; No project
+      an empty title creates the first-sentence title; the project defaults to the filter, else No project (Personal for Personal / My tasks); No project
       works; phone layout.
 - [ ] Implement; commit `feat(tasks): write the description first, the title follows`.
 - [ ] Gates for the stack: typecheck, lint (0 errors), format, `openapi:check`, `harness:docs`, drizzle no drift, unit,

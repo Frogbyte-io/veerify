@@ -93,5 +93,5 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.CONFLICT, 'This incident is already resolved'),
     })
   }
-  return createSuccessResponse(serializeIncident(updated, { acknowledgedByName: session.user.name }))
+  return acknowledgedBy(updated)
 })
