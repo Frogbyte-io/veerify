@@ -14,6 +14,8 @@ export const SEARCH_MIN_LENGTH = 2
 export const SEARCH_LIMIT = 5
 /** Projects whose contacts are searched (one request each). */
 export const CONTACT_PROJECTS_MAX = 3
+/** Longest `q` `/api/tasks/list` accepts. */
+export const TASK_QUERY_MAX_LENGTH = 100
 /** Wait after the last keystroke. */
 export const SEARCH_DEBOUNCE_MS = 250
 
@@ -83,7 +85,7 @@ function data<T>(response: unknown): T | undefined {
 async function searchTasks(fetcher: SearchFetch, query: string, scope: Scope): Promise<SearchResult[]> {
   const response = await fetcher('/api/tasks/list', {
     query: {
-      q: query,
+      q: query.slice(0, TASK_QUERY_MAX_LENGTH),
       status: 'any',
       limit: SEARCH_LIMIT,
       ...(scope.tasksProject ? { project: scope.tasksProject } : {}),
@@ -176,13 +178,13 @@ async function searchContacts(fetcher: SearchFetch, query: string, scope: Scope)
 
 /**
  * Searches every kind the scope allows, in parallel. A kind that fails (off, no access, offline) is left out and
- * named in `failed`; the others still show.
+ * named in `failed`; the others still show. `contactProjectsSkipped` counts the Inbox projects past the contact cap.
  */
 export async function searchRecords(
   fetcher: SearchFetch,
   query: string,
   scope: Scope
-): Promise<{ results: SearchResult[]; failed: SearchKind[] }> {
+): Promise<{ results: SearchResult[]; failed: SearchKind[]; contactProjectsSkipped: number }> {
   const runs: [SearchKind, () => Promise<SearchResult[]>][] = [
     ['tasks', () => (scope.tasks ? searchTasks(fetcher, query, scope) : Promise.resolve([]))],
     ['feedback', () => searchFeedback(fetcher, query, scope)],
@@ -196,5 +198,10 @@ export async function searchRecords(
     if (outcome.status === 'fulfilled') results.push(...outcome.value)
     else failed.push(runs[index]![0])
   })
-  return { results, failed }
+  return { results, failed, contactProjectsSkipped: contactProjectsSkipped(scope) }
+}
+
+/** Projects with Inbox on whose contacts were not searched (over `CONTACT_PROJECTS_MAX`). */
+export function contactProjectsSkipped(scope: Pick<Scope, 'inboxProjects'>): number {
+  return Math.max(0, scope.inboxProjects.length - CONTACT_PROJECTS_MAX)
 }

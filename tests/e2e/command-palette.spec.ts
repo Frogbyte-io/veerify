@@ -199,8 +199,11 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await page.locator('body').click()
   await openWithShortcut(page)
   await page.getByTestId('command-palette-input').fill(`palette task ${RUN}`)
+  // A trailing space while the search waits on the debounce: the search still runs and its results still show.
+  await page.getByTestId('command-palette-input').press('Space')
   const result = palette(page).getByTestId(`command-search-item-search:task:${task.id}`)
   await expect(result).toBeVisible({ timeout: 15_000 })
+  await expect(palette(page).getByTestId('command-search-loading')).toHaveCount(0)
   await expect(result).toContainText(task.key)
   await expect(
     palette(page).getByTestId('command-search-group-tasks').locator('[data-slot="command-group-heading"]')

@@ -35,9 +35,16 @@ const filterState = reactive({
 })
 
 function filterItems() {
-  if (!filterState.search) {
+  // Local change (docs/ui.md): spaces around the text are ignored, so a trailing space hides nothing.
+  const search = filterState.search.trim()
+  if (!search) {
     filterState.filtered.count = allItems.value.size
-    // Do nothing, each item will know to show itself because search is empty
+    // Only spaces typed: items and groups read the maps (the raw text is not empty), so every one shows.
+    if (filterState.search) {
+      for (const id of allItems.value.keys()) filterState.filtered.items.set(id, 1)
+      filterState.filtered.groups = new Set(allGroups.value.keys())
+    }
+    // Empty text: do nothing, each item will know to show itself because search is empty
     return
   }
 
@@ -47,7 +54,7 @@ function filterItems() {
 
   // Check which items should be included
   for (const [id, value] of allItems.value) {
-    const score = contains(value, filterState.search)
+    const score = contains(value, search)
     filterState.filtered.items.set(id, score ? 1 : 0)
     if (score) itemCount++
   }

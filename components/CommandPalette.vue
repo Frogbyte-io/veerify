@@ -72,6 +72,14 @@
                 <span class="hidden"> {{ search.foundFor }}</span>
               </CommandItem>
             </CommandGroup>
+            <p
+              v-if="searchDone && search.contactProjectsSkipped"
+              class="px-3 py-2 text-xs text-muted-foreground"
+              data-testid="command-search-contacts-skipped"
+            >
+              Contacts searched in {{ contactProjectsMax }} of
+              {{ contactProjectsMax + search.contactProjectsSkipped }} projects with Inbox.
+            </p>
             <CommandGroup v-if="offerCreateTask" :key="`create:${search.foundFor}`" heading="Tasks">
               <CommandItem
                 value="search:create-task"
@@ -105,7 +113,14 @@ import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
 import { apiErrorStatus } from '~/lib/api-error'
 import { getCommandSections } from '~/lib/command-actions'
 import { closeCommandPalette, commandPalette, isCommandPaletteShortcut } from '~/lib/command-palette'
-import { SEARCH_DEBOUNCE_MS, SEARCH_GROUPS, searchableQuery, searchRecords, searchScope } from '~/lib/command-search'
+import {
+  CONTACT_PROJECTS_MAX,
+  SEARCH_DEBOUNCE_MS,
+  SEARCH_GROUPS,
+  searchableQuery,
+  searchRecords,
+  searchScope,
+} from '~/lib/command-search'
 import { navVisibilityContext } from '~/lib/mobile-shell'
 import { isAllProjects } from '~/lib/project-scope'
 import { pathAfterProjectSwitch, switchActiveProject } from '~/lib/project-switch'
@@ -128,7 +143,17 @@ export default {
       altLabel: 'Alt',
       kbdClass: 'rounded border border-b-2 bg-background px-1 font-mono text-[10px] leading-4 text-muted-foreground',
       // Record search: `query` as typed (searchable), `foundFor` the query `results` answer.
-      search: { query: '', foundFor: '', loading: false, results: [], failed: [], request: 0, timer: null },
+      search: {
+        query: '',
+        foundFor: '',
+        loading: false,
+        results: [],
+        failed: [],
+        contactProjectsSkipped: 0,
+        request: 0,
+        timer: null,
+      },
+      contactProjectsMax: CONTACT_PROJECTS_MAX,
     }
   },
   computed: {
@@ -147,7 +172,13 @@ export default {
     },
     /** Nothing matched: offer a new task starting from what was typed (where Tasks is on somewhere). */
     offerCreateTask() {
-      return this.searchDone && !this.search.results.length && tasksPresence.anywhere
+      // Not when the task search failed: the task may exist already.
+      return (
+        this.searchDone &&
+        !this.search.results.length &&
+        !this.search.failed.includes('tasks') &&
+        tasksPresence.anywhere
+      )
     },
     nothingFound() {
       return this.searchDone && !this.search.results.length && !this.offerCreateTask
@@ -227,11 +258,13 @@ export default {
     },
     onSearchInput(raw) {
       const query = searchableQuery(String(raw ?? '')) || ''
-      clearTimeout(this.search.timer)
+      // Same query (a space added): the pending search stays.
       if (query === this.search.query) return
+      clearTimeout(this.search.timer)
       this.search.query = query
       this.search.results = []
       this.search.failed = []
+      this.search.contactProjectsSkipped = 0
       this.search.foundFor = ''
       this.search.request++
       if (!query) {
@@ -247,6 +280,7 @@ export default {
         if (request !== this.search.request) return
         this.search.results = found.results
         this.search.failed = found.failed
+        this.search.contactProjectsSkipped = found.contactProjectsSkipped
         this.search.foundFor = query
         this.search.loading = false
       }, SEARCH_DEBOUNCE_MS)
@@ -259,6 +293,7 @@ export default {
       this.search.loading = false
       this.search.results = []
       this.search.failed = []
+      this.search.contactProjectsSkipped = 0
     },
     openResult(item) {
       this.setOpen(false)

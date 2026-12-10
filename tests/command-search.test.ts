@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ActiveProjectContext } from '~/lib/active-project'
-import { searchableQuery, searchRecords, searchScope, type SearchFetch } from '~/lib/command-search'
+import {
+  CONTACT_PROJECTS_MAX,
+  TASK_QUERY_MAX_LENGTH,
+  searchableQuery,
+  searchRecords,
+  searchScope,
+  type SearchFetch,
+} from '~/lib/command-search'
 
 const project = (id: string, modules: Record<string, boolean>) => ({
   id,
@@ -91,12 +98,41 @@ describe('command palette record search', () => {
   it('skips kinds the scope does not allow, and keeps the rest when one fails', async () => {
     const fetcher = fakeFetch({
       '/api/feedback': new Error('403'),
-      '/api/support/conversations/combined': { data: { conversations: [] } },
+      '/api/support/conversations/combined': {
+        data: { conversations: [{ id: 'c1', inboxId: 'i1', subject: 'Cannot log in', displayId: 12 }] },
+      },
       '/api/support/contacts': { data: { contacts: [] } },
     })
     const { results, failed } = await searchRecords(fetcher, 'login', searchScope(context('all'), false))
     expect(fetcher.mock.calls.map(([url]) => url)).not.toContain('/api/tasks/list')
     expect(failed).toEqual(['feedback'])
-    expect(results).toEqual([])
+    expect(results.map((item) => [item.kind, item.title])).toEqual([['conversations', 'Cannot log in']])
+  })
+
+  it('sends tasks at most the 100 characters their endpoint accepts', async () => {
+    const fetcher = fakeFetch({})
+    const query = searchableQuery('x'.repeat(150))!
+    expect(query).toHaveLength(150)
+    await searchRecords(fetcher, query, searchScope(context('project'), true))
+    expect(fetcher).toHaveBeenCalledWith('/api/tasks/list', {
+      query: { q: 'x'.repeat(TASK_QUERY_MAX_LENGTH), status: 'any', limit: 5, project: 'a' },
+    })
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/feedback',
+      expect.objectContaining({ query: expect.objectContaining({ search: query }) })
+    )
+  })
+
+  it('searches contacts in the first projects with Inbox only, and counts the ones skipped', async () => {
+    const many = context('all')
+    many.projects = ['a', 'b', 'c', 'd', 'e'].map((id) => project(id, { supportEnabled: true }))
+    const fetcher = fakeFetch({})
+    const { contactProjectsSkipped } = await searchRecords(fetcher, 'lena', searchScope(many, false))
+    const contactCalls = fetcher.mock.calls.filter(([url]) => url === '/api/support/contacts')
+    expect(contactCalls.map(([, options]) => options.query.projectId)).toEqual(['a', 'b', 'c'])
+    expect(CONTACT_PROJECTS_MAX).toBe(3)
+    expect(contactProjectsSkipped).toBe(2)
+    const few = await searchRecords(fakeFetch({}), 'lena', searchScope(context('all'), false))
+    expect(few.contactProjectsSkipped).toBe(0)
   })
 })
