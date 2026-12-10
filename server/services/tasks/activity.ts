@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -54,7 +55,7 @@ export async function listTaskActivity(space: SpaceRef, taskId: string): Promise
       data: taskActivity.data,
       createdAt: taskActivity.createdAt,
       actorId: user.id,
-      actorName: user.name,
+      actorName: userDisplayName,
       actorImage: user.image,
     })
     .from(taskActivity)

@@ -4,6 +4,7 @@
  * so this applies the same rules directly (`server/services/organization-membership-rules.ts`). Every change takes the workspace row
  * `FOR UPDATE` first, so two concurrent requests can never remove or demote the last owner between them.
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { and, count, eq, gt, lte, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -91,7 +92,7 @@ async function loadTargetMember(tx: Tx, organizationId: string, memberId: string
       userId: member.userId,
       organizationId: member.organizationId,
       role: member.role,
-      name: user.name,
+      name: userDisplayName,
       email: user.email,
     })
     .from(member)

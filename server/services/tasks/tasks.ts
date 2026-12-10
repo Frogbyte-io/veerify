@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import {
@@ -294,14 +295,14 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
           projectId: task.projectId,
           ownerUserId: task.ownerUserId,
           id: user.id,
-          name: user.name,
+          name: userDisplayName,
           image: user.image,
         })
         .from(taskAssignee)
         .innerJoin(task, eq(task.id, taskAssignee.taskId))
         .innerJoin(user, eq(user.id, taskAssignee.userId))
         .where(inArray(taskAssignee.taskId, ids))
-        .orderBy(asc(taskAssignee.createdAt), asc(user.name))
+        .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
   const github = await githubStateOfTasks(rows)

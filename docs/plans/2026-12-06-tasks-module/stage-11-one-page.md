@@ -71,8 +71,8 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
    title" asks AI. Create with an empty title also asks AI and falls back to the first-sentence title if AI has not
    answered within about 3 s. A typed title always wins; AI never renames a task after creation. AI = the workspace's
    own key (Anthropic, OpenAI, Gemini), fastest model, counted against the budget; no key, budget used up or a failure
-   → the first-sentence fallback, silently, with a short hint. The project defaults to the current project filter,
-   else Personal.
+   → the first-sentence fallback, silently, with a short hint. The project defaults to the current project filter;
+   Personal for the Personal filter and My tasks; otherwise No project (so people can be assigned).
 8. **Personal and No project** in every project choice (filter, New task, move). Personal stays private. No project is
    team work that fits no project: everyone in the workspace can see, assign and comment. Built as an automatic,
    lazily created **workspace project** shown as "No project", open to every member, with its own key, hidden where a
@@ -310,7 +310,7 @@ hasMore }`:
   / "AI isn't set up for this workspace, so the title is your first sentence" (short, no error styling). "Write title"
   calls the endpoint and fills the field. Create with an empty title: calls the endpoint with a 3 s client timeout,
   then the fallback, then creates. A task is never renamed after it is created. The project picker defaults to the
-  page's project filter, else Personal (09's picker, with No project added after Personal).
+  page's project filter, else No project (Personal for the Personal filter and My tasks; 09's picker, with No project added after Personal).
 
 ## Global Constraints
 
@@ -554,12 +554,12 @@ provider `fetch`).
 ### Task 3: Description-first quick-create
 
 **Files:** `components/tasks/TaskQuickCreateDialog.vue` (description first, live suggestion, "Write title", Create with
-an empty title, hints; project default = filter else Personal; No project in the picker), `lib/task-create-target.ts`,
+an empty title, hints; project default = filter else No project (Personal for Personal / My tasks); No project in the picker), `lib/task-create-target.ts`,
 tests `tests/e2e/tasks-new-task.spec.ts`.
 
 - [ ] Playwright (no AI key in e2e, so the fallback path; the AI path is covered by the integration test and one e2e
       with a stubbed endpoint): typing a description fills the title; typing a title stops the suggestion; Create with
-      an empty title creates the first-sentence title; the project defaults to the filter, else Personal; No project
+      an empty title creates the first-sentence title; the project defaults to the filter, else No project (Personal for Personal / My tasks); No project
       works; phone layout.
 - [ ] Implement; commit `feat(tasks): write the description first, the title follows`.
 - [ ] Gates for the stack: typecheck, lint (0 errors), format, `openapi:check`, `harness:docs`, drizzle no drift, unit,

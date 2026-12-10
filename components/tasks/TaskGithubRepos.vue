@@ -172,7 +172,10 @@
     </CardContent>
 
     <Dialog :open="pickerOpen" @update:open="setPickerOpen">
-      <DialogContent class="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-[520px]">
+      <DialogContent
+        class="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-[520px]"
+        @open-auto-focus="keepKeyboardClosed"
+      >
         <DialogHeader>
           <DialogTitle>Connect repositories</DialogTitle>
           <DialogDescription>
@@ -370,6 +373,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { keepKeyboardClosed } from '~/lib/touch-focus'
 import { isGithubNotConfigured } from '~/lib/github-install'
 import { connectionSummary } from '~/lib/github-repo-settings'
 import { connectReposInSequence, reposNeedingShareConfirmation } from '~/lib/github-repos'
@@ -486,6 +490,7 @@ export default {
   },
 
   methods: {
+    keepKeyboardClosed,
     apply(connections) {
       this.connections = connections
     },

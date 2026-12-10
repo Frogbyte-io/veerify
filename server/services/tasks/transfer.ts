@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { createHash, randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
@@ -283,10 +284,10 @@ export type ProjectMovePlan = {
 async function peopleByName(executor: Tx | typeof db, ids: string[]): Promise<Person[]> {
   if (!ids.length) return []
   return executor
-    .select({ id: user.id, name: user.name })
+    .select({ id: user.id, name: userDisplayName })
     .from(user)
     .where(inArray(user.id, ids))
-    .orderBy(asc(user.name), asc(user.id))
+    .orderBy(asc(userDisplayName), asc(user.id))
 }
 
 type ProjectRow = typeof project.$inferSelect
