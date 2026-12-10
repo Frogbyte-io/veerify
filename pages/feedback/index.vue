@@ -902,6 +902,8 @@ export default {
 
       isLoading: !(import.meta.client && cachedActiveProject()?.project),
       isFeedbackLoading: false,
+      /** Background refreshes (they never change `feedbackRequestId`, which belongs to foreground loads). */
+      silentFeedbackRequestId: 0,
       error: null,
       feedbackError: null,
 
@@ -1245,12 +1247,18 @@ export default {
         return
       }
 
+      // A silent refresh never takes over from a foreground load: it is skipped while one runs, and its answer is
+      // dropped when one started since (or a newer refresh did).
+      if (silent && this.isFeedbackLoading) return
       if (!silent) {
         this.isFeedbackLoading = true
         this.feedbackError = null
         this.kanbanNotice = ''
       }
-      const requestId = ++this.feedbackRequestId
+      const requestId = silent ? this.feedbackRequestId : ++this.feedbackRequestId
+      const silentId = silent ? ++this.silentFeedbackRequestId : null
+      const current = () =>
+        requestId === this.feedbackRequestId && (!silent || silentId === this.silentFeedbackRequestId)
 
       try {
         const params = new URLSearchParams({
@@ -1270,7 +1278,7 @@ export default {
         }
 
         const response = await $fetch(`/api/feedback?${params}`)
-        if (requestId !== this.feedbackRequestId) return
+        if (!current()) return
         this.feedbackItems = (response?.data?.items || []).map((item) => ({
           ...item,
           githubIssue: item.githubIssue || null,
@@ -1280,12 +1288,11 @@ export default {
         this.buildKanbanData()
         this.updateStatusCounts()
       } catch (err) {
-        if (requestId !== this.feedbackRequestId || silent) return
+        if (!current() || silent) return
         console.error('Error loading feedback:', err)
         this.feedbackError = 'Failed to load feedback. Please try again.'
       } finally {
-        // The latest request ends any loading state (also one a silent refresh took over).
-        if (requestId === this.feedbackRequestId) this.isFeedbackLoading = false
+        if (!silent && requestId === this.feedbackRequestId) this.isFeedbackLoading = false
       }
     },
 
