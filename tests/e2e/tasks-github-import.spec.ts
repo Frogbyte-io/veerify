@@ -181,9 +181,17 @@ test('the Tasks page asks someone without GitHub to connect it, until they dismi
   await setup(page)
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   const banner = page.getByTestId('tasks-github-connect')
-  await expect(banner).toContainText('Connect GitHub so issues assigned to you show up in My tasks', {
+  await expect(banner).toContainText('Connect GitHub to see your GitHub assignments in My tasks', {
     timeout: 30_000,
   })
+  await expect(banner.getByTestId('tasks-github-connect-scope')).toHaveText(
+    'Covers issues in the 1 GitHub repository connected to your Veerify projects.'
+  )
+  await banner.getByTestId('tasks-github-connect-help').click()
+  await expect(page.getByTestId('tasks-github-connect-help-content')).toContainText(
+    'Issues in other repositories are not included.'
+  )
+  await page.keyboard.press('Escape')
   await expect(banner.getByTestId('tasks-github-connect-button')).toBeEnabled()
   await shot(page, 'tasks-github-connect')
   await banner.getByTestId('tasks-github-connect-dismiss').click()

@@ -5,10 +5,25 @@
     data-testid="tasks-github-connect"
   >
     <Icon name="lucide:github" class="h-4 w-4 shrink-0" />
-    <p class="min-w-0 flex-1 text-sm">
-      Connect GitHub so issues assigned to you show up in My tasks.
-      <span class="text-muted-foreground">Assignments then sync both ways.</span>
-    </p>
+    <div class="min-w-0 flex-1 text-sm">
+      <p class="flex items-center gap-1.5">
+        <span>Connect GitHub to see your GitHub assignments in My tasks.</span>
+        <TaskGithubHelp topic="Which issues?" testid="tasks-github-connect-help">
+          <p>
+            Only issues in GitHub repositories connected to a Veerify project you can open. Issues in other repositories
+            are not included.
+          </p>
+          <p>
+            Issues that are already tasks get you as an assignee. With Auto-import on for a repository, an issue
+            assigned to you there becomes a Backlog task. Other issues can be picked in Import issues.
+          </p>
+          <p>From then on, assigning or unassigning on either side syncs to the other.</p>
+        </TaskGithubHelp>
+      </p>
+      <p class="text-muted-foreground" data-testid="tasks-github-connect-scope">
+        Covers issues in {{ repositoriesText }} connected to your Veerify projects.
+      </p>
+    </div>
     <div class="flex items-center gap-1">
       <Button size="sm" :disabled="busy" data-testid="tasks-github-connect-button" @click="connect">
         <Icon v-if="busy" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -56,6 +71,10 @@ export default {
   },
 
   computed: {
+    repositoriesText() {
+      const count = this.state?.connectedRepositories || 0
+      return count === 1 ? 'the 1 GitHub repository' : `the ${count} GitHub repositories`
+    },
     visible() {
       const state = this.state
       return Boolean(state && state.available && !state.linked && state.connectedRepositories > 0 && !this.dismissed)
@@ -65,7 +84,9 @@ export default {
   mounted() {
     const result = this.$route.query.github
     if (result === 'linked') {
-      toast.success('GitHub connected. Issues assigned to you on GitHub are being added to your tasks.')
+      toast.success(
+        'GitHub connected. Tasks from connected repositories whose issues are assigned to you on GitHub are being assigned to you.'
+      )
     } else if (result === 'link-failed') {
       toast.error('Connecting GitHub did not work. Is that GitHub account already used by another Veerify user?')
     }
