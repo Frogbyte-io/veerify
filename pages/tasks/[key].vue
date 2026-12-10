@@ -77,9 +77,32 @@
           @keydown.enter.prevent="$event.target.blur()"
           @blur="saveTitle"
         />
-        <div class="space-y-1">
-          <Label for="task-description">Description</Label>
+        <div class="space-y-1" @focusin="onDescriptionFocusIn" @focusout="onDescriptionFocusOut">
+          <div class="flex items-center justify-between gap-2">
+            <Label for="task-description">Description</Label>
+            <Button
+              v-if="!showDescriptionEditor"
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-7 px-2 text-xs text-muted-foreground"
+              data-testid="task-description-edit"
+              @click="editDescription"
+            >
+              <Icon name="lucide:pencil" class="mr-1.5 h-3.5 w-3.5" />Edit
+            </Button>
+          </div>
+          <!-- Read as markdown; a tap (not on a link or image) edits it. -->
+          <TaskMentionText
+            v-if="!showDescriptionEditor"
+            class="cursor-text rounded-md border border-transparent px-3 py-2 hover:border-input"
+            :text="draft.description"
+            :members="members"
+            data-testid="task-description-preview"
+            @click="onDescriptionViewClick"
+          />
           <TaskMentionTextarea
+            v-else
             id="task-description"
             ref="descriptionEditor"
             v-model="draft.description"
@@ -126,7 +149,7 @@
             />
           </div>
           <TaskMentionText
-            v-if="descriptionHasMentions"
+            v-if="showDescriptionEditor && descriptionHasMentions"
             class="rounded-md bg-muted/40 p-2 text-muted-foreground"
             :text="task.description"
             :members="members"
@@ -583,6 +606,8 @@ export default {
       taskEpoch: 0,
       // The title and description as typed (saved on blur; see fieldSaves). A left task's queued edits are sent by detachTask.
       draft: { title: '', description: '' },
+      // The description editor is open (it is shown read as markdown otherwise, and always while empty).
+      editingDescription: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
@@ -601,6 +626,9 @@ export default {
     githubIssueRef() {
       const github = this.task?.github
       return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
+    },
+    showDescriptionEditor() {
+      return this.editingDescription || !(this.draft.description || '').trim()
     },
     /** The stored description has mentions or images: shown rendered below the editor. */
     descriptionHasMentions() {
@@ -1056,6 +1084,7 @@ export default {
         }
       }
       this.taskEpoch++
+      this.editingDescription = false
     },
 
     async sendField(field, value) {
@@ -1077,6 +1106,25 @@ export default {
       }
       this.draft.title = title
       this.commitField('title', title)
+    },
+
+    editDescription() {
+      this.editingDescription = true
+      this.$nextTick(() => this.$refs.descriptionEditor?.element?.()?.focus())
+    },
+    onDescriptionViewClick(event) {
+      // Links and images open; a text selection stays a selection.
+      if (event.target?.closest?.('a')) return
+      if (window.getSelection?.()?.toString()) return
+      this.editDescription()
+    },
+    onDescriptionFocusIn(event) {
+      if (event.target?.matches?.('textarea')) this.editingDescription = true
+    },
+    /** Focus leaving the description (editor and its image button) shows it read again. */
+    onDescriptionFocusOut(event) {
+      if (event.currentTarget?.contains?.(event.relatedTarget)) return
+      this.editingDescription = false
     },
 
     saveDescription() {

@@ -4,28 +4,29 @@
     :data-task-id="task.id"
     :data-testid="testid || `task-row-${task.key}`"
   >
-    <!-- Revealed under the row while it is swiped: Done on the left, Assign on the right (Stage 11). -->
-    <div v-if="offset !== 0" class="absolute inset-0 flex" aria-hidden="true" data-testid="task-swipe-actions">
-      <div
-        v-if="offset > 0"
-        class="flex items-center gap-2 bg-success px-4 text-sm font-medium text-success-foreground"
-        :style="{ width: `${offset}px` }"
-      >
-        <Icon name="lucide:check" class="h-4 w-4 shrink-0" />
-        <span class="truncate">Done</span>
-      </div>
-      <div v-else class="ml-auto flex items-center justify-end bg-primary" :style="{ width: `${-offset}px` }">
-        <button
-          type="button"
-          tabindex="-1"
-          class="flex h-full items-center gap-2 px-4 text-sm font-medium text-primary-foreground"
-          :data-testid="`task-swipe-assign-${task.key}`"
-          @click.stop="commitAssign"
-        >
-          <Icon name="lucide:user-plus" class="h-4 w-4 shrink-0" />
-          <span class="truncate">Assign</span>
-        </button>
-      </div>
+    <!--
+      Under the row while it is swiped: Done on the left, Assign on the right (Stage 11). It fills the row and turns
+      from grey to its colour once letting go would commit; a shorter swipe springs back.
+    -->
+    <div
+      v-if="offset !== 0"
+      :class="[
+        'absolute inset-0 flex items-center px-5 text-sm font-medium transition-colors duration-100',
+        offset > 0 ? 'justify-start' : 'justify-end',
+        !armed
+          ? 'bg-muted text-muted-foreground'
+          : offset > 0
+            ? 'bg-success text-success-foreground'
+            : 'bg-primary text-primary-foreground',
+      ]"
+      aria-hidden="true"
+      data-testid="task-swipe-actions"
+      :data-armed="armed ? 'true' : 'false'"
+    >
+      <span class="flex items-center gap-2 whitespace-nowrap">
+        <Icon :name="offset > 0 ? 'lucide:check' : 'lucide:user-plus'" class="h-4 w-4 shrink-0" />
+        {{ offset > 0 ? 'Done' : 'Assign' }}
+      </span>
     </div>
 
     <!--
@@ -34,7 +35,10 @@
     -->
     <div
       class="relative flex touch-pan-y items-start gap-2.5 bg-background px-4 py-2.5 text-sm [-webkit-touch-callout:none] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-      :class="[{ 'bg-primary-soft': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
+      :class="[
+        { 'bg-primary-soft': selectMode && selected },
+        sliding ? 'transition-transform duration-150 ease-out' : '',
+      ]"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
       :data-task-id="task.id"
@@ -154,16 +158,16 @@ import {
   longPressMoved,
   prefersReducedMotion,
   swipeAxis,
+  swipeCommitDistance,
   swipeOffset,
   swipeOutcome,
-  SWIPE_REVEAL_PX,
 } from '~/lib/task-gestures'
 import { shortAge } from '~/lib/tasks-view'
 
 /**
- * One task row of a list. Touch only: swipe right marks it done (a Done task stays Done), swipe left past 60 % asks to
- * assign it and a shorter swipe leaves its Assign button showing; a long press (or "…", or a right-click) asks for the action
- * sheet. A swipe locks to one axis after 10 px, so vertical scrolling is never taken over. The checkbox and the "…"
+ * One task row of a list. Touch only: swipe right marks it done (a Done task stays Done) and swipe left asks to assign
+ * it, each once past min(120 px, 35 %); a shorter swipe springs back. A long press (or "…", or a right-click) asks for
+ * the action sheet. A swipe locks to one axis after 10 px, so vertical scrolling is never taken over. The checkbox and the "…"
  * menu do the same things for pointers and keyboards.
  */
 export default {
@@ -185,6 +189,8 @@ export default {
   data() {
     return {
       offset: 0,
+      // The row's width when the swipe started (read once, not on every move).
+      rowWidth: 0,
       sliding: false,
       touch: null,
       pressTimer: null,
@@ -194,6 +200,10 @@ export default {
     }
   },
   computed: {
+    /** Letting go now would commit the swipe. */
+    armed() {
+      return Math.abs(this.offset) >= swipeCommitDistance(this.rowWidth)
+    },
     /** `repo#123` of a linked issue (Stage 11: always visible, opens the issue); null without one or while creating it. */
     githubRef() {
       const github = this.task.github
@@ -251,6 +261,7 @@ export default {
       }
       const point = event.touches[0]
       this.touch = { id: point.identifier, x: point.clientX, y: point.clientY, axis: null, start: this.offset }
+      this.rowWidth = 0
       this.watchOtherTouches()
       this.bindTouchTarget(event.target, this.touch)
       this.sliding = false
@@ -281,7 +292,8 @@ export default {
       if (!this.touch.axis) this.touch.axis = swipeAxis(dx, dy)
       // Scrolling, or select mode: the row stays put for the rest of this touch.
       if (this.touch.axis !== 'x' || this.selectMode) return
-      this.offset = swipeOffset(this.touch.start + dx, this.width())
+      if (!this.rowWidth) this.rowWidth = this.width()
+      this.offset = swipeOffset(this.touch.start + dx, this.rowWidth)
     },
     onTouchEnd(event) {
       this.unwatchOtherTouches()
@@ -321,25 +333,13 @@ export default {
       // The swipe ends in a click on the row: it must not open the task.
       this.swallowClick = true
       setTimeout(() => (this.swallowClick = false), 400)
-      const outcome = swipeOutcome(this.offset, this.width())
-      this.animate()
-      if (outcome === 'done') {
-        this.offset = 0
-        // Always Done (a Done task stays Done); reopening is the checkbox's job.
-        this.$emit('done', this.task)
-      } else if (outcome === 'delete') {
-        // A full swipe left assigns (the long-press sheet keeps Delete).
-        this.commitAssign()
-      } else if (outcome === 'reveal') {
-        this.offset = -SWIPE_REVEAL_PX
-      } else {
-        this.offset = 0
-      }
-    },
-    commitAssign() {
+      const outcome = swipeOutcome(this.offset, this.rowWidth || this.width())
       this.animate()
       this.offset = 0
-      this.$emit('assign', this.task)
+      // Always Done (a Done task stays Done); reopening is the checkbox's job.
+      if (outcome === 'done') this.$emit('done', this.task)
+      // Assign opens the people only (the long-press sheet keeps everything else, Delete included).
+      else if (outcome === 'assign') this.$emit('assign', this.task)
     },
     /**
      * While a gesture runs, a second finger anywhere on the screen (another row, the header) cancels it; those
