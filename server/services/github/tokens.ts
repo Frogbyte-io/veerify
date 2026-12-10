@@ -14,10 +14,11 @@ import { GithubApiError, githubRequest } from './http'
 const REFRESH_BEFORE_MS = 5 * 60_000
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 /**
- * Rows with a mint in flight, and how often their tokens were forgotten meanwhile: a token minted across a forget is
- * never cached. An entry lives only while a mint of its row is in flight.
+ * Rows with a mint in flight, how often their tokens were forgotten meanwhile, and how often GitHub refused a mint of
+ * each selection meanwhile: a token minted across a forget, or across a refusal of its selection, is never cached. An
+ * entry lives only while a mint of its row is in flight.
  */
-const inflight = new Map<string, { mints: number; forgets: number }>()
+const inflight = new Map<string, { mints: number; forgets: number; refusals: Map<string, number> }>()
 
 function cacheKey(rowId: string, repositoryIds?: number[]) {
   const repos = repositoryIds?.length ? [...new Set(repositoryIds)].sort((a, b) => a - b).join(',') : '*'
@@ -60,10 +61,11 @@ export async function installationToken(
   const cached = tokenCache.get(key)
   if (!options.fresh && cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
 
-  const state = inflight.get(rowId) ?? { mints: 0, forgets: 0 }
+  const state = inflight.get(rowId) ?? { mints: 0, forgets: 0, refusals: new Map<string, number>() }
   state.mints++
   inflight.set(rowId, state)
   const forgetsBefore = state.forgets
+  const refusalsBefore = state.refusals.get(key) ?? 0
   try {
     const { data } = await githubRequest<{ token: string; expires_at: string }>(config, {
       method: 'POST',
@@ -75,6 +77,8 @@ export async function installationToken(
       // for the same selection proves nothing any more. A rate limit or an outage refuses nothing.
       if (error instanceof GithubApiError && [403, 404, 422].includes(error.status) && !error.rateLimited) {
         tokenCache.delete(key)
+        // A mint of the same selection still in flight must not cache what it gets either.
+        state.refusals.set(key, (state.refusals.get(key) ?? 0) + 1)
       }
       throw error
     })
@@ -88,7 +92,8 @@ export async function installationToken(
       throw new GithubApiError(404, 'The GitHub installation changed')
     }
     pruneExpired(now)
-    tokenCache.set(key, { token: data.token, expiresAt })
+    // GitHub refused this selection while this token was on its way: returned to this caller, never cached.
+    if ((state.refusals.get(key) ?? 0) === refusalsBefore) tokenCache.set(key, { token: data.token, expiresAt })
     return data.token
   } finally {
     if (--state.mints === 0) inflight.delete(rowId)

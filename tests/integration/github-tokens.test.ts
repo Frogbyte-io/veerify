@@ -96,6 +96,35 @@ describe('installation tokens (real Postgres, fake GitHub)', () => {
     expect(calls).toHaveLength(4)
   })
 
+  it('a mint still in flight when GitHub refuses the same selection does not cache its token', async () => {
+    const expires = new Date(Date.now() + 3_600_000).toISOString()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let mints = 0
+    const { calls } = mockGithubFetch({
+      [mintPath]: async () => {
+        const n = ++mints
+        if (n === 1) {
+          // Minted before the installation lost the repository; GitHub's answer is slow.
+          await gate
+          return { status: 201, body: { token: 'ghs_late', expires_at: expires } }
+        }
+        if (n === 2) return { status: 422, body: { message: 'There is at least one repository that does not exist' } }
+        return { status: 201, body: { token: `ghs_${n}`, expires_at: expires } }
+      },
+    })
+    const slow = installationToken(config, rowId, { repositoryIds: [7] })
+    await expect.poll(() => mints).toBe(1)
+    await expect(installationToken(config, rowId, { repositoryIds: [7], fresh: true })).rejects.toMatchObject({
+      status: 422,
+    })
+    release()
+    expect(await slow).toBe('ghs_late')
+    // Not cached: the next caller mints again.
+    expect(await installationToken(config, rowId, { repositoryIds: [7] })).toBe('ghs_3')
+    expect(calls).toHaveLength(3)
+  })
+
   it('refuses an empty repository list instead of minting an installation-wide token', async () => {
     const { calls } = mockGithubFetch({
       [mintPath]: {
