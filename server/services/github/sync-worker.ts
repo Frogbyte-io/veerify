@@ -133,8 +133,8 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     if (error instanceof LeaseLostError) return 'failed'
     // Switched to GitHub → Veerify only while the op ran (07C): nothing more is written, the op ends.
     if (error instanceof PausedError) {
-      // Nothing was sent: the push marker goes, as for a one-way stop.
-      if (!(await settleStoppedOp(op))) return 'failed'
+      // What was not sent loses its push marker, as for a one-way stop; what was sent keeps it, so its echo stays ours.
+      if (!(await settleStoppedOp(op, error.sentFields))) return 'failed'
       await deferOp(op, new Date(Date.now() + PAUSED_RETRY_MS), 'Not syncing')
       return { kind: 'defer', at: new Date(), reason: 'Not syncing' }
     }
@@ -190,9 +190,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
  * An op stopped at the write boundary because the repository syncs one-way now (07C): what it marked for a write it
  * did not send is undone. The push marker goes (an echo of a value never sent must not hide a GitHub edit; a value
  * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A stopped comment delete keeps its mirror
- * `deleting`, so switching back to two-way removes the copy. Also run when a disconnect pauses the op before a write.
+ * `deleting`, so switching back to two-way removes the copy. Also run when a disconnect pauses the op before a write;
+ * then the markers of fields the op already sent stay (their echo is still ours).
  */
-async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
+async function settleStoppedOp(op: SyncOpRow, sentFields: string[] = []): Promise<boolean> {
   if (!op.taskId) return true
   const taskId = op.taskId
   try {
@@ -212,7 +213,7 @@ async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
           .for('update')
       }
       await assertLeaseIn(tx, op)
-      await settleStoppedOpIn(tx, op, taskId)
+      await settleStoppedOpIn(tx, op, taskId, sentFields)
     })
   } catch (error) {
     if (!(error instanceof LeaseLostError)) throw error
@@ -221,9 +222,20 @@ async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
   return true
 }
 
-async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string) {
+async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string, sentFields: string[]) {
   if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
-    await tx.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
+    let kept: Record<string, unknown> | null = null
+    if (sentFields.length) {
+      // The link row is locked by the caller.
+      const [row] = await tx
+        .select({ pushInFlight: taskGithubIssue.pushInFlight })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.taskId, taskId))
+      const current = (row?.pushInFlight ?? {}) as Record<string, unknown>
+      const entries = Object.entries(current).filter(([field]) => sentFields.includes(field))
+      kept = entries.length ? Object.fromEntries(entries) : null
+    }
+    await tx.update(taskGithubIssue).set({ pushInFlight: kept }).where(eq(taskGithubIssue.taskId, taskId))
   }
   // A stopped comment delete keeps its mirror `deleting`: switching back to two-way queues a sync for it
   // (`resumeTwoWay`), which removes the copy from GitHub then (the comment was hidden or deleted in two-way).

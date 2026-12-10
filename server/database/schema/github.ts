@@ -181,6 +181,15 @@ export const githubRepoConnection = pgTable(
       'github_repo_connection_direction_check',
       sql`${table.syncDirection} in ('both','from_github')`
     ),
+    // The PATCH route's enums, held by the database too (`TASK_TYPES`, `TASK_PRIORITIES` in `lib/tasks.ts`).
+    defaultTypeCheck: check(
+      'github_repo_connection_default_type_check',
+      sql`${table.defaultType} is null or ${table.defaultType} in ('bug','story','task')`
+    ),
+    defaultPriorityCheck: check(
+      'github_repo_connection_default_priority_check',
+      sql`${table.defaultPriority} is null or ${table.defaultPriority} in ('none','low','medium','high','urgent')`
+    ),
   })
 )
 
