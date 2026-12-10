@@ -51,6 +51,8 @@ export interface EnqueueInput {
   actorUserId?: string | null
   /** Comment ops: the connection's `direction_revision` read when queuing (07C). */
   directionRevision?: number | null
+  /** Never make a pending op due sooner (a retry waiting for its backoff keeps it). */
+  keepDue?: boolean
   delayMs?: number
   now?: Date
 }
@@ -76,7 +78,7 @@ export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Pr
       actor_user_id = coalesce(excluded.actor_user_id, github_sync_op.actor_user_id),
       github_comment_id = coalesce(excluded.github_comment_id, github_sync_op.github_comment_id),
       direction_revision = coalesce(excluded.direction_revision, github_sync_op.direction_revision),
-      not_before = case when github_sync_op.last_status in (403, 429)
+      not_before = case when github_sync_op.last_status in (403, 429) or ${input.keepDue ? true : false}
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)

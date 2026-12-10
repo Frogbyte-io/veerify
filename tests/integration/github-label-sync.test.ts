@@ -586,6 +586,39 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(ops.find((op) => op.kind === 'issue_labels')?.lastStatus).toBe(502)
     })
 
+    it('a missed rename into a type label never takes the Tasks label off the task', async () => {
+      const { taskId, issue } = await linkedTask('Renamed away', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.renameLabel(repo, 'frontend', 'type:bug')
+      // No `label` delivery; the next issue delivery carries the new name.
+      await changeOnGithub(issue, 'edited', (item) => {
+        item.title = 'Renamed away, edited'
+      })
+      expect(await labelNamesOf(taskId)).toEqual(['frontend'])
+      const mappings = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(eq(githubLabelMapping.connectionId, connectionId))
+      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
+    })
+
+    it('the echo of a half-done push does not retry it before its backoff', async () => {
+      const { taskId, issue } = await linkedTask('Echo backoff', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.reset()
+      const isRemove = (call: { path: string; body?: any }) =>
+        call.path === '/graphql' && String(call.body?.query).includes('removeLabelsFromLabelable')
+      github.failNext(isRemove, 502)
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
+      await runWorker()
+      // The add's echo arrives: the removal still waits for its backoff.
+      await deliver('issues', { action: 'labeled', issue: payloadOf(issue) })
+      await runWorker()
+      expect(github.calls.filter((call) => isRemove(call))).toHaveLength(1)
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id

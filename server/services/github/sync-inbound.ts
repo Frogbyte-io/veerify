@@ -88,6 +88,7 @@ import { mergeComment, mergeIssue, mergeLabels, type MergeResult } from './merge
 import {
   applyMappedLabels,
   connectionLabelMap,
+  dropRenamedIntoReserved,
   EMPTY_LABEL_MAP,
   mappedIssueLabelIds,
   mappedSnapshot,
@@ -1200,7 +1201,11 @@ async function applyIssueState(
   if (statusChanged && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
 
   // Mapped labels (08B): merged as a set, never a conflict; the task's unmapped labels stay.
-  const labelMap = input.access.connectionId ? await connectionLabelMap(tx, input.access.connectionId) : EMPTY_LABEL_MAP
+  // A mapped label the issue now shows under a type or priority name (renamed on GitHub, its delivery missed) means
+  // that now: its mapping goes here, and the label counts as unmapped on both sides (the task keeps its label).
+  const labelMap = input.access.connectionId
+    ? await dropRenamedIntoReserved(tx, input.access.connectionId, issue)
+    : EMPTY_LABEL_MAP
   let labelSnapshot: number[] = []
   let labelPush = false
   let labelsChanged = false
@@ -1278,7 +1283,8 @@ async function applyIssueState(
   }
   // Mapped labels left to add or remove on GitHub go out as their own op (08B).
   if (labelPush && !ctx.noLabelQueue && !input.access.oneWay) {
-    await enqueueSyncOp(tx, { kind: 'issue_labels', taskId: existing.id })
+    // Never sooner than a push already waiting for its backoff (an echo of its own half-done write must not retry it).
+    await enqueueSyncOp(tx, { kind: 'issue_labels', taskId: existing.id, keepDue: true })
   }
   const conflictAssignees = newConflictFields.length ? nextAssignees : []
 
@@ -1602,7 +1608,7 @@ export async function createTaskFromIssue(
     .select({ id: githubRepoConnection.id })
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.id)))
-  const importMap = importConnection ? await connectionLabelMap(tx, importConnection.id) : EMPTY_LABEL_MAP
+  const importMap = importConnection ? await dropRenamedIntoReserved(tx, importConnection.id, issue) : EMPTY_LABEL_MAP
   const importedLabels = mappedIssueLabelIds(issue, importMap).slice(0, LABELS_PER_TASK)
   if (importedLabels.length) {
     await tx

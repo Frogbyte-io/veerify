@@ -806,6 +806,33 @@ export async function confirmPushLabels(
   return safe
 }
 
+/**
+ * The connection's mappings for a delivered or read issue (08B), after dropping those whose label the issue now shows
+ * under a type or priority name (renamed on GitHub, its `label` delivery missed). Call in the delivery's transaction
+ * (repository lock held).
+ */
+export async function dropRenamedIntoReserved(
+  tx: Tx,
+  connectionId: string,
+  issue: Pick<GithubIssuePayload, 'labels'>
+): Promise<LabelMap> {
+  const map = await connectionLabelMap(tx, connectionId)
+  const renamed = issueLabelRefs(issue).filter(
+    (label) =>
+      label.id !== null &&
+      map.byGithubId.has(label.id) &&
+      (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
+  )
+  if (!renamed.length) return map
+  const ids = renamed.map((label) => label.id as number)
+  const [connection] = await tx.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+  await tx
+    .delete(githubLabelMapping)
+    .where(and(eq(githubLabelMapping.connectionId, connectionId), inArray(githubLabelMapping.githubLabelId, ids)))
+  if (connection) await afterMappingChange(tx, connection, ids, { read: false })
+  return labelMapOf(map.rows.filter((row) => !ids.includes(row.githubLabelId)))
+}
+
 /** No mappings (a link without a connection, or a personal task). */
 export const EMPTY_LABEL_MAP: LabelMap = labelMapOf([])
 
@@ -817,8 +844,6 @@ export function mappedIssueLabelIds(issue: Pick<GithubIssuePayload, 'labels'>, m
   if (!map.rows.length) return []
   const byName = new Map(map.rows.map((row) => [row.githubLabelName.toLowerCase(), row.githubLabelId]))
   const ids = issueLabelRefs(issue)
-    // A type or priority label means that, also one a mapped label was renamed into (its delivery missed).
-    .filter((label) => prefixed(label.name, 'type') === null && prefixed(label.name, 'priority') === null)
     .map((label) =>
       label.id !== null
         ? map.byGithubId.has(label.id)
