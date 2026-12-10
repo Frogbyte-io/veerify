@@ -1348,4 +1348,112 @@ describe('security review round 3 regressions (real Postgres)', () => {
       )
     expect(queued).toHaveLength(1)
   })
+
+  describe('#202 follow-ups', () => {
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    const handoffsOf = (taskId: string) =>
+      db.select().from(schema.agentHandoff).where(eq(schema.agentHandoff.taskId, taskId))
+
+    it('a handoff reservation whose token expires while its insert waits is rolled back (no quota charged)', async () => {
+      await handoff.saveAgentWebhook(f.orgId, f.ownerId, { name: 'Agent', url: 'https://agent.example.test/202-1' })
+      let calls = 0
+      handoff.setHandoffSenderForTests(async () => {
+        calls++
+        return { status: 202 }
+      })
+      const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+      const target = await createTask(f.proj, f.ownerId, { title: '202-1 reservation' })
+      await db
+        .update(schema.oauthToken)
+        .set({ expiresAt: new Date(Date.now() + 1500) })
+        .where(eq(schema.oauthToken.id, ctx.tokenId!))
+      const { user } = await import('../../server/database/schema/auth')
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          // The reservation's user foreign key waits for this lock.
+          await tx.execute(sql`select 1 from ${user} where ${user.id} = ${f.memberId} for update`)
+        },
+        () => call(ctx, 'hand_off_to_agent', { key: target.key }),
+        () => pause(2000)
+      )
+      const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+      expect(result.isError).toBe(true)
+      expect(result.body.error.code).toBe('TOKEN_RENEWED')
+      expect(calls).toBe(0)
+      expect(await handoffsOf(target.id)).toHaveLength(0)
+    })
+
+    it('an unsubscribe whose token expires while its update waits is rolled back', async () => {
+      const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+      receiver('/202-2')
+      const { id } = await events.subscribe(ctx, {
+        name: 'inbox.message.received',
+        arguments: { project: f.proj.id },
+        delivery: { mode: 'webhook', url: 'https://receiver.example.test/202-2', secret: SECRET },
+      })
+      await db
+        .update(schema.oauthToken)
+        .set({ expiresAt: new Date(Date.now() + 1500) })
+        .where(eq(schema.oauthToken.id, ctx.tokenId!))
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          // A table SHARE lock (as maintenance takes) lets the row locks through but holds the UPDATE.
+          await tx.execute(sql`lock table ${schema.oauthEventSubscription} in share mode`)
+        },
+        () =>
+          events.unsubscribe(ctx, {
+            name: 'inbox.message.received',
+            arguments: { project: f.proj.id },
+            delivery: { mode: 'webhook', url: 'https://receiver.example.test/202-2' },
+          }),
+        () => pause(2000)
+      )
+      expect(outcome.status).toBe('rejected')
+      expect((outcome as PromiseRejectedResult).reason).toMatchObject({ data: { reason: 'token_renewed' } })
+      const [row] = await db
+        .select()
+        .from(schema.oauthEventSubscription)
+        .where(eq(schema.oauthEventSubscription.id, id))
+      expect(row!.active).toBe(true)
+    })
+
+    it('settling a handoff waits for a project deletion that started after the POST instead of deadlocking', async () => {
+      await handoff.saveAgentWebhook(f.orgId, f.ownerId, { name: 'Agent', url: 'https://agent.example.test/202-3' })
+      const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+      const target = await createTask(f.proj, f.ownerId, { title: '202-3 settle' })
+      let deletion: Promise<void> = Promise.resolve()
+      handoff.setHandoffSenderForTests(async () => {
+        // A project deletion starting while the POST is out: it gets the project once the send transaction ends, then
+        // (cascading) the task, then the attempt. Rolled back, so nothing is really deleted.
+        deletion = db
+          .transaction(async (tx) => {
+            const pidRow = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+            const pid = Number(pidRow.rows[0]!.pid)
+            await tx.execute(sql`select 1 from ${project} where ${project.id} = ${f.proj.id} for update`)
+            await tx.execute(sql`select 1 from ${task} where ${task.id} = ${target.id} for update`)
+            const deadline = Date.now() + 5000
+            for (;;) {
+              const blocked = await db.execute<{ n: number }>(
+                sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`
+              )
+              if ((blocked.rows[0]?.n ?? 0) > 0) break
+              if (Date.now() > deadline) throw new Error('the settlement never waited for the deletion')
+              await pause(20)
+            }
+            await tx.execute(
+              sql`select 1 from ${schema.agentHandoff} where ${schema.agentHandoff.taskId} = ${target.id} for update`
+            )
+            tx.rollback()
+          })
+          .catch((error: unknown) => {
+            if ((error as Error).message !== 'Rollback') throw error
+          })
+        return { status: 202 }
+      })
+      const result = await call(ctx, 'hand_off_to_agent', { key: target.key })
+      await deletion
+      expect(result.isError).toBeFalsy()
+      expect((await handoffsOf(target.id)).map((row) => row.status)).toEqual(['delivered'])
+    })
+  })
 })

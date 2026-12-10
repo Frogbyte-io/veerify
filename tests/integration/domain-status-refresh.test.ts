@@ -2,15 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-// Always the scratch database, never the shared dev or integration ones.
+// A scratch database of its own on the server the environment points at (only the name changes, #201).
 // Prepare it once: createdb veerify_domain_refresh && PGDATABASE=veerify_domain_refresh yarn db:migrate
-vi.hoisted(() => {
-  delete process.env.DATABASE_URL
-  process.env.PGHOST = 'localhost'
-  process.env.PGPORT = '5432'
-  process.env.PGUSER = 'veerify'
-  process.env.PGPASSWORD = 'veerifypassword'
-  process.env.PGDATABASE = 'veerify_domain_refresh'
+await vi.hoisted(async () => {
+  const { useScratchDatabase } = await import('./helpers/scratch-db')
+  useScratchDatabase('veerify_domain_refresh')
 })
 
 /* eslint-disable import/first -- the env must be set before the database module loads */
@@ -24,7 +20,11 @@ import {
   createDrizzleRefreshStore,
   runDomainStatusRefresh,
 } from '../../server/services/domains/status-refresh'
+import { reportScratchSkip, scratchDatabaseProblem } from './helpers/scratch-db'
 /* eslint-enable import/first */
+
+const scratchProblem = await scratchDatabaseProblem('veerify_domain_refresh')
+reportScratchSkip('domain-status-refresh', scratchProblem)
 
 const run = randomUUID().slice(0, 8)
 const now = new Date('2026-10-25T12:00:00.000Z')
@@ -90,6 +90,7 @@ async function settingsFor(projectId: string) {
 }
 
 beforeAll(async () => {
+  if (scratchProblem) return
   expect(process.env.PGDATABASE).toBe('veerify_domain_refresh')
   await db.insert(organization).values({ id: orgId, name: 'DR org', slug: `dr-${run}`, createdAt: now, updatedAt: now })
   await db.insert(user).values([
@@ -112,12 +113,13 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  if (scratchProblem) return
   await db.delete(project).where(inArray(project.id, projectIds))
   await db.delete(organization).where(eq(organization.id, orgId))
   await db.delete(user).where(inArray(user.id, Object.values(users)))
 })
 
-describe('domain status refresh store', () => {
+describe.skipIf(scratchProblem)('domain status refresh store', () => {
   it('lists only current domains that are due, never-checked first', async () => {
     const never = await addDomain('never')
     const pendingDue = await addDomain('pending-due', { lastCheckedAt: ago(PENDING_RECHECK_MS + 1000) })

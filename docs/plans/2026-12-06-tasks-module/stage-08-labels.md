@@ -39,6 +39,44 @@ the 07B / 07C plans.
 - **One-way repositories (07C):** labels follow GitHub only; nothing is pushed (no `issue_labels` op).
 - **Imports (07C picker and auto-import)** set mapped labels through the shared `createTaskFromIssue`.
 
+## Decisions made while building 08B (2026-12-10)
+
+- **Base:** 07C2 merged, so 08B is cut from `main` (`agent/TASKS-08B-label-mapping`); one migration (`0115`) adds
+  `github_label_mapping`, `task_github_issue.snap_labels`, `task_github_issue.labels_in_flight` and the `issue_labels`
+  op kind.
+- **Its own `issue_labels` op, not part of `issue_push`** (a parallel build, #209, merged labels into the field push
+  instead; closed in favour of this one): labels write through GraphQL by node id with their own answer, failures and
+  retries, so a refused or rate-limited label write never fails, retries or repeats title, body, state or assignee
+  pushes, nor the other way round (the worker still runs one op of a task at a time, so a label push that is running
+  delays a field push by that run, not by its backoff); a burst of label changes coalesces into one op; and the label echo marker
+  (`labels_in_flight`) and write-back stay separate from `push_in_flight`, so neither op can clear the other's.
+- **Echo of a label push:** its own column, `labels_in_flight` (`{ add, remove }` label ids), instead of a key in
+  `push_in_flight`, so a field push and a label push never clear each other's marker.
+- **Routing labels** are reserved across every connection of the repository in the workspace, and a routing label
+  cannot be set to a label mapped on any connection of that repository (`LABEL_MAPPED`), not just its own.
+- **Reading a repository's labels** needs the same as reading its issues: reachable, and a private repository's
+  sharing confirmed.
+- **New issues:** `issue_create` links the issue and queues `issue_push`, whose read merges labels and queues
+  `issue_labels`; `issue_labels` itself ends for a pending create.
+- **Deleted labels** (webhook, listing, or a node GitHub cannot resolve) drop the mapping and the snapshot entry
+  without reading every linked issue; mapping changes do read them (union).
+- **Per-task cap (20):** GitHub labels a task has no room for are left off the task and out of the snapshot, so they
+  are never removed from GitHub and are tried again on the next read.
+- **One-way repositories** merge labels as sets like two-way ones (as assignees do) and push nothing: GitHub's changes
+  apply, and a Tasks label that was never on GitHub (one just mapped) stays on the task. This replaces "labels follow
+  GitHub only" above.
+- **Write-back of a label push** records in the snapshot only what the push sent and GitHub's answer confirms, never
+  every label GitHub shows (a label the task has no room for, or a GitHub change whose delivery is still on its way,
+  must not read as removed in Veerify).
+- **A mapping cannot change while a push of its label is on its way** (409); the push reads the mapping under the
+  link's row lock before it marks and sends.
+- **Renamed into a reserved name** (a `type:*`, `priority:*` or routing label) on GitHub: the mapping goes, as for a
+  deleted label.
+- **Reading labels** checks the repository on GitHub before and after the listing (as the issue picker does), so a
+  repository that turned private shows nothing without the sharing confirmation.
+- **Stored issue state:** `remote_state.labelIds` only when the payload carries every label's id; otherwise the names
+  decide (states stored before 08B).
+
 ## User decisions this plan follows (2026-12-08)
 
 1. **Tasks labels (08A):** per project; a label has a name and a colour; names are unique per project ignoring case

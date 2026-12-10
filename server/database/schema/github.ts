@@ -14,7 +14,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { feedback, project } from './feedback'
-import { task, taskComment } from './tasks'
+import { task, taskComment, taskLabel } from './tasks'
 
 /**
  * The Veerify GitHub App (Stage 06, `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code lives in
@@ -193,6 +193,8 @@ export interface GithubIssueState {
   state: string
   stateReason: string | null
   labels: string[]
+  /** GitHub label ids, sorted (Stage 08B; absent in states stored before it). */
+  labelIds?: number[]
   assigneeIds: number[]
 }
 
@@ -246,6 +248,14 @@ export const taskGithubIssue = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::bigint[]`),
+    /**
+     * GitHub label ids of mapped labels (`github_label_mapping`) both sides agreed on last, sorted (Stage 08B). Only
+     * mapped labels are compared; mapping or unmapping a label removes its id here, so the next merge ends in the union.
+     */
+    snapLabels: bigint('snap_labels', { mode: 'number' })
+      .array()
+      .notNull()
+      .default(sql`'{}'::bigint[]`),
     /** The task type the `type:*` label gave (`bug`, `story`, `task`), or null. */
     snapTypeLabel: text('snap_type_label'),
     /** The priority the `priority:*` label gave (`none` without one), or null. */
@@ -278,6 +288,12 @@ export const taskGithubIssue = pgTable(
      * never looks like a change on GitHub (and a newer Veerify edit made meanwhile is pushed, not a conflict).
      */
     pushInFlight: jsonb('push_in_flight').$type<Record<string, unknown> | null>(),
+    /**
+     * The mapped labels an `issue_labels` push is adding and removing right now (GitHub label ids, 08B), until its
+     * answer is written back: their echo never looks like a change on GitHub. Kept apart from `push_in_flight`, so a
+     * field push and a label push never clear each other's.
+     */
+    labelsInFlight: jsonb('labels_in_flight').$type<{ add: number[]; remove: number[]; at?: string } | null>(),
     /** The reconcile's last cheap read of the issue (state, `updatedAt`, assignees, labels, comment counts). */
     fingerprint: jsonb('fingerprint').$type<GithubIssueFingerprint | null>(),
     /** When the reconcile reads this issue next; `null` = not polled (closed for a day; webhooks still apply). */
@@ -385,8 +401,8 @@ export const githubSyncOp = pgTable(
   {
     id: text('id').primaryKey(),
     /**
-     * `issue_create` | `issue_push` | `issue_close` | `comment_push` | `comment_delete` | `issue_read` |
-     * `comments_read` | `feedback_issue` | `repo_read`
+     * `issue_create` | `issue_push` | `issue_close` | `issue_labels` | `comment_push` | `comment_delete` |
+     * `issue_read` | `comments_read` | `feedback_issue` | `repo_read`
      */
     kind: text('kind').notNull(),
     taskId: text('task_id').references(() => task.id, { onDelete: 'cascade' }),
@@ -438,10 +454,61 @@ export const githubSyncOp = pgTable(
     dueIdx: index('github_sync_op_due_idx').on(table.notBefore),
     kindCheck: check(
       'github_sync_op_kind_check',
-      sql`${table.kind} in ('issue_create','issue_push','issue_close','comment_push','comment_delete','issue_read','comments_read','feedback_issue','repo_read')`
+      sql`${table.kind} in ('issue_create','issue_push','issue_close','issue_labels','comment_push','comment_delete','issue_read','comments_read','feedback_issue','repo_read')`
     ),
   })
 )
+
+/**
+ * A GitHub label mapped to a Tasks label for one repository connection (Stage 08B,
+ * `docs/plans/2026-12-06-tasks-module/stage-08-labels.md`). One to one per connection; mapped labels sync both ways on
+ * linked issues (`server/services/github/labels.ts`). The GitHub label is stored by id and node id, so a rename on
+ * GitHub keeps the mapping; `github_label_name` is only what GitHub last told us.
+ */
+export const githubLabelMapping = pgTable(
+  'github_label_mapping',
+  {
+    id: text('id').primaryKey(),
+    connectionId: text('connection_id')
+      .notNull()
+      .references(() => githubRepoConnection.id, { onDelete: 'cascade' }),
+    /** Copied from the connection, for the `label` webhook. */
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    githubLabelId: bigint('github_label_id', { mode: 'number' }).notNull(),
+    githubLabelNodeId: text('github_label_node_id').notNull(),
+    githubLabelName: text('github_label_name').notNull(),
+    /** Deleting the Veerify label drops its mappings; nothing is deleted on GitHub. */
+    taskLabelId: text('task_label_id')
+      .notNull()
+      .references(() => taskLabel.id, { onDelete: 'cascade' }),
+    /**
+     * When GitHub last confirmed, after the mapping was written, that the label exists and is not reserved (a type,
+     * priority or routing label). Until then the mapping does nothing in the sync: a label renamed on GitHub while it
+     * was being mapped never touches a task.
+     */
+    verifiedAt: timestamp('verified_at'),
+    /**
+     * Set while a confirmed mapping is taken out of the sync because a payload named its label as reserved
+     * (`suspendMappings`): confirmed again, it comes back without the union a new mapping gets.
+     */
+    suspendedAt: timestamp('suspended_at'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    githubLabelIdx: uniqueIndex('github_label_mapping_github_label_idx').on(table.connectionId, table.githubLabelId),
+    taskLabelIdx: uniqueIndex('github_label_mapping_task_label_idx').on(table.connectionId, table.taskLabelId),
+    repoLabelIdx: index('github_label_mapping_repo_label_idx').on(table.repoId, table.githubLabelId),
+    labelIdx: index('github_label_mapping_label_idx').on(table.taskLabelId),
+  })
+)
+
+export type GithubLabelMappingRow = typeof githubLabelMapping.$inferSelect
 
 /**
  * What a delivery said about an issue or comment Veerify has no task or comment for yet (Stage 07): `issue_closed` /

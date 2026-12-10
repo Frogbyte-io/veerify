@@ -163,6 +163,13 @@
           </Alert>
         </section>
 
+        <TaskGithubLabelMapping
+          v-if="open && connection.contentShared && !connection.accessLost"
+          :project-id="projectId"
+          :connection="connection"
+          :can-manage="canManage"
+        />
+
         <section class="space-y-2" aria-labelledby="repo-settings-routing">
           <h3 id="repo-settings-routing" class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Routing between Veerify projects
@@ -258,7 +265,7 @@ const SELECT_CLASS =
 /**
  * Repository settings (Stage 07C): automatic import and the type / priority imported issues get without labels, the
  * sync direction (with what one-way leaves behind), and routing (label filter, default project). One PATCH of what
- * changed. Members see it read-only. 08B adds the label mapping through the `extra` slot.
+ * changed. Members see it read-only. Labels (08B, `TaskGithubLabelMapping`) save per row, apart from Save.
  */
 export default {
   name: 'TaskGithubRepoSettings',

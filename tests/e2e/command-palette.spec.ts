@@ -3,8 +3,8 @@ import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi, getActiveProjectViaApi } from './helpers/projects'
 
 /**
- * Command palette (issue #125, phase 1): the shortcut, keyboard use and focus, filtering, a create action,
- * a "This page" action, switching project, and a switched-off tool's actions missing.
+ * Command palette (issue #125): the shortcut, keyboard use and focus, filtering, a create action, a "This page"
+ * action, switching project, a switched-off tool's actions missing, and (phase 2) record search with "Create task".
  * Two projects: one with Tasks on, one with Tasks off. The tests share them and run serially.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
@@ -187,6 +187,41 @@ test('a task page offers its own actions', async ({ page }) => {
   await page.keyboard.press('Escape')
 })
 
+test('search finds a task by title and opens it; nothing found offers a new task with the text', async ({ page }) => {
+  await login(page)
+  const title = `Searchable palette task ${RUN}`
+  const created = await page.request.post(`/api/tasks/projects/${onProjectId}`, { data: { title } })
+  expect(created.status(), await created.text()).toBe(201)
+  const task = (await created.json()).data as { id: string; key: string }
+
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill(`palette task ${RUN}`)
+  const result = palette(page).getByTestId(`command-search-item-search:task:${task.id}`)
+  await expect(result).toBeVisible({ timeout: 15_000 })
+  await expect(result).toContainText(task.key)
+  await expect(
+    palette(page).getByTestId('command-search-group-tasks').locator('[data-slot="command-group-heading"]')
+  ).toHaveText('Tasks')
+  await result.click()
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}`), { timeout: 60_000 })
+
+  // Nothing matches: "Create task" opens New task with what was typed as the description.
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  const text = `zz nothing like this ${RUN}`
+  await page.getByTestId('command-palette-input').fill(text)
+  const create = palette(page).getByTestId('command-search-create-task')
+  await expect(create).toHaveText(`Create task “${text}”`, { timeout: 15_000 })
+  await create.click()
+  await expect(page.getByTestId('task-create-dialog')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('task-create-description')).toHaveValue(text)
+  await expect(page).not.toHaveURL(/text=/)
+  await page.keyboard.press('Escape')
+})
+
 test('New changelog entry opens the editor, or the project picker in All projects', async ({ page }) => {
   await login(page)
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
@@ -227,19 +262,18 @@ test('switching project from the palette, and a switched-off tool has no actions
   await page.keyboard.press('Enter')
   await expect(palette(page)).toBeHidden()
   await expect.poll(async () => (await getActiveProjectViaApi(page.request)).id, { timeout: 15_000 }).toBe(offProjectId)
-  await expect(page.getByTestId('app-sidebar').getByRole('link', { name: 'Tasks', exact: true })).toHaveCount(0, {
-    timeout: 15_000,
-  })
+  // The sidebar follows the switch. (Its "You → Tasks" link stays: Tasks is on in the other project.)
+  await expect(page.getByTestId('app-sidebar')).toContainText(OFF_NAME, { timeout: 15_000 })
 
   await openWithShortcut(page)
   await expect(item(page, 'feedback.new')).toBeVisible()
-  await expect(item(page, 'tasks.new')).toHaveCount(0)
-  await expect(item(page, 'goto:/tasks')).toHaveCount(0)
-  await expect(item(page, 'goto:/tasks/settings')).toHaveCount(0)
+  // Changelog is off in this project: none of its actions.
+  await expect(item(page, 'changelog.new')).toHaveCount(0)
   await page.getByTestId('command-palette-input').fill('task')
-  // Tasks is on in another project, so personal tasks stay; nothing for this project's Tasks.
+  // Tasks is off here but on in another project: New task stays (it asks where the task goes) and personal tasks
+  // stay; this project's own Tasks settings do not.
+  await expect(item(page, 'tasks.new')).toBeVisible()
   await expect(item(page, 'tasks.new-personal')).toBeVisible()
-  await expect(item(page, 'goto:/tasks/mine')).toBeVisible()
-  await expect(item(page, 'tasks.new')).toHaveCount(0)
+  await expect(item(page, 'goto:/tasks/settings')).toHaveCount(0)
   await page.keyboard.press('Escape')
 })
