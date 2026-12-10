@@ -429,6 +429,47 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(mappings).toHaveLength(2)
     })
 
+    it('an add GitHub confirmed is recorded even when the remove after it fails', async () => {
+      const { taskId, issue } = await linkedTask('Partial', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      // The task swaps `frontend` for `bug`; `frontend` is deleted on GitHub right before the remove reaches it.
+      github.beforeAnswer(
+        (call) => call.path === '/graphql' && String(call.body?.query).includes('removeLabelsFromLabelable'),
+        () => {
+          github.deleteLabel(repo, 'frontend')
+        }
+      )
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.snapLabels).toContain(github.labelOf(repo, 'bug').id)
+      expect(link!.labelsInFlight).toBeNull()
+    })
+
+    it('a late answer never undoes a newer change to the same label', async () => {
+      const { taskId, issue } = await linkedTask('Late answer')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      github.afterApplied(
+        (call) => call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable'),
+        async () => {
+          // Before the answer is written back: its echo, then someone removes `bug` on GitHub, then the person adds it
+          // again in Veerify.
+          await deliver('issues', { action: 'labeled', issue: payloadOf(issue) })
+          await changeOnGithub(issue, 'unlabeled', (item) => {
+            item.labels = item.labels.filter((label) => label.name !== 'bug')
+          })
+          await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+        }
+      )
+      await runWorker()
+      await runWorker()
+      // The person's latest add wins: on the task and on GitHub.
+      expect(await labelNamesOf(taskId)).toEqual(['bug'])
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id
@@ -436,6 +477,12 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .update(taskGithubIssue)
         .set({ labelsInFlight: { add: [bugId], remove: [] } })
         .where(eq(taskGithubIssue.taskId, taskId))
+      // A marker left behind by a push that ended blocks nothing.
+      await setLabelMapping(config, proj(), fx.ownerId, connectionId, bugId, { labelId: labels.bug })
+      // While its push exists, the mapping cannot change.
+      await db
+        .insert(githubSyncOp)
+        .values({ id: randomUUID(), kind: 'issue_labels', taskId, notBefore: new Date(Date.now() + 3_600_000) })
       await expect(setLabelMapping(config, proj(), fx.ownerId, connectionId, bugId, 'none')).rejects.toMatchObject({
         statusCode: 409,
       })

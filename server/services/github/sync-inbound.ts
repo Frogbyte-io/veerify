@@ -130,7 +130,13 @@ export interface DeliveryContext {
   /** The worker's own read before an `issue_labels` push (08B): the labels left to push go out with that same op. */
   noLabelQueue?: boolean
   /** Set by `applyIssueState` (08B): the mapped labels merged, and the issue's mapped labels as read. */
-  labelMerge?: { merged: number[]; remote: number[]; connectionId: string } | null
+  labelMerge?: {
+    merged: number[]
+    remote: number[]
+    connectionId: string
+    /** The mappings the merge used (GitHub label id → Tasks label and node id). */
+    mapping: Map<number, { taskLabelId: string; nodeId: string }>
+  } | null
   /**
    * A full read of the issue's comments (07B `comments_read`): comments written before the issue became a task are its
    * history and notify nobody.
@@ -1205,6 +1211,9 @@ async function applyIssueState(
       merged: labels.merged,
       remote: remoteLabels,
       connectionId: input.access.connectionId!,
+      mapping: new Map(
+        labelMap.rows.map((row) => [row.githubLabelId, { taskLabelId: row.taskLabelId, nodeId: row.githubLabelNodeId }])
+      ),
     }
   }
 

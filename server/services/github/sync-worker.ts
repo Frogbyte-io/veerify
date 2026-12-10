@@ -165,6 +165,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
         return 'failed'
       }
       if (op.kind === 'issue_create') await forgetRefusedTaskCreate(op.taskId)
+      // A refused label push ends here: its in-flight marker goes with it.
+      if (op.kind === 'issue_labels' && op.taskId) {
+        await db.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.taskId, op.taskId))
+      }
       await finishOp(op)
       return 'failed'
     }

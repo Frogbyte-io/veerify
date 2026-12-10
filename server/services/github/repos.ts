@@ -530,6 +530,9 @@ export async function withLockedConnection<T>(
     // (`feedback-lock.ts`). Then the workspace repository's lock (a connection's repository never changes), then the
     // installation row, with the workspace and suspension checked under it. (A removed installation took its
     // connections with it: 409, and a reload shows them gone.)
+    // The acting admin's user row first (key share), before every other lock: an account deletion locks the user row
+    // and then clears or cascades rows this write locks (the installation's `linked_by_user_id`, memberships).
+    await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('key share')
     await lockFeedbackGithubProject(tx, proj.id)
     await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)

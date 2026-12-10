@@ -6,6 +6,7 @@ import {
   githubInstallation,
   githubLabelMapping,
   githubRepoConnection,
+  githubSyncOp,
   taskGithubIssue,
   type GithubLabelMappingRow,
   type GithubRepoConnectionRow,
@@ -448,10 +449,28 @@ async function assertNotInFlight(tx: Tx, connection: { projectId: string; repoId
     .where(and(eq(taskGithubIssue.repoId, connection.repoId), eq(task.projectId, connection.projectId)))
     .orderBy(taskGithubIssue.id)
     .for('update', { of: taskGithubIssue })
-  const busy = links.some(
+  const marked = links.filter(
     (link) => link.labelsInFlight?.add?.includes(githubLabelId) || link.labelsInFlight?.remove?.includes(githubLabelId)
   )
-  if (busy) {
+  // Only a marker whose push still exists counts: one left behind by a push that ended (refused, link broken) never
+  // blocks the mapping.
+  const pending = marked.length
+    ? await tx
+        .select({ id: githubSyncOp.id })
+        .from(githubSyncOp)
+        .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, githubSyncOp.taskId))
+        .where(
+          and(
+            eq(githubSyncOp.kind, 'issue_labels'),
+            inArray(
+              taskGithubIssue.id,
+              marked.map((link) => link.id)
+            )
+          )
+        )
+        .limit(1)
+    : []
+  if (pending.length) {
     fail(409, ErrorCode.CONFLICT, 'This label is being synced with GitHub right now. Try again in a moment.')
   }
 }
