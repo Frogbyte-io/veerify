@@ -58,7 +58,7 @@ Sprints, subtasks, PR opened → task moves to Review, configurable task statuse
   - `server/services/realtime` for live board updates;
   - `notification` for alerts;
   - better-auth GitHub accounts for user ↔ GitHub login mapping.
-- The current GitHub integration (`githubIntegration`, `githubIssueLink`, OAuth connect, `issues.closed` webhook) has no users yet and is replaced, not migrated. (Changed 2026-12-08, user decision: it stays, with its OAuth app and `GITHUB_CLIENT_*`, until Stage 07 creates issues from feedback on the App and migrates its settings; see `stage-06-github-app.md`.) (Removed in 07D, #186, without a migration: no customers yet.)
+- The current GitHub integration (`githubIntegration`, `githubIssueLink`, OAuth connect, `issues.closed` webhook) has no users yet and is replaced, not migrated: it was removed in 07D (#186), with its OAuth app and `GITHUB_CLIENT_*`, once Stage 07 filed feedback on the App.
 - Work branches from `main`.
 
 ## Approaches considered
@@ -120,7 +120,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 **Configuration and hosting:**
 
 - We register one Veerify GitHub App for app.veerify.io.
-- These come from env and are added to `.env.example`: App ID, slug, client ID, client secret, private key and webhook secret. The old `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` are replaced for sign-in; they stay through Stage 07 for the feedback GitHub integration (2026-12-08).
+- These come from env and are added to `.env.example`: App ID, slug, client ID, client secret, private key and webhook secret. The old `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` are replaced for sign-in and were removed with the old feedback GitHub integration in 07D (#186).
 - A `docs/github-app.md` setup guide explains how self-hosters register their own App: required permissions, events and callback URLs.
 
 **GitHub → Veerify:**
