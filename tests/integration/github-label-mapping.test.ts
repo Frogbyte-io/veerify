@@ -13,6 +13,7 @@ import {
 import { taskLabel } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
+import { queueLinkReads } from '../../server/services/github/outbox'
 import {
   connectionLabelMap,
   listLabelMappings,
@@ -313,6 +314,27 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
         .where(eq(githubRepoConnection.id, connectionId))
       await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connectionId))
     }
+  })
+
+  it('a repository the app reaches again has its pending label mappings checked', async () => {
+    const created = await createLabel(fx.proj.id, fx.ownerId, { name: 'Waiting' })
+    await db.insert(githubLabelMapping).values({
+      id: randomUUID(),
+      connectionId,
+      repoId,
+      githubLabelId: idOf('docs'),
+      githubLabelNodeId: github.labelOf(repo, 'docs').node_id,
+      githubLabelName: 'docs',
+      taskLabelId: created.id,
+      verifiedAt: null,
+    })
+    await db.transaction((tx) => queueLinkReads(tx, rowId, [repoId]))
+    const reads = await db
+      .select()
+      .from(githubSyncOp)
+      .where(and(eq(githubSyncOp.kind, 'repo_read'), eq(githubSyncOp.connectionId, connectionId)))
+    expect(reads).toHaveLength(1)
+    await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connectionId))
   })
 
   it('GitHub down: 502 and nothing changes', async () => {

@@ -427,6 +427,19 @@ export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)
+  // Label mappings still waiting for GitHub (08B) on the connections that reach these repositories again: the
+  // connection's repository read checks them.
+  await tx.execute(sql`
+    insert into github_sync_op (id, kind, connection_id, not_before, created_at, updated_at)
+    select gen_random_uuid()::text, 'repo_read', c.id, now(), now(), now()
+    from github_repo_connection c
+    where c.installation_row_id = ${installationRowId}
+      ${repoIds ? sql`and c.repo_id = any(${`{${repoIds.map((id) => Math.trunc(id)).join(',')}}`}::bigint[])` : sql``}
+      and exists (select 1 from github_label_mapping m where m.connection_id = c.id and m.verified_at is null)
+    on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
+      coalesce(connection_id, ''))
+    do update set revision = github_sync_op.revision + 1, not_before = excluded.not_before, updated_at = now()
+  `)
   if (queued.rowCount) {
     await tx
       .update(taskGithubIssue)
