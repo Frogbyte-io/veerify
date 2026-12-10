@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import {
@@ -56,6 +56,8 @@ export interface GithubLabelRowDto {
   reserved: ReservedReason | null
   /** The Tasks label it is mapped to. */
   taskLabelId: string | null
+  /** Mapped, but GitHub has not confirmed the label yet: it does not sync until then. */
+  pending: boolean
 }
 
 export interface LabelMappingView {
@@ -201,9 +203,17 @@ export async function afterMappingChange(
     .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
     .where(and(eq(taskGithubIssue.repoId, connection.repoId), eq(task.projectId, connection.projectId)))
   if (!links.length) return
+  // The labels leave the snapshot and any push marker: what a push of the former mapping left must not count for the
+  // new one.
   await tx
     .update(taskGithubIssue)
     .set({
+      labelsInFlight: sql`case when ${taskGithubIssue.labelsInFlight} is null then null else jsonb_build_object(
+        'add', coalesce((select jsonb_agg(value) from jsonb_array_elements(${taskGithubIssue.labelsInFlight}->'add') value
+          where not (value::text::bigint = any(${bigintArray(ids)}::bigint[]))), '[]'::jsonb),
+        'remove', coalesce((select jsonb_agg(value) from jsonb_array_elements(${taskGithubIssue.labelsInFlight}->'remove') value
+          where not (value::text::bigint = any(${bigintArray(ids)}::bigint[]))), '[]'::jsonb),
+        'at', ${taskGithubIssue.labelsInFlight}->'at') end`,
       snapLabels: sql`array(select unnest(${taskGithubIssue.snapLabels}) except select unnest(${bigintArray(ids)}::bigint[]) order by 1)`,
     })
     .where(
@@ -302,6 +312,13 @@ export async function listLabelMappings(
     await refreshFromListing(tx, current, listing, routing)
     return { byId: await mappingsOf(tx, connection.id), routing }
   })
+  // Mappings GitHub has not confirmed yet are checked now (best effort: they stay inert while it cannot answer).
+  if ([...mappings.byId.values()].some((mapping) => !mapping.verifiedAt)) {
+    const { dropped } = await verifyMappings(config, proj, connection)
+    for (const id of dropped) mappings.byId.delete(id)
+    const fresh = await mappingsOf(db, connection.id)
+    for (const [id, row] of fresh) if (mappings.byId.has(id)) mappings.byId.set(id, row)
+  }
   const labels = listing.labels
     .map(
       (label): GithubLabelRowDto => ({
@@ -311,6 +328,7 @@ export async function listLabelMappings(
         description: label.description ?? null,
         reserved: reservedReason(label.name, mappings.routing),
         taskLabelId: mappings.byId.get(label.id)?.taskLabelId ?? null,
+        pending: Boolean(mappings.byId.get(label.id) && !mappings.byId.get(label.id)!.verifiedAt),
       })
     )
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
@@ -345,7 +363,7 @@ async function writeMapping(
   label: GithubLabelPayload,
   taskLabelId: string,
   userId: string
-): Promise<void> {
+): Promise<boolean> {
   const stored = await mappingsOf(tx, connection.id)
   const other = [...stored.values()].find(
     (mapping) => mapping.taskLabelId === taskLabelId && mapping.githubLabelId !== label.id
@@ -358,7 +376,7 @@ async function writeMapping(
     )
   }
   const existing = stored.get(label.id)
-  if (existing?.taskLabelId === taskLabelId) return
+  if (existing?.taskLabelId === taskLabelId) return false
   const now = new Date()
   if (existing) {
     await tx
@@ -367,6 +385,8 @@ async function writeMapping(
         taskLabelId,
         githubLabelName: label.name,
         githubLabelNodeId: label.node_id,
+        // Changed: inert until GitHub confirms the label right after this commits (`verifyMappings`).
+        verifiedAt: null,
         createdByUserId: userId,
         updatedAt: now,
       })
@@ -380,11 +400,13 @@ async function writeMapping(
       githubLabelNodeId: label.node_id,
       githubLabelName: label.name,
       taskLabelId,
+      verifiedAt: null,
       createdByUserId: userId,
       createdAt: now,
       updatedAt: now,
     })
   }
+  return true
 }
 
 /**
@@ -445,24 +467,27 @@ export async function setLabelMapping(
       if (!own) fail(400, 'UNKNOWN_LABEL', 'Label not found in this project')
       taskLabelId = own.id
     }
-    await writeMapping(tx, locked, label!, taskLabelId, userId)
-    // The reads wait a moment: the label is checked on GitHub once more right after this commits.
-    if (before?.taskLabelId !== taskLabelId) {
-      await afterMappingChange(tx, locked, [githubLabelId], { readDelayMs: MAPPING_CHECK_MS })
+    // A new or changed mapping is inert until GitHub confirms the label right after this commits; then the linked
+    // issues are read (`verifyMappings`). Until then a former mapping of this label stops counting.
+    if (await writeMapping(tx, locked, label!, taskLabelId, userId)) {
+      await afterMappingChange(tx, locked, [githubLabelId], { read: false })
     }
     return { taskLabelId }
   })
   const check = result.taskLabelId
-    ? await unmapIfReservedNow(config, proj, connection, [githubLabelId])
+    ? await verifyMappings(config, proj, connection, [githubLabelId])
     : { dropped: new Set<number>(), checked: true }
+  if (!check.checked) {
+    throw createError({
+      statusCode: 502,
+      statusMessage: 'Bad Gateway',
+      data: createErrorResponse(
+        ErrorCode.GITHUB_UNAVAILABLE,
+        'Saved, but GitHub could not confirm the label yet: the mapping starts syncing once it does.'
+      ),
+    })
+  }
   if (check.dropped.size) {
-    if (!check.checked) {
-      throw createError({
-        statusCode: 502,
-        statusMessage: 'Bad Gateway',
-        data: createErrorResponse(ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.'),
-      })
-    }
     fail(400, LabelMappingErrorCode.LABEL_RESERVED, 'GitHub renamed this label into a reserved one meanwhile')
   }
   return result
@@ -513,20 +538,19 @@ async function assertNotInFlight(tx: Tx, connection: { projectId: string; repoId
  * name) is unmapped again. Returns the GitHub label ids that were. A GitHub that cannot answer leaves them (the next
  * listing or delivery checks again).
  */
-/** Mapping writes delay the reads they queue by this long: the post-commit check runs first. */
-const MAPPING_CHECK_MS = 15_000
 
-async function unmapIfReservedNow(
+async function verifyMappings(
   config: GithubAppConfig,
   proj: { id: string; organizationId: string },
   connection: GithubRepoConnectionRow,
-  ids: number[]
+  ids?: number[]
 ): Promise<{ dropped: Set<number>; checked: boolean }> {
   const dropped = new Set<number>()
-  if (!ids.length) return { dropped, checked: true }
-  const rows = (await mappingsOfRows(db, connection.id)).filter((row) => ids.includes(row.githubLabelId))
+  const rows = (await mappingsOfRows(db, connection.id)).filter(
+    (row) => !row.verifiedAt && (!ids || ids.includes(row.githubLabelId))
+  )
   if (!rows.length) return { dropped, checked: true }
-  let nodes: ({ id: string; name: string } | null)[] | null
+  let nodes: ({ id: string; name: string } | null)[]
   try {
     const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
     nodes = await labelNodes(
@@ -536,35 +560,41 @@ async function unmapIfReservedNow(
       rows.map((row) => row.githubLabelNodeId)
     )
   } catch {
-    // GitHub could not confirm: the new mappings are not kept (fail closed); the caller answers 502.
-    nodes = null
+    // GitHub could not confirm: the mappings stay inert (not deleted) until a later check confirms them.
+    return { dropped, checked: false }
   }
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, proj.organizationId, [connection.repoId])
     await lockTaskSpaces(tx, [projectSpace(connection.projectId)])
     const routing = await routingLabels(tx, connection, proj.organizationId)
-    const reserved = rows.filter((row, index) => {
-      if (!nodes) return true
+    const verified: number[] = []
+    for (const [index, row] of rows.entries()) {
       const node = nodes[index]
-      return node && reservedReason(node.name, routing)
-    })
-    for (const row of reserved) {
-      const deleted = await tx
-        .delete(githubLabelMapping)
-        // Only the mapping as this write left it: a remap made since is not undone.
-        .where(
-          and(
-            eq(githubLabelMapping.id, row.id),
-            eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId),
-            eq(githubLabelMapping.taskLabelId, row.taskLabelId)
-          )
-        )
-        .returning({ id: githubLabelMapping.id })
-      if (deleted.length) dropped.add(row.githubLabelId)
+      // Only the mapping as it was checked: one changed since waits for its own check.
+      const same = and(
+        eq(githubLabelMapping.id, row.id),
+        eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId),
+        eq(githubLabelMapping.taskLabelId, row.taskLabelId),
+        isNull(githubLabelMapping.verifiedAt)
+      )
+      if (!node || reservedReason(node.name, routing)) {
+        // Deleted on GitHub, or renamed into a type, priority or routing label meanwhile: not mapped.
+        const deleted = await tx.delete(githubLabelMapping).where(same).returning({ id: githubLabelMapping.id })
+        if (deleted.length) dropped.add(row.githubLabelId)
+      } else {
+        const updated = await tx
+          .update(githubLabelMapping)
+          .set({ verifiedAt: new Date(), githubLabelName: node.name, updatedAt: new Date() })
+          .where(same)
+          .returning({ id: githubLabelMapping.id })
+        if (updated.length) verified.push(row.githubLabelId)
+      }
     }
     if (dropped.size) await afterMappingChange(tx, connection, [...dropped], { read: false })
+    // Now the mappings work: each linked issue is read and ends with the labels of both sides.
+    if (verified.length) await afterMappingChange(tx, connection, verified)
   })
-  return { dropped, checked: nodes !== null }
+  return { dropped, checked: true }
 }
 
 function reservedMessage(reason: ReservedReason): string {
@@ -632,16 +662,18 @@ export async function mapAllByName(
       mappedIds.push(label.id)
       result.mapped++
     }
-    await afterMappingChange(tx, locked, changed, { readDelayMs: MAPPING_CHECK_MS })
+    await afterMappingChange(tx, locked, changed, { read: false })
     return result
   })
-  const { dropped: reserved, checked } = await unmapIfReservedNow(config, proj, connection, mappedIds)
-  if (!checked && reserved.size) {
-    // GitHub could not confirm the labels just mapped: they are not kept.
+  const { dropped: reserved, checked } = await verifyMappings(config, proj, connection, mappedIds)
+  if (!checked) {
     throw createError({
       statusCode: 502,
       statusMessage: 'Bad Gateway',
-      data: createErrorResponse(ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.'),
+      data: createErrorResponse(
+        ErrorCode.GITHUB_UNAVAILABLE,
+        'Saved, but GitHub could not confirm the labels yet: the mappings start syncing once it does.'
+      ),
     })
   }
   if (reserved.size) {
@@ -655,7 +687,11 @@ export async function mapAllByName(
 
 /** The connection's mappings (for the sync), keyed by GitHub label id and by Tasks label id. */
 export async function connectionLabelMap(executor: Tx | typeof db, connectionId: string) {
-  const rows = await executor.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+  // Only mappings GitHub confirmed (`verified_at`): one just written does nothing until then.
+  const rows = await executor
+    .select()
+    .from(githubLabelMapping)
+    .where(and(eq(githubLabelMapping.connectionId, connectionId), isNotNull(githubLabelMapping.verifiedAt)))
   return labelMapOf(rows)
 }
 
@@ -706,7 +742,8 @@ export async function queueLabelPush(
         // another installation does not push for links of the old one.
         eq(githubRepoConnection.installationRowId, row.installationRowId),
         eq(githubRepoConnection.syncDirection, 'both'),
-        inArray(githubLabelMapping.taskLabelId, changedLabelIds)
+        inArray(githubLabelMapping.taskLabelId, changedLabelIds),
+        isNotNull(githubLabelMapping.verifiedAt)
       )
     )
     .limit(1)

@@ -96,6 +96,13 @@
               <p v-if="label.reserved" class="text-xs text-muted-foreground" data-testid="task-github-label-reserved">
                 {{ reservedText(label.reserved) }}
               </p>
+              <p
+                v-else-if="label.pending"
+                class="text-xs text-muted-foreground"
+                data-testid="task-github-label-pending"
+              >
+                Waiting for GitHub to confirm the label
+              </p>
             </div>
           </div>
           <select

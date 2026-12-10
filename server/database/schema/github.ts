@@ -481,6 +481,12 @@ export const githubLabelMapping = pgTable(
     taskLabelId: text('task_label_id')
       .notNull()
       .references(() => taskLabel.id, { onDelete: 'cascade' }),
+    /**
+     * When GitHub last confirmed, after the mapping was written, that the label exists and is not reserved (a type,
+     * priority or routing label). Until then the mapping does nothing in the sync: a label renamed on GitHub while it
+     * was being mapped never touches a task.
+     */
+    verifiedAt: timestamp('verified_at'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

@@ -1,5 +1,5 @@
 {
-  "id": "7aed3c53-a45d-4fcc-8c16-deb0e197219b",
+  "id": "67a3152e-b0f2-4db2-bc47-08f79914f554",
   "prevId": "ae3c9d28-4ddf-4246-b931-4a32040f89d8",
   "version": "7",
   "dialect": "postgresql",
@@ -19653,6 +19653,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_by_user_id": {
           "name": "created_by_user_id",

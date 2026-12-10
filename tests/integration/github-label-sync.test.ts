@@ -531,19 +531,21 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
     })
 
     it('a removal a cut-short answer cannot prove stays open, so a re-add in Veerify is not undone', async () => {
-      const { taskId, issue } = await linkedTask('Cut short', ['bug'])
+      // `docs` (unmapped) stays on the issue, so the answer's empty list is cut short (totalCount 1), not complete.
+      const { taskId, issue } = await linkedTask('Cut short', ['bug', 'docs'])
       await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
       await runWorker()
       github.options.labelAnswerCap = 0
       await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.bug] })
       await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
       github.options.labelAnswerCap = Infinity
-      expect(issue.labels).toEqual([])
+      expect(issue.labels.map((label) => label.name)).toEqual(['docs'])
+      // Not proven by the answer: the removal stayed in the marker, and the read it queued settled it.
       // Added back in Veerify before any read settled the removal: it goes back to GitHub, and stays on the task.
       await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
       await runDueSyncOps({ now: () => new Date(Date.now() + 30 * 60_000), budgetMs: 5_000 })
       expect(await labelNamesOf(taskId)).toEqual(['bug'])
-      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+      expect(issue.labels.map((label) => label.name).sort()).toEqual(['bug', 'docs'])
     })
 
     it('a mapping cannot change while a push of its label is on its way', async () => {

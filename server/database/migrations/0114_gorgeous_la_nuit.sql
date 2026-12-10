@@ -6,6 +6,7 @@ CREATE TABLE "github_label_mapping" (
 	"github_label_node_id" text NOT NULL,
 	"github_label_name" text NOT NULL,
 	"task_label_id" text NOT NULL,
+	"verified_at" timestamp,
 	"created_by_user_id" text,
 	"created_at" timestamp NOT NULL,
 	"updated_at" timestamp NOT NULL

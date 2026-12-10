@@ -170,7 +170,11 @@ async function writeBack(
         ...(confirmed.length ? { syncError: null, syncErrorAt: null, syncedAt: new Date() } : {}),
       })
       .where(eq(taskGithubIssue.id, link.id))
-    if (!basedOn || remaining) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+    // A read settles what the answers did not (a failed push reads the issue itself when it runs again, with its
+    // backoff: no read is queued for it here).
+    if (confirmed.length && (!basedOn || remaining)) {
+      await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+    }
   })
 }
 
@@ -258,27 +262,11 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   }
   const add = merge.merged.filter((id) => !merge.remote.includes(id))
   const remove = merge.remote.filter((id) => !merge.merged.includes(id))
-  // Marked before the writes, under the link's row lock: an echo arriving before the answer is written back reads as
-  // agreed, and `assertNotInFlight` (labels.ts) refuses mapping changes while the marker is there.
-  const marked = await db.transaction(async (tx) => {
-    await tx
-      .select({ id: taskGithubIssue.id })
-      .from(taskGithubIssue)
-      .where(eq(taskGithubIssue.id, link.id))
-      .for('update')
-    await assertLeaseIn(tx, op)
-    const keep = unchanged(await connectionLabelMap(tx, connectionId))
-    const sending = { add: add.filter(keep), remove: remove.filter(keep) }
-    await tx
-      .update(taskGithubIssue)
-      .set({
-        labelsInFlight:
-          sending.add.length || sending.remove.length ? { ...sending, at: new Date().toISOString() } : null,
-      })
-      .where(eq(taskGithubIssue.id, link.id))
-    return sending
-  })
-  if (!marked.add.length && !marked.remove.length) return DONE
+  if (!add.length && !remove.length) {
+    await clearInFlight(op, link.id)
+    return DONE
+  }
+  const marked = { add, remove }
   const answered: ConfirmedChange[] = []
   /** What was handed to GitHub (an answer may be missing). */
   const attempted = { add: [] as number[], remove: [] as number[] }
@@ -286,21 +274,33 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   const send = async (ctx: CallContext, change: 'add' | 'remove', ids: number[]) => {
     // A retry with the installation token (`withWriteAuth`) never sends again what GitHub already answered.
     const done = new Set(answered.filter((item) => item.change === change).flatMap((item) => item.ids))
-    // The lease and direction first, then the mapping, read last before the request goes out.
-    // Lease and direction, then the mapping; `changeIssueLabels` checks lease and direction once more right before
-    // the request goes out.
-    await ctx.beforeWrite?.()
-    const current = await connectionLabelMap(db, connectionId)
-    const still = ids.filter((id) => !done.has(id)).filter(unchanged(current))
-    if (!still.length) return
-    attempted[change].push(...still)
-    const answer = await changeIssueLabels(
-      ctx,
-      change,
-      link.issueNodeId!,
-      still.map((id) => current.byGithubId.get(id)!.githubLabelNodeId)
-    )
-    answered.push({ change, ids: still, answer })
+    // Marked right before this request, under the link's row lock, with the mapping read under that lock: a mapping
+    // change committed first is seen here, one after waits for the marker (`assertNotInFlight`). Only this
+    // direction is marked, so a delivery never takes a change that was not sent for its echo.
+    const sending = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ labelsInFlight: taskGithubIssue.labelsInFlight })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.id, link.id))
+        .for('update')
+      await assertLeaseIn(tx, op)
+      const current = await connectionLabelMap(tx, connectionId)
+      const still = ids.filter((id) => !done.has(id)).filter(unchanged(current))
+      if (!still.length) return null
+      const marker = row?.labelsInFlight ?? { add: [], remove: [] }
+      const next = {
+        add: sortedIds(new Set([...(marker.add ?? []), ...(change === 'add' ? still : [])])),
+        remove: sortedIds(new Set([...(marker.remove ?? []), ...(change === 'remove' ? still : [])])),
+        at: new Date().toISOString(),
+      }
+      await tx.update(taskGithubIssue).set({ labelsInFlight: next }).where(eq(taskGithubIssue.id, link.id))
+      return { still, nodeIds: still.map((id) => current.byGithubId.get(id)!.githubLabelNodeId) }
+    })
+    if (!sending) return
+    attempted[change].push(...sending.still)
+    // `changeIssueLabels` checks lease and direction right before the request goes out.
+    const answer = await changeIssueLabels(ctx, change, link.issueNodeId!, sending.nodeIds)
+    answered.push({ change, ids: sending.still, answer })
   }
   try {
     await withWriteAuth(config, op, link, op.actorUserId, async (ctx) => {

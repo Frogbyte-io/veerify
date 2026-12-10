@@ -13,7 +13,12 @@ import {
 import { taskLabel } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import { listLabelMappings, mapAllByName, setLabelMapping } from '../../server/services/github/labels'
+import {
+  connectionLabelMap,
+  listLabelMappings,
+  mapAllByName,
+  setLabelMapping,
+} from '../../server/services/github/labels'
 import { resetQuotas } from '../../server/services/github/quota'
 import { updateConnection } from '../../server/services/github/repos'
 import { createLabel } from '../../server/services/tasks/labels'
@@ -249,7 +254,7 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     expect(rows).toEqual([])
   })
 
-  it('a mapping GitHub cannot confirm right after the write is not kept', async () => {
+  it('a mapping GitHub cannot confirm right after the write stays inert until it can', async () => {
     github.afterApplied(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/labels`,
       () => {
@@ -260,8 +265,26 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     await expect(
       setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('docs'), 'create')
     ).rejects.toMatchObject({ statusCode: 502 })
-    const rows = await db.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
-    expect(rows).toEqual([])
+    const [pending] = await db
+      .select()
+      .from(githubLabelMapping)
+      .where(eq(githubLabelMapping.connectionId, connectionId))
+    expect(pending).toMatchObject({ githubLabelId: idOf('docs'), verifiedAt: null })
+    expect((await connectionLabelMap(db, connectionId)).rows).toEqual([])
+    // Listing again (GitHub answers now) confirms it.
+    clearEtagCache()
+    const view = await listLabelMappings(config, proj(), connectionId)
+    expect(view.labels.find((label) => label.name === 'docs')).toMatchObject({ pending: false })
+    expect((await connectionLabelMap(db, connectionId)).rows).toHaveLength(1)
+  })
+
+  it('saving a mapping unchanged is not checked again, so a GitHub hiccup cannot remove it', async () => {
+    const docs = await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('docs'), 'create')
+    github.failNext((call) => call.path === '/graphql', 502)
+    await expect(
+      setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('docs'), { labelId: docs.taskLabelId! })
+    ).resolves.toEqual({ taskLabelId: docs.taskLabelId })
+    expect((await connectionLabelMap(db, connectionId)).rows).toHaveLength(1)
   })
 
   it('GitHub down: 502 and nothing changes', async () => {
