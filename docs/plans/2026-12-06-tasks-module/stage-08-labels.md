@@ -44,6 +44,11 @@ the 07B / 07C plans.
 - **Base:** 07C2 merged, so 08B is cut from `main` (`agent/TASKS-08B-label-mapping`); one migration (`0114`) adds
   `github_label_mapping`, `task_github_issue.snap_labels`, `task_github_issue.labels_in_flight` and the `issue_labels`
   op kind.
+- **Its own `issue_labels` op, not part of `issue_push`** (a parallel build, #209, merged labels into the field push
+  instead; closed in favour of this one): labels write through GraphQL by node id with their own answer, failures and
+  retries, so a refused or rate-limited label write never holds back or repeats title, body, state or assignee pushes
+  (and the other way round); a burst of label changes coalesces into one op; and the label echo marker
+  (`labels_in_flight`) and write-back stay separate from `push_in_flight`, so neither op can clear the other's.
 - **Echo of a label push:** its own column, `labels_in_flight` (`{ add, remove }` label ids), instead of a key in
   `push_in_flight`, so a field push and a label push never clear each other's marker.
 - **Routing labels** are reserved across every connection of the repository in the workspace, and a routing label
