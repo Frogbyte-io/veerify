@@ -146,11 +146,13 @@ Recommended: keep account mail on Resend so a Frogmail problem never blocks logi
 **Hand back:** where the key is stored, and the From address, for example
 `Veerify Staging <noreply@staging.veerify.io>`.
 
-## 6. Optional: GitHub OAuth for staging
+## 6. Optional: GitHub App for staging
 
-Only if staging should test GitHub login or issue sync. Create a separate GitHub OAuth app with the
-callback `https://app.staging.veerify.io/api/auth/callback/github` (and the repo-integration
-callback used by the product settings). Never reuse the production app.
+Only if staging should test GitHub sign-in, Tasks sync or filing feedback on GitHub. Register a separate GitHub App
+(for example `Veerify Staging`) as described in [`docs/github-app.md`](github-app.md#register-the-app), with
+`https://app.staging.veerify.io` as the dashboard URL, and set its six `GITHUB_APP_*` variables in Coolify. Never reuse
+the production App. No GitHub OAuth app and no `GITHUB_CLIENT_*` are needed: the old per-project integration that used
+them was removed in Stage 07D.
 
 ## 7. GitHub deploy workflow (`.github/workflows/coolify-deploy.yml`)
 
