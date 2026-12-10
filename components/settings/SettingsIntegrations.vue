@@ -20,8 +20,8 @@
       data-testid="settings-integrations-workspace"
     >
       <SettingsRow
-        tag="a"
-        href="/workspace?tab=integrations"
+        tag="NuxtLink"
+        to="/workspace?tab=integrations"
         icon="lucide:building-2"
         label="Workspace settings → Integrations"
         description="Agent hand-off webhook and app replies, for the whole workspace or per project"
@@ -43,11 +43,21 @@ export default {
     return { isWorkspaceAdmin: false }
   },
   async mounted() {
+    // The role in the active workspace: from the active project, else (no project the user can open) from the
+    // workspace membership itself.
+    const admin = (role) => ['owner', 'admin'].includes(role || '')
     try {
       const context = await loadActiveProject()
-      this.isWorkspaceAdmin = ['owner', 'admin'].includes(context?.organization?.role || '')
+      this.isWorkspaceAdmin = admin(context?.organization?.role)
     } catch {
       this.isWorkspaceAdmin = false
+    }
+    if (this.isWorkspaceAdmin) return
+    try {
+      const member = await $fetch('/api/auth/organization/get-active-member')
+      this.isWorkspaceAdmin = admin(member?.role)
+    } catch {
+      // No active workspace membership: not an admin here.
     }
   },
 }

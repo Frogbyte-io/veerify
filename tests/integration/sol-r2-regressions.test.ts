@@ -231,6 +231,18 @@ describe('security review round 2 regressions (real Postgres)', () => {
     await runMcpEvents()
     await incoming('Queued under the first grant')
     await runMcpEvents()
+    // Precondition: the event is queued (pending) for the first grant's subscription.
+    const [firstSub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, first.ctx.grant.id))
+    const queued = await db
+      .select()
+      .from(schema.oauthEventDelivery)
+      .where(
+        and(eq(schema.oauthEventDelivery.subscriptionId, firstSub!.id), eq(schema.oauthEventDelivery.status, 'pending'))
+      )
+    expect(queued.length).toBeGreaterThan(0)
     // Reconnect (same app, same URL): the first grant is replaced; subscribe again with a new secret.
     const second = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] }, first.clientId)
     const newSecret = `whsec_${randomBytes(32).toString('base64')}`

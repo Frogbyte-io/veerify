@@ -29,8 +29,10 @@
  *       404: { description: "Unknown request" }
  *       409: { description: "Already answered" }
  *       410: { description: "Expired" }
+ *       429: { description: "Rate limit exceeded" }
  */
 import { z } from 'zod'
+import { OAUTH_SCOPES } from '~/lib/oauth-scopes'
 import { approveAuthorization } from '~/server/services/oauth/flow'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { requireSameOrigin } from '~/server/utils/device-http'
@@ -39,7 +41,7 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z.object({
-  scopes: z.array(z.string().max(40)).max(7),
+  scopes: z.array(z.enum(OAUTH_SCOPES)).max(7),
   projectIds: z.array(z.string().min(1).max(100)).max(200),
   includePersonal: z.boolean().optional(),
   allProjects: z.boolean().optional(),

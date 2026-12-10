@@ -16,14 +16,17 @@
  *       401: { description: "Not authenticated" }
  *       403: { description: "Not an owner or admin" }
  *       404: { description: "Workspace or webhook not found" }
+ *       429: { description: "Rate limit exceeded" }
  */
 import { deleteAgentWebhook } from '~/server/services/agent-handoff'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireOrganizationRoleBySlug } from '~/server/utils/organization-access'
+import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
+  await requireRateLimit(event, rateLimits.standard)
   const { org } = await requireOrganizationRoleBySlug(session, getRouterParam(event, 'slug') ?? '', ['owner', 'admin'])
   if (!(await deleteAgentWebhook(org.id))) {
     throw createError({

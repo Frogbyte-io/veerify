@@ -1,6 +1,7 @@
 /**
  * Tools of the OAuth connection (ChatGPT dots and other OAuth MCP clients): feedback reading, task management,
- * reminders, agent suggestions and handoff. No generic API access and no Inbox content.
+ * reminders, agent suggestions and handoff; with the opt-in Inbox scopes also the Inbox tools (`inbox-tools.ts`) and
+ * the change feeds (`changes.ts`). No generic API access.
  * Writes use the same task services and notification helpers as the dashboard routes.
  */
 import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
@@ -156,8 +157,12 @@ const listProjects = defineTool({
   async handler(ctx) {
     const feedbackOn = new Set((await allowedProjects(ctx, 'feedbackEnabled')).map((p) => p.id))
     const tasksOn = new Set((await allowedProjects(ctx, 'tasksEnabled')).map((p) => p.id))
+    // The Inbox counts only for connections with an Inbox scope (an Inbox-only project is usable by them).
+    const inboxOn = ctx.grant.scopes.includes('inbox:read')
+      ? new Set((await allowedProjects(ctx, 'supportEnabled')).map((p) => p.id))
+      : new Set<string>()
     const refs = await listTaskProjectRefs(ctx.grant.projectIds)
-    const visible = [...feedbackOn, ...tasksOn]
+    const visible = [...feedbackOn, ...tasksOn, ...inboxOn]
     const projects = refs
       .filter((ref) => visible.includes(ref.id))
       .map((ref) => ({
@@ -167,6 +172,7 @@ const listProjects = defineTool({
         taskKey: ref.key,
         feedback: feedbackOn.has(ref.id),
         tasks: tasksOn.has(ref.id),
+        inbox: inboxOn.has(ref.id),
       }))
     return {
       user: { name: ctx.user.name },

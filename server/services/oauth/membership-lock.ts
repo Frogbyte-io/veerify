@@ -2,7 +2,8 @@
  * Share-locks a user's workspace membership and project membership for a project until the caller's transaction
  * ends. Final authorization points of connected-app side effects (event POSTs, Inbox writes, handoffs) take it
  * before checking access, so removing the person from the workspace or project either completes first (and is
- * seen) or waits until the side effect has started.
+ * seen) or waits until that transaction ends. Event and handoff POSTs run inside it, so such a removal can wait for
+ * the request to finish or time out (10 s at most).
  */
 import { and, eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
@@ -58,7 +59,8 @@ export async function lockMembership(tx: Tx, userId: string, projectId: string):
 /**
  * Share-locks the user's Inbox membership of one inbox (if any) until the caller's transaction ends: removing the
  * person from the inbox or changing their inbox role either completes first (and is seen by the check that follows)
- * or waits until the side effect has started. Take it after `lockMembership`.
+ * or waits until the caller's transaction ends (for a POST, until the request finishes or times out). Take it after
+ * `lockMembership`.
  */
 export async function lockInboxMembership(tx: Tx, userId: string, inboxId: string): Promise<void> {
   await tx

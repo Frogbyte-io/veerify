@@ -212,8 +212,8 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   tells the two apart. Keys cannot change the account email.
 - Active workspace and project are stored per credential on the `user_api_key` row. `X-Veerify-Organization` and
   `X-Veerify-Project` override them per request, are access-checked (403, never a silent fallback) and persist nothing.
-- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only, key principals only, 4 MiB body limit, 600
-  requests per 60 s per key. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
+- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only for key principals and OAuth access tokens
+  (connection tools only, below), 4 MiB body limit, 600 requests per 60 s per key or per OAuth grant. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
   and `/api/test`.
 - Device login (RFC 8628, `server/services/device-login.ts`): `/api/device/code` and `/api/device/token` are public; the
   `/device` page and `/api/device/requests/*` need a browser session. An approved request mints a `createdVia: 'device'`

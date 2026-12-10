@@ -41,11 +41,7 @@ export function isWorkspaceProject(proj: { kind?: string | null } | null | undef
 }
 
 /** Listing options: `includeWorkspace` adds the hidden No project (Tasks only). */
-export type ProjectListOptions = {
-  includeWorkspace?: boolean
-  /** The caller's transaction, when inside one: every query runs on it, never on a second pooled connection. */
-  executor?: AccessExecutor
-}
+export type ProjectListOptions = { includeWorkspace?: boolean }
 export type ProductRow = typeof product.$inferSelect
 export type OrganizationRole = 'owner' | 'admin' | 'member'
 
@@ -279,7 +275,10 @@ export async function listAccessibleProjects(
  */
 export async function listAccessibleProjectsForUser(
   userId: string,
-  options: ProjectListOptions = {}
+  options: ProjectListOptions & {
+    /** The caller's transaction, when inside one: every query runs on it, never on a second pooled connection. */
+    executor?: AccessExecutor
+  } = {}
 ): Promise<Array<ProjectRow & { role: ProjectRole; organizationName: string }>> {
   const run = options.executor ?? db
   const orgs = await run

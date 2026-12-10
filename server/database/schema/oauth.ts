@@ -163,7 +163,7 @@ export const agentHandoff = pgTable(
       .references(() => project.id, { onDelete: 'cascade' }),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
     grantId: text('grant_id').references(() => oauthGrant.id, { onDelete: 'set null' }),
-    // delivered | failed
+    // sending | delivered | failed
     status: text('status').notNull(),
     responseStatus: integer('response_status'),
     error: text('error'),

@@ -149,7 +149,9 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
     })
     expect(cookieOnly.status()).toBe(401)
     expect(JSON.stringify(await cookieOnly.json())).toContain('device')
-    expect(cookieOnly.headers()['www-authenticate']).toContain('resource_metadata=')
+    expect(cookieOnly.headers()['www-authenticate']).toMatch(
+      /^Bearer realm="veerify", resource_metadata="[^"]+\/.well-known\/oauth-protected-resource\/mcp"$/
+    )
 
     // Cookie plus a valid key: the key wins and the request acts as the key
     const cookieAndKey = await cookieContext.post('/mcp', {
@@ -214,5 +216,7 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
   // Revoked key: the very next request is refused
   const revoked = await rpc(bareContext, key, INITIALIZE)
   expect(revoked.status()).toBe(401)
-  expect(revoked.headers()['www-authenticate']).toMatch(/^Bearer realm="veerify"/)
+  expect(revoked.headers()['www-authenticate']).toMatch(
+    /^Bearer realm="veerify", resource_metadata="[^"]+\/.well-known\/oauth-protected-resource\/mcp"$/
+  )
 }

@@ -22,9 +22,10 @@ browser session: a request made with a key gets 403, so an agent can never mint 
 claude mcp add --transport http veerify https://<your-veerify-host>/mcp --header "Authorization: Bearer vfy_usr_..."
 ```
 
-`/mcp` is POST only (stateless Streamable HTTP, JSON responses), accepts only key credentials (a cookie-only request
-gets 401 with `WWW-Authenticate: Bearer realm="veerify"`), caps request bodies at 4 MiB (413), and limits each key to
-600 requests per 60 seconds. One tool call can make several internal requests.
+`/mcp` is POST only (stateless Streamable HTTP, JSON responses), accepts personal API keys and OAuth access tokens
+(`vfy_oat_`, section 8; they get the connection tools only), never cookies (a cookie-only request gets 401 with
+`WWW-Authenticate: Bearer realm="veerify"`), caps request bodies at 4 MiB (413), and limits each key, and each OAuth
+connection, to 600 requests per 60 seconds. One tool call can make several internal requests.
 
 The same key also works as `Authorization: Bearer vfy_usr_...` on every dashboard route under `/api/`. An invalid,
 revoked or expired key returns 401 and never falls back to a cookie. Key credentials cannot change the account email.
@@ -66,6 +67,8 @@ request, send these headers (on the MCP connection or on direct API calls):
 - `/api/public/auth/`: public-auth handoff;
 - `/api/user/api-keys`: an agent must not create or revoke keys;
 - `/api/device/`: device login approval is for a human in a browser;
+- `/api/oauth/` and `/api/user/connected-apps`: consenting to, changing and disconnecting OAuth apps is for a human
+  in a browser;
 - `/api/newsletter/confirm/` and `/api/newsletter/u/`: links from newsletter emails act for the recipient;
 - anything outside `/api/` (URLs, other hosts), traversal such as `/api/../api/auth/x`, double encoding, and paths
   containing `;` or non-ASCII characters: these could be used to dodge the checks above.
@@ -504,8 +507,9 @@ Guardrails for `send_reply`:
 - The team sees "sent by <app> on their behalf" on the message and "Reply sent by <app> on behalf of <you>" in the
   conversation's activity. Customers get a normal reply.
 - Internal notes and suggested replies are private and never sent.
-- Message text is returned under `untrustedContent`. The server tells agents to treat it as data; Veerify itself never
-  acts on what a message says.
+- Everything customer-written (message text, subjects, customer names) is returned under `untrustedContent` (in
+  `inbox_changes`: `untrustedSubject`, `untrustedExcerpt`). The server tells agents to treat it as data; Veerify
+  itself never acts on what a message says.
 
 ### Keeping a dot up to date: MCP Events
 

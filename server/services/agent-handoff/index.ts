@@ -138,20 +138,32 @@ export async function saveAgentWebhook(
     return { webhook: toAgentWebhookDto(row), secret }
   }
   const secret = input.rotateSecret ? generateSigningSecret() : null
-  const [row] = await db
-    .update(agentWebhook)
-    .set({
-      ...(input.name !== undefined ? { name: input.name.trim() || 'Agent' } : {}),
-      ...(input.url !== undefined
-        ? { encryptedUrl: encryptSecret(input.url, urlAad(existing.id)), urlHint: urlHintOf(input.url) }
-        : {}),
-      ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-      ...(secret ? { encryptedSecret: encryptSecret(secret, secretAad(existing.id)) } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(agentWebhook.id, existing.id))
-    .returning()
-  return { webhook: toAgentWebhookDto(row!), secret }
+  // One change at a time per webhook: the row is locked, so a concurrent edit, rotation or removal comes before or
+  // after this one, and the secret returned is the one this write stored.
+  const row = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ id: agentWebhook.id })
+      .from(agentWebhook)
+      .where(eq(agentWebhook.id, existing.id))
+      .limit(1)
+      .for('update')
+    if (!locked) fail(409, ErrorCode.CONFLICT, 'The webhook was just removed by someone else; reload')
+    const [updated] = await tx
+      .update(agentWebhook)
+      .set({
+        ...(input.name !== undefined ? { name: input.name.trim() || 'Agent' } : {}),
+        ...(input.url !== undefined
+          ? { encryptedUrl: encryptSecret(input.url, urlAad(existing.id)), urlHint: urlHintOf(input.url) }
+          : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(secret ? { encryptedSecret: encryptSecret(secret, secretAad(existing.id)) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(agentWebhook.id, existing.id))
+      .returning()
+    return updated!
+  })
+  return { webhook: toAgentWebhookDto(row), secret }
 }
 
 export async function deleteAgentWebhook(organizationId: string): Promise<boolean> {

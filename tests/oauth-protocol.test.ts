@@ -86,7 +86,8 @@ describe('resource and metadata', () => {
     process.env.BETTER_AUTH_URL = `${ISSUER}/`
   })
   afterEach(() => {
-    process.env.BETTER_AUTH_URL = saved
+    if (saved === undefined) delete process.env.BETTER_AUTH_URL
+    else process.env.BETTER_AUTH_URL = saved
   })
 
   it('maps the host and the MCP URL (with or without a trailing slash) to the MCP resource', () => {

@@ -4,7 +4,7 @@
  *   put:
  *     tags: [Connected apps]
  *     summary: Change a connected app's permissions and projects
- *     description: "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin."
+ *     description: "Replaces the app's permissions and projects; it keeps its connection. Narrowing applies on the app's next call. Widening (a permission, a project or All projects added) ends the app's current access tokens, so its next call gets 401 until it refreshes; the response's accessTokensRenewed is then true. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin."
  *     operationId: updateConnectedApp
  *     security: [{ cookieAuth: [] }]
  *     parameters:
@@ -29,6 +29,7 @@
  *       404: { description: "No such connected app" }
  */
 import { z } from 'zod'
+import { OAUTH_SCOPES } from '~/lib/oauth-scopes'
 import { updateConnectedApp } from '~/server/services/oauth/flow'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { requireSameOrigin } from '~/server/utils/device-http'
@@ -37,7 +38,7 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z.object({
-  scopes: z.array(z.string().max(40)).max(7),
+  scopes: z.array(z.enum(OAUTH_SCOPES)).max(7),
   projectIds: z.array(z.string().min(1).max(100)).max(200),
   includePersonal: z.boolean().optional(),
   allProjects: z.boolean().optional(),

@@ -57,7 +57,7 @@
             >
               <Checkbox
                 class="mt-0.5"
-                :model-value="chosenScopes.includes(scope)"
+                :model-value="effectiveScopes.includes(scope)"
                 :disabled="isScopeLocked(scope)"
                 :aria-label="scopeInfo[scope].label"
                 @update:model-value="toggleScope(scope, $event)"

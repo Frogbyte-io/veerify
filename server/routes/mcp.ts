@@ -80,22 +80,33 @@ function readBearer(event: H3Event): string | null {
   return match?.[1]?.trim() || null
 }
 
-/** The connection server for a live OAuth access token; 401 (`invalid_token`) otherwise. */
+function invalidOAuthToken(event: H3Event): never {
+  setResponseHeader(
+    event,
+    'WWW-Authenticate',
+    wwwAuthenticate({ error: 'invalid_token', error_description: 'The access token is invalid, expired or revoked' })
+  )
+  throw createError({
+    statusCode: 401,
+    statusMessage: 'Unauthorized',
+    data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid, expired or revoked access token'),
+  })
+}
+
+/**
+ * Before the body is read: the token is live (a cheap lookup, without the All projects expansion) and its grant is
+ * within the rate limit, so a bad or throttled request costs neither the body nor the full resolution.
+ */
+async function probeOAuthToken(event: H3Event, token: string): Promise<void> {
+  const probe = await resolveOAuthAccessToken(token, { expandProjects: false })
+  if (!probe) invalidOAuthToken(event)
+  await requireRateLimit(event, { ...OAUTH_RATE_LIMIT, subject: probe.grant.id })
+}
+
+/** The connection server for a live OAuth access token (resolved once, as it is now); 401 otherwise. */
 async function oauthConnectionServer(event: H3Event, token: string): Promise<McpServer> {
   const resolved = await resolveOAuthAccessToken(token)
-  if (!resolved) {
-    setResponseHeader(
-      event,
-      'WWW-Authenticate',
-      wwwAuthenticate({ error: 'invalid_token', error_description: 'The access token is invalid, expired or revoked' })
-    )
-    throw createError({
-      statusCode: 401,
-      statusMessage: 'Unauthorized',
-      data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid, expired or revoked access token'),
-    })
-  }
-  await requireRateLimit(event, { ...OAUTH_RATE_LIMIT, subject: resolved.grant.id })
+  if (!resolved) invalidOAuthToken(event)
   return createConnectionMcpServer({
     user: { id: resolved.owner.id, name: resolved.owner.name, email: resolved.owner.email },
     grant: resolved.grant,
@@ -136,7 +147,7 @@ export default defineEventHandler(async (event) => {
   if (oauth) {
     // A cheap 401 first, then the bounded body read, then the grant as it is now: permissions removed (or a
     // Disconnect) while a slow request was still uploading apply to that request.
-    if (!(await resolveOAuthAccessToken(oauth))) server = await oauthConnectionServer(event, oauth)
+    await probeOAuthToken(event, oauth)
     body = await readMcpJsonBody(event)
     server = await oauthConnectionServer(event, oauth)
   } else {

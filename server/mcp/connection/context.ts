@@ -1,7 +1,8 @@
 /**
- * Permission checks for the OAuth connection's MCP tools. Every tool checks, in order: the grant is still live,
- * the scope was granted, the project is in the grant, then the user's current access to the project and the tool
- * switch. Plan: docs/plans/2026-12-09-dot-connection.md (D4).
+ * Permission checks for the OAuth connection's MCP tools. Every tool checks, in order: the scope was granted, the
+ * project is in the grant, then the user's current access to the project and the tool switch. The grant and token
+ * are checked when the request is authenticated; writes check them again (`requireLiveGrant`, and under lock in their
+ * transaction). Plan: docs/plans/2026-12-09-dot-connection.md (D4).
  */
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -312,8 +313,10 @@ export async function requireGrantTask(
     return { task, space, project: null }
   }
   if (!ctx.grant.projectIds.includes(resolved.projectId)) throw notFound()
-  const { project: row } = await requireGrantProject(ctx, resolved.projectId, 'tasksEnabled').catch(() => {
-    throw notFound()
+  const { project: row } = await requireGrantProject(ctx, resolved.projectId, 'tasksEnabled').catch((error) => {
+    // Only "not available to this connection" reads as not found; database failures stay errors.
+    if (error instanceof ConnectionToolError) throw notFound()
+    throw error
   })
   const task = await getTask(row.id, resolved.taskId)
   if (!task) throw notFound()

@@ -7631,6 +7631,9 @@ export const openapiPaths = {
         },
         "410": {
           "description": "Expired"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }
@@ -7641,7 +7644,7 @@ export const openapiPaths = {
         "Connected apps"
       ],
       "summary": "Deny an OAuth authorization request",
-      "description": "Returns the URL that tells the app access was denied. Browser session only, same origin.",
+      "description": "Returns where to send the browser: the app's redirect with access_denied, or the consent page when the app's redirect host is no longer allowed. Browser session only, same origin. 10 requests per 60 s per user.",
       "operationId": "denyOAuthAuthorizationRequest",
       "security": [
         {
@@ -7676,6 +7679,9 @@ export const openapiPaths = {
         },
         "410": {
           "description": "Expired"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }
@@ -8354,6 +8360,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Workspace or webhook not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     },
@@ -15981,7 +15990,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Get a conversation's message thread",
-      "description": "Returns the most recent window of messages in ascending (oldest-first) order, ready to render as a chat thread. `hasMore: true` means older history exists above the returned window - this endpoint always anchors to the newest messages, never to an arbitrary page. All kinds (`incoming`, `outgoing`, `note`, `activity`) are included, private notes too, since this is the agent-facing thread pane. Outgoing messages carry delivery detail for the retry UI: `deliveryError` (short sanitized text or null), `senderBlocked` (true when the failure is `SENDER_DOMAIN_NOT_AUTHORIZED`: the message was never submitted to the provider) and `retryable` (true only for a failed reply that has an email outbox entry; CSAT survey deliveries are never retryable). `deliveryStatus` is pending, sent, delayed (the recipient's server deferred it and the provider is retrying), delivered, failed or bounced. `failureReason` classifies a failed, bounced or delayed reply's `deliveryError` (sender_rejected, recipient_rejected, mailbox_full, provider_unavailable, configuration, abandoned, unknown; null otherwise). `deliveryAttempt` is set while the outbox retries a pending reply after a failed attempt: `{ current, max, nextAttemptAt }` (null otherwise). An incoming message filed by a website form carries `formSubmission`: `{ submissionId, formId, formName, source, fields: [{ key, label, type, display }], metadata }` (null otherwise), for laying the values out as plain text.\n",
+      "description": "Returns the most recent window of messages in ascending (oldest-first) order, ready to render as a chat thread. `hasMore: true` means older history exists above the returned window - this endpoint always anchors to the newest messages, never to an arbitrary page. All kinds (`incoming`, `outgoing`, `note`, `activity`) are included, private notes too, since this is the agent-facing thread pane. Outgoing messages carry delivery detail for the retry UI: `deliveryError` (short sanitized text or null), `senderBlocked` (true when the failure is `SENDER_DOMAIN_NOT_AUTHORIZED`: the message was never submitted to the provider) and `retryable` (true only for a failed reply that has an email outbox entry; CSAT survey deliveries are never retryable). `deliveryStatus` is pending, sent, delayed (the recipient's server deferred it and the provider is retrying), delivered, failed or bounced. `failureReason` classifies a failed, bounced or delayed reply's `deliveryError` (sender_rejected, recipient_rejected, mailbox_full, provider_unavailable, configuration, abandoned, unknown; null otherwise). `deliveryAttempt` is set while the outbox retries a pending reply after a failed attempt: `{ current, max, nextAttemptAt }` (null otherwise). An incoming message filed by a website form carries `formSubmission`: `{ submissionId, formId, formName, source, fields: [{ key, label, type, display }], metadata }` (null otherwise), for laying the values out as plain text. `sentByApp` is the name of the connected app (e.g. a ChatGPT dot) that wrote the message on the user's behalf (null otherwise), and `suggestedReply` is true for an internal note that is a suggested reply from such an app (false otherwise).\n",
       "operationId": "listSupportConversationMessages",
       "parameters": [
         {
@@ -24053,7 +24062,7 @@ export const openapiPaths = {
         "Connected apps"
       ],
       "summary": "Change a connected app's permissions and projects",
-      "description": "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin.",
+      "description": "Replaces the app's permissions and projects; it keeps its connection. Narrowing applies on the app's next call. Widening (a permission, a project or All projects added) ends the app's current access tokens, so its next call gets 401 until it refreshes; the response's accessTokensRenewed is then true. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin.",
       "operationId": "updateConnectedApp",
       "security": [
         {

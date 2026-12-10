@@ -73,7 +73,7 @@ Endpoints (all under the app host; `issuer` = `BETTER_AUTH_URL` without a traili
 Metadata: `response_types_supported: [code]`, `grant_types_supported: [authorization_code, refresh_token]`,
 `code_challenge_methods_supported: [S256]`, `token_endpoint_auth_methods_supported: [none]`,
 `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`,
-`scopes_supported: [feedback:read, tasks:read, tasks:write, agents:handoff, offline_access]`.
+`scopes_supported: [feedback:read, tasks:read, tasks:write, agents:handoff, inbox:read, inbox:draft, inbox:send, offline_access]`.
 
 ### D3. Clients: CIMD first, DCR too
 
@@ -116,15 +116,16 @@ Metadata: `response_types_supported: [code]`, `grant_types_supported: [authoriza
 
 ### D6. Tools on the OAuth connection
 
-All results are JSON with `url` links back to Veerify. Tools whose scope was not granted are not listed; a call
-anyway returns a tool error with `_meta["mcp/www_authenticate"]` (`insufficient_scope`).
+All results are JSON with `url` links back to Veerify. Tools whose scope was not granted are not listed, and a call
+to one is an unknown tool. A permission removed during a call (a listed tool whose scope is gone by the time it
+writes) returns a tool error with `_meta["mcp/www_authenticate"]` (`insufficient_scope`).
 
 | Tool                   | Scope                           | Notes                                                                                       |
 | ---------------------- | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `list_projects`        | any                             | Granted projects you can still open, which tools are on, `personal` if granted              |
+| `list_projects`        | any                             | Granted projects you can still open, which tools are on (Inbox with `inbox:read`), personal |
 | `list_recent_feedback` | `feedback:read`                 | One project, newest first, optional `since`/`status`, ≤ 50                                  |
 | `get_feedback`         | `feedback:read`                 | One item + up to 20 comments                                                                |
-| `list_my_tasks`        | `tasks:read`                    | Assigned to me + personal; `due: overdue/today/week`, `status`, `project`, `search`         |
+| `list_my_tasks`        | `tasks:read`                    | Assigned to me + personal; `due: overdue/today/next7`, `status`, `project`, `search`        |
 | `get_task`             | `tasks:read`                    | By key (`VEER-12`, `ME-3`): details, last 20 comments, my reminders                         |
 | `create_task`          | `tasks:write`                   | Project (id/slug), or `personal`; title, description, priority, due date, assign to me      |
 | `update_task`          | `tasks:write`                   | Status (incl. done), priority, due date, title                                              |
@@ -135,8 +136,10 @@ anyway returns a tool error with `_meta["mcp/www_authenticate"]` (`insufficient_
 
 Writes call the same task services and the same notification/realtime helpers as the routes (activity, followers,
 mentions, GitHub outbox all apply). Feedback is read the way a member sees it, minus author email; items that came
-from the Inbox (`metadata.source = support_conversation`) show as "Support request" without body, so no Inbox
-content leaves Veerify through this connection.
+from the Inbox (`metadata.source = support_conversation`) show as "Support request" without body: the feedback and
+task tools never carry Inbox content. Inbox content is only reachable through the opt-in Inbox scopes and tools
+(D10: `list_inbox_conversations`, `get_conversation`, `suggest_reply`, `send_reply`, `create_task_from_conversation`,
+`inbox_changes`), where everything customer-written is returned under `untrustedContent` (or `untrusted*`).
 
 ### D7. Agent handoff webhook
 
@@ -412,8 +415,9 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - A renewal that widens the subscription's snapshot (a project or Personal back in) starts a new generation.
 - `inbox_changes`: only backfilled rows are filtered by message time on a fresh feed (since round 6 marked by
   `ingested_backfill`); a recently stored message with an old date is included.
-- A finished capped sweep whose range ended before the current late window hands the stretch up to the watermark
-  to the next sweep, so sweep coverage stays continuous.
+- A saved sweep range that finishes is followed, in the same pass, by a sweep from its end up to the current
+  watermark (which also covers the late window), sharing the pass's page cap; a pass stopped by the cap saves the
+  rest up to the watermark. So sweep coverage stays continuous (PR #203 review; replaced the round-5 hand-over).
 - An unqualified task key is only followed from granted projects the user can open with Tasks on (the same rule as
   `project`), so the ambiguity error only names projects a retry accepts.
 - Residual: a reply racing a contact merge or deletion that also touches the conversation can still abort with a

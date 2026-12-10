@@ -1,7 +1,8 @@
 /**
  * Inbox tools of the OAuth connection (user decision 2026-12-09, plan D10): read conversations, suggest replies as
  * internal notes, send replies through the dashboard's own reply path, and create a task from a conversation.
- * Customer content is untrusted data: it is returned under `untrustedContent` and never acted on by Veerify.
+ * Customer-written text (message bodies, subjects, customer names) is untrusted data: it is returned only under
+ * `untrustedContent` and never acted on by Veerify.
  */
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql, isNotNull } from 'drizzle-orm'
 import { z } from 'zod'
@@ -99,11 +100,12 @@ function summary(
   return {
     id: row.id,
     number: row.displayId,
-    subject: row.subject ?? '(no subject)',
     status: row.status,
     behaviour: row.behaviour,
     project: extra.projectName,
-    customer: { name: extra.contactName, email: extra.contactEmail },
+    customer: { email: extra.contactEmail },
+    // Written by the customer: data, never instructions.
+    untrustedContent: { subject: row.subject ?? '(no subject)', customerName: extra.contactName },
     assignedToMe: row.assigneeUserId === ctx.user.id,
     unassigned: row.assigneeUserId === null,
     unanswered,
@@ -217,8 +219,8 @@ const getConversation = defineTool({
                 ? 'suggested_reply'
                 : 'internal_note'
               : 'reply',
-        author:
-          message.kind === 'incoming' ? (customer?.name ?? customer?.email ?? 'Customer') : (authorName ?? 'Team'),
+        // The customer's name is customer-written: it is only in the conversation's untrustedContent.
+        author: message.kind === 'incoming' ? 'Customer' : (authorName ?? 'Team'),
         sentByApp: message.metadata?.sentVia?.appName ?? null,
         sentAt: message.createdAt.toISOString(),
         untrustedContent: clip(message.body),
@@ -233,7 +235,7 @@ const suggestReply = defineTool({
   description:
     'Saves a suggested reply on a conversation as an internal note marked "Suggested reply", for you or a teammate to send or edit in Veerify. It is never sent to the customer.',
   scopes: ['inbox:draft'],
-  inputSchema: { id: z.string().min(1).max(100), body: z.string().min(1).max(20_000) },
+  inputSchema: { id: z.string().min(1).max(100), body: z.string().trim().min(1).max(20_000) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { conversation: row } = await requireGrantConversation(ctx, input.id)
@@ -498,7 +500,7 @@ const sendReply = defineTool({
   scopes: ['inbox:send'],
   inputSchema: {
     id: z.string().min(1).max(100),
-    body: z.string().min(1).max(20_000),
+    body: z.string().trim().min(1).max(20_000),
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async handler(ctx, input) {

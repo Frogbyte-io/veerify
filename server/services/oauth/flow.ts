@@ -124,6 +124,28 @@ export async function startAuthorization(params: Record<string, unknown>): Promi
   return { kind: 'consent', requestId: id }
 }
 
+/** Dynamically registered clients nobody connected after this long are deleted (`POST /oauth/register` is public). */
+const UNUSED_DYNAMIC_CLIENT_DAYS = 30
+
+/**
+ * Deletes dynamic clients that were never used: older than 30 days, no grant and never used (`lastUsedAt` unset).
+ * Their pending authorization requests go with them (cascade). Run by the `mcp:events` job.
+ */
+export async function purgeUnusedDynamicClients(): Promise<number> {
+  const deleted = await db
+    .delete(oauthClient)
+    .where(
+      and(
+        eq(oauthClient.kind, 'dynamic'),
+        isNull(oauthClient.lastUsedAt),
+        lt(oauthClient.createdAt, new Date(Date.now() - UNUSED_DYNAMIC_CLIENT_DAYS * 24 * 3600_000)),
+        sql`not exists (select 1 from ${oauthGrant} where ${oauthGrant.clientId} = ${oauthClient.id})`
+      )
+    )
+    .returning({ id: oauthClient.id })
+  return deleted.length
+}
+
 async function purgeExpiredRequests(): Promise<void> {
   await db
     .delete(oauthAuthorizationRequest)
@@ -490,7 +512,7 @@ export type OAuthPrincipalGrant = {
  * The grant and user behind a live access token, or null (unknown, expired, revoked, wrong audience, or the user
  * is gone).
  */
-export async function resolveOAuthAccessToken(token: string) {
+export async function resolveOAuthAccessToken(token: string, options: { expandProjects?: boolean } = {}) {
   if (!token.startsWith(ACCESS_TOKEN_PREFIX)) return null
   const [row] = await db
     .select({ token: oauthToken, grant: oauthGrant, owner: user, client: oauthClient })
@@ -518,7 +540,9 @@ export async function resolveOAuthAccessToken(token: string) {
     scopes: row.grant.scopes.filter((scope): scope is OAuthScope =>
       (OAUTH_SCOPES as readonly string[]).includes(scope)
     ),
-    projectIds: await expandGrantProjects(row.grant, row.owner.id),
+    // A liveness probe skips the All projects expansion (projectIds is then the stored list).
+    projectIds:
+      options.expandProjects === false ? row.grant.projectIds : await expandGrantProjects(row.grant, row.owner.id),
     allProjects: row.grant.allProjects,
     includePersonal: row.grant.includePersonal,
   }

@@ -187,14 +187,14 @@ describe('OAuth connection tools (real Postgres)', () => {
       expect(after.body.comments.map((c: { body: string }) => c.body)).toContain('Finished by the dot')
       expect(after.body.myReminders).toHaveLength(1)
 
+      const { task } = await import('../../server/database/schema/tasks')
+      const [createdRow] = await db
+        .select({ id: task.id })
+        .from(task)
+        .where(and(eq(task.projectId, f.proj.id), eq(task.title, 'From the dot')))
+      // This task's own activity only (the database is shared with other tests).
       const kinds = (
-        await db
-          .select({ kind: taskActivity.kind })
-          .from(taskActivity)
-          .innerJoin(
-            (await import('../../server/database/schema/tasks')).task,
-            eq((await import('../../server/database/schema/tasks')).task.id, taskActivity.taskId)
-          )
+        await db.select({ kind: taskActivity.kind }).from(taskActivity).where(eq(taskActivity.taskId, createdRow!.id))
       ).map((r) => r.kind)
       expect(kinds).toContain('status_changed')
 

@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq, isNull, sql } from 'drizzle-orm'
+import { standardProjectsOnly } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { oauthAppPolicy } from '~/server/database/schema/oauth'
 import { project } from '~/server/database/schema/feedback'
@@ -44,7 +45,7 @@ export async function getAppPolicy(organizationId: string): Promise<AppPolicyDto
   const projects = await db
     .select({ id: project.id, name: project.name })
     .from(project)
-    .where(eq(project.organizationId, organizationId))
+    .where(and(eq(project.organizationId, organizationId), standardProjectsOnly))
     .orderBy(project.createdAt)
   return {
     allowInboxSend: rows.find((row) => row.projectId === null)?.allowInboxSend ?? true,

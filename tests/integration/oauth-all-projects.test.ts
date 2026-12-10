@@ -117,6 +117,13 @@ describe('OAuth connection: All projects (real Postgres)', () => {
     ).rejects.toMatchObject({ statusCode: 400 })
     const ok = await authorizeAndApprove(client, f.memberId, { scopes: SCOPES, projectIds: [], allProjects: true })
     expect(new URL(ok.redirect).searchParams.get('code')).toMatch(/^vfy_oac_/)
+    // Personal tasks alone are enough too.
+    const personal = await authorizeAndApprove(client, f.memberId, {
+      scopes: SCOPES,
+      projectIds: [],
+      includePersonal: true,
+    })
+    expect(new URL(personal.redirect).searchParams.get('code')).toMatch(/^vfy_oac_/)
   })
 
   it('switching to All projects is a widening (tokens renewed); back to a list is not', async () => {

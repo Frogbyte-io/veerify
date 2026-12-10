@@ -6,6 +6,9 @@ import type { H3Event } from 'h3'
 import { OAuthError } from '~/server/services/oauth/protocol'
 import { readRawBodyWithLimit } from './json-body-limit'
 import { checkRateLimit } from './rate-limit'
+import { createLogger } from './logger'
+
+const logger = createLogger('oauth-http')
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -25,6 +28,10 @@ export function handleOAuthPreflight(event: H3Event): boolean {
 }
 
 export function oauthErrorBody(event: H3Event, error: unknown) {
+  if (!(error instanceof OAuthError)) {
+    // Unexpected (database, transaction): logged, so a generic server_error stays diagnosable.
+    logger.error('OAuth endpoint failed', { path: getRequestURL(event).pathname, error: String(error) })
+  }
   const failure =
     error instanceof OAuthError ? error : new OAuthError('server_error', 'The request could not be completed', 500)
   setResponseStatus(event, failure.status)
@@ -41,7 +48,8 @@ export async function readOAuthParams(event: H3Event): Promise<Record<string, un
   let raw: Buffer
   try {
     raw = await readRawBodyWithLimit(event, MAX_BODY_BYTES)
-  } catch {
+  } catch (error) {
+    if ((error as { statusCode?: number })?.statusCode !== 413) throw error
     throw new OAuthError('invalid_request', 'Request body too large', 413)
   }
   const text = raw.toString('utf8')

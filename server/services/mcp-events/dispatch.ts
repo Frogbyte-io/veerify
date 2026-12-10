@@ -5,7 +5,8 @@
  * Producers read with a keyset watermark per source, so nothing is delivered twice and history is never replayed.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
+import { purgeUnusedDynamicClients } from '~/server/services/oauth/flow'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { feedback, project } from '~/server/database/schema/feedback'
@@ -251,28 +252,35 @@ async function withWatermark<R extends { id: string; at: Date }>(
   // first, however far the main watermark moved since: no row of it is abandoned.
   const pending =
     mark.sweep && 'end' in mark.sweep ? (mark.sweep as { t: string; id: string; end: string; endId: string }) : null
-  let cursor: Position = pending ? { t: new Date(pending.t), id: pending.id } : { t: windowStart, id: '' }
-  const end: Position = pending ? { t: new Date(pending.end), id: pending.endId } : position
-  const inRange = (row: R) =>
-    row.at.getTime() < end.t.getTime() || (row.at.getTime() === end.t.getTime() && row.id <= end.id)
+  // The ranges this pass sweeps, contiguous and in order: a saved range first, then from its end up to the current
+  // watermark (which also covers this pass's late window); without one, just the late window. Pages are capped per
+  // pass across all of them; a pass stopped by the cap saves the rest (up to the watermark) as the next range.
+  const ranges: Array<{ from: Position; to: Position }> = pending
+    ? [
+        { from: { t: new Date(pending.t), id: pending.id }, to: { t: new Date(pending.end), id: pending.endId } },
+        { from: { t: new Date(pending.end), id: pending.endId }, to: position },
+      ]
+    : [{ from: { t: windowStart, id: '' }, to: position }]
+  const rangesEnd = ranges[ranges.length - 1]!.to
   let sweep: { t: string; id: string; end: string; endId: string } | null = null
-  for (let pages = 0; ; pages++) {
-    const raw = await read(cursor)
-    const page = raw.filter(inRange)
-    for (const row of page) queued += await enqueue(await handle(row))
-    if (raw.length < PAGE || page.length < raw.length) break
-    const tail = raw[raw.length - 1]!
-    cursor = { t: tail.at, id: tail.id }
-    if (pages >= 19) {
-      sweep = { t: tail.at.toISOString(), id: tail.id, end: end.t.toISOString(), endId: end.id }
-      break
+  let reads = 0
+  sweeping: for (const range of ranges) {
+    let cursor = range.from
+    const inRange = (row: R) =>
+      row.at.getTime() < range.to.t.getTime() || (row.at.getTime() === range.to.t.getTime() && row.id <= range.to.id)
+    for (;;) {
+      const raw = await read(cursor)
+      reads++
+      const page = raw.filter(inRange)
+      for (const row of page) queued += await enqueue(await handle(row))
+      if (raw.length < PAGE || page.length < raw.length) break
+      const tail = raw[raw.length - 1]!
+      cursor = { t: tail.at, id: tail.id }
+      if (reads >= 20) {
+        sweep = { t: tail.at.toISOString(), id: tail.id, end: rangesEnd.t.toISOString(), endId: rangesEnd.id }
+        break sweeping
+      }
     }
-  }
-  // A saved range that finished here but ended before this pass's late window leaves a stretch neither swept nor
-  // in the window: the main scan read it, but a row there that commits late would be missed. It becomes the next
-  // range (from the finished end to the current watermark), so sweep coverage stays continuous.
-  if (!sweep && pending && end.t.getTime() < windowStart.getTime()) {
-    sweep = { t: end.t.toISOString(), id: end.id, end: position.t.toISOString(), endId: position.id }
   }
   if (sweep || mark.sweep) {
     await db.update(oauthEventWatermark).set({ sweep }).where(eq(oauthEventWatermark.source, source))
@@ -336,8 +344,8 @@ async function produceInboxMessages(): Promise<number> {
           messageId: message.id,
           project: { id: conv.projectId, name: projectName },
           subject: clip(conv.subject || '(no subject)'),
-          // Never the customer's email address: a name or a neutral label.
-          senderName: clip(sender?.name || 'A customer', 120),
+          // Never the customer's email address: a name or a neutral label (a "name" that is an address counts as none).
+          senderName: clip(sender?.name && !sender.name.includes('@') ? sender.name : 'A customer', 120),
           unassigned: conv.assigneeUserId === null,
           url: conversationLink(conv.id, conv.inboxId),
         },
@@ -901,8 +909,33 @@ export async function deliverMcpEvents(): Promise<{
 }
 
 /** One pass: retire, produce, deliver. Producers are independent: one failing does not stop the others. */
+/** Finished deliveries (delivered, dropped, failed) are kept this long, then deleted with their payload. */
+const FINISHED_DELIVERY_RETENTION_DAYS = 7
+
+export async function purgeFinishedDeliveries(): Promise<number> {
+  const deleted = await db
+    .delete(oauthEventDelivery)
+    .where(
+      and(
+        ne(oauthEventDelivery.status, 'pending'),
+        lt(oauthEventDelivery.createdAt, new Date(Date.now() - FINISHED_DELIVERY_RETENTION_DAYS * 24 * 3600_000))
+      )
+    )
+    .returning({ id: oauthEventDelivery.id })
+  return deleted.length
+}
+
 export async function runMcpEvents() {
   await retireSubscriptions()
+  // Housekeeping: never blocks event delivery.
+  for (const [name, purge] of [
+    ['finished deliveries', purgeFinishedDeliveries],
+    ['unused dynamic clients', purgeUnusedDynamicClients],
+  ] as const) {
+    await purge().catch((error) =>
+      log.error('MCP events purge failed', { purge: name, error: error instanceof Error ? error.message : error })
+    )
+  }
   const producers = {
     inboxMessages: produceInboxMessages,
     assignments: produceConversationAssignments,

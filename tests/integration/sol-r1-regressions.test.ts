@@ -322,10 +322,13 @@ describe('security review round 1 regressions (real Postgres)', () => {
   it('10: two delivery workers never send the same event twice', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [f.proj.id] })
     const counts = new Map<string, number>()
+    // The receiver fails at first, so the events stay pending for the two racing workers below.
+    let status = 500
     events.setCallbackCheckForTests(async (raw) => String(raw))
     events.setEventSenderForTests(async (_url, init) => {
       const parsed = JSON.parse(init.body) as { type?: string; challenge?: string; eventId?: string }
       if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      if (status !== 200) return { status, body: '' }
       counts.set(parsed.eventId!, (counts.get(parsed.eventId!) ?? 0) + 1)
       await new Promise((resolve) => setTimeout(resolve, 30))
       return { status: 200, body: '' }
@@ -349,7 +352,9 @@ describe('security review round 1 regressions (real Postgres)', () => {
       .update(schema.oauthEventDelivery)
       .set({ nextAttemptAt: new Date(0) })
       .where(eq(schema.oauthEventDelivery.status, 'pending'))
+    status = 200
     await Promise.all([deliverMcpEvents(), deliverMcpEvents()])
+    expect(counts.size).toBeGreaterThanOrEqual(6)
     expect([...counts.values()].every((n) => n === 1)).toBe(true)
   })
 

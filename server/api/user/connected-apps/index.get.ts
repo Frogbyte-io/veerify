@@ -18,5 +18,6 @@ import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
   const session = await requireInteractiveSession(event)
+  setResponseHeader(event, 'Cache-Control', 'no-store')
   return createSuccessResponse(await listConnectedApps(session.user.id))
 })

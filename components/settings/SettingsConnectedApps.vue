@@ -57,7 +57,7 @@
             variant="ghost"
             size="sm"
             class="text-destructive hover:text-destructive"
-            @click="confirming = app"
+            @click="openConfirm(app)"
           >
             <Icon name="lucide:unplug" class="h-4 w-4" />
             Disconnect
@@ -66,7 +66,7 @@
       </div>
     </div>
 
-    <Dialog :open="!!confirming" @update:open="(open) => !open && (confirming = null)">
+    <Dialog :open="!!confirming" @update:open="(open) => !open && closeConfirm()">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Disconnect app</DialogTitle>
@@ -77,7 +77,7 @@
         </DialogHeader>
         <p v-if="disconnectError" class="text-sm text-destructive" role="alert">{{ disconnectError }}</p>
         <DialogFooter>
-          <Button variant="outline" @click="confirming = null">Cancel</Button>
+          <Button variant="outline" :disabled="isDisconnecting" @click="closeConfirm">Cancel</Button>
           <Button
             data-testid="connected-app-disconnect-confirm"
             variant="destructive"
@@ -139,14 +139,25 @@ export default {
     formatDate(value) {
       return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
     },
+    openConfirm(app) {
+      this.disconnectError = ''
+      this.confirming = app
+    },
+    closeConfirm() {
+      // Not while the request runs: its result belongs to this dialog.
+      if (this.isDisconnecting) return
+      this.disconnectError = ''
+      this.confirming = null
+    },
     async disconnect() {
       if (!this.confirming) return
+      const { id, client } = this.confirming
       this.isDisconnecting = true
       this.disconnectError = ''
       try {
-        await $fetch(`/api/user/connected-apps/${encodeURIComponent(this.confirming.id)}`, { method: 'DELETE' })
-        this.apps = this.apps.filter((app) => app.id !== this.confirming.id)
-        toast.success(`${this.confirming.client.name} disconnected`)
+        await $fetch(`/api/user/connected-apps/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        this.apps = this.apps.filter((app) => app.id !== id)
+        toast.success(`${client.name} disconnected`)
         this.confirming = null
       } catch (err) {
         this.disconnectError = apiErrorMessage(err, 'Failed to disconnect')

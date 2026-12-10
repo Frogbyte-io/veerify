@@ -59,7 +59,8 @@ describe('handoff payload', () => {
 describe('webhook URL rules', () => {
   const saved = process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
   afterEach(() => {
-    process.env.AGENT_WEBHOOK_ALLOW_PRIVATE = saved
+    if (saved === undefined) delete process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
+    else process.env.AGENT_WEBHOOK_ALLOW_PRIVATE = saved
   })
 
   it('needs https unless private targets are allowed', () => {

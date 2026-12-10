@@ -139,6 +139,10 @@ async function fetchCimd(clientId: string): Promise<{ name: string | null; clien
   return { name: cleanName(doc.client_name), clientUri: cleanUri(doc.client_uri), uris }
 }
 
+/** After a failed CIMD refetch, the stale copy is served without refetching for this long (per process). */
+const CIMD_FAILURE_BACKOFF_MS = 5 * 60_000
+const cimdFailedAt = new Map<string, number>()
+
 /**
  * The client for `client_id`: a CIMD URL is fetched (or read from the 24 h cache), anything else must be a
  * registered client. Throws `OAuthError('invalid_client')`.
@@ -157,14 +161,28 @@ export async function resolveOAuthClient(
   }
   const age = cached?.fetchedAt ? Date.now() - cached.fetchedAt.getTime() : Infinity
   if (cached && age < CIMD_REFRESH_MS) return cached
+  // A host that just failed is not fetched again on every request while its stale copy may still be served.
+  const failedAt = cimdFailedAt.get(clientId)
+  if (
+    cached &&
+    age < CIMD_STALE_MS &&
+    !options.fresh &&
+    failedAt !== undefined &&
+    Date.now() - failedAt < CIMD_FAILURE_BACKOFF_MS
+  ) {
+    return cached
+  }
   let doc: Awaited<ReturnType<typeof fetchCimd>>
   try {
     doc = await fetchCimd(clientId)
   } catch (error) {
+    if (cimdFailedAt.size > 1000) cimdFailedAt.clear()
+    cimdFailedAt.set(clientId, Date.now())
     // `fresh` (approval): no stale fallback; a withdrawn or broken document fails closed.
     if (cached && age < CIMD_STALE_MS && !options.fresh) return cached
     throw error
   }
+  cimdFailedAt.delete(clientId)
   const values = { name: doc.name, clientUri: doc.clientUri, redirectUris: doc.uris, fetchedAt: new Date() }
   const [row] = await db
     .insert(oauthClient)

@@ -171,7 +171,7 @@ describe('security review round 3 regressions (real Postgres)', () => {
 
   it('2: a disconnect while the worker is about to send stops the POST', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
-    const got = receiver('/r3-2')
+    let got = receiver('/r3-2')
     await subscribeTo(ctx, 'inbox.message.received', '/r3-2')
     await runMcpEvents()
     await events.setEventSenderForTests(async (_url, init) => {
@@ -191,7 +191,8 @@ describe('security review round 3 regressions (real Postgres)', () => {
       .update(schema.oauthEventDelivery)
       .set({ nextAttemptAt: new Date(0) })
       .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
-    receiver('/r3-2')
+    // The sender records into a fresh list: any POST after the disconnect lands in `got`.
+    got = receiver('/r3-2')
     const outcome = await settleBlockedBehind(
       async (tx) => {
         await tx.execute(
@@ -687,7 +688,7 @@ describe('security review round 3 regressions (real Postgres)', () => {
 
   it('r5-3: removal from the inbox, or the conversation marked spam, while the worker waits stops the POST', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
-    const got = receiver('/r5-3')
+    let got = receiver('/r5-3')
     await subscribeTo(ctx, 'inbox.message.received', '/r5-3')
     await runMcpEvents()
     const [sub] = await db
@@ -698,7 +699,8 @@ describe('security review round 3 regressions (real Postgres)', () => {
       events.setEventSenderForTests(async () => ({ status: 500, body: '' }))
       await incoming(body)
       await runMcpEvents()
-      receiver('/r5-3')
+      // A fresh list for what is sent from here on: the assertions below read this one.
+      got = receiver('/r5-3')
       await db
         .update(schema.oauthEventDelivery)
         .set({ nextAttemptAt: new Date(0) })
@@ -1305,9 +1307,9 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect(seen).toContain('Delayed delivery')
   })
 
-  it('r5-9: a finished capped sweep hands the stretch up to the watermark to the next sweep', async () => {
+  it('r5-9: a finished saved sweep also sweeps from its end up to the watermark, in the same pass', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
-    const got = receiver('/r5-9')
+    receiver('/r5-9')
     await subscribeTo(ctx, 'inbox.message.received', '/r5-9')
     // Active for a while already, so a row from minutes ago is one it should get.
     await db
@@ -1326,16 +1328,15 @@ describe('security review round 3 regressions (real Postgres)', () => {
         sweep: { t: new Date(Date.now() - 20 * 60_000).toISOString(), id: '', end: end.toISOString(), endId: '' },
       })
       .where(eq(schema.oauthEventWatermark.source, source))
+    // A row that commits late: behind the watermark, after the saved range's end and before the late window.
+    const lateId = await incoming('Committed late', { ingestedAt: new Date(Date.now() - 5 * 60_000) })
     await runMcpEvents()
     const [mark] = await db
       .select()
       .from(schema.oauthEventWatermark)
       .where(eq(schema.oauthEventWatermark.source, source))
-    expect(mark!.sweep).toMatchObject({ t: end.toISOString(), end: position.toISOString() })
-    // A row that commits late, behind the main watermark and before the late window, is still found.
-    const lateId = await incoming('Committed late', { ingestedAt: new Date(Date.now() - 5 * 60_000) })
-    got.length = 0
-    await runMcpEvents()
+    // Everything up to the watermark was swept: nothing is left for a later pass.
+    expect(mark!.sweep).toBeNull()
     const queued = await db
       .select()
       .from(schema.oauthEventDelivery)

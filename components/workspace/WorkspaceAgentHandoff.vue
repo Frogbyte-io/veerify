@@ -111,7 +111,12 @@
     </div>
 
     <Dialog :open="!!secret" @update:open="(open) => !open && (secret = '')">
-      <DialogContent class="sm:max-w-[560px]">
+      <!-- The only copy of the secret: no dismissal by a stray click or Escape, only Done or the close button. -->
+      <DialogContent
+        class="sm:max-w-[560px]"
+        @interact-outside="(event) => event.preventDefault()"
+        @escape-key-down="(event) => event.preventDefault()"
+      >
         <DialogHeader>
           <DialogTitle>Signing secret</DialogTitle>
           <DialogDescription>
@@ -125,6 +130,10 @@
           >{{ secret }}</pre
         >
         <DialogFooter>
+          <Button variant="outline" data-testid="agent-handoff-secret-copy" @click="copySecret">
+            <Icon name="lucide:copy" class="h-4 w-4" />
+            Copy
+          </Button>
           <Button @click="secret = ''">Done</Button>
         </DialogFooter>
       </DialogContent>
@@ -203,8 +212,9 @@ export default {
       try {
         const response = await $fetch(this.endpoint, { method: 'PUT', body: patch })
         this.webhook = response.data.webhook
-        this.name = this.webhook.name
-        this.url = ''
+        // Only the fields this save sent are reset; other unsaved edits stay in the form.
+        if ('name' in patch) this.name = this.webhook.name
+        if (patch.url) this.url = ''
         if (response.data.secret) this.secret = response.data.secret
         else toast.success('Saved')
       } catch (err) {
@@ -219,11 +229,21 @@ export default {
       try {
         const response = await $fetch(`${this.endpoint}/test`, { method: 'POST' })
         this.testResult = response.data
-        await this.load()
+        // Refresh the delivery status only: the form (and any unsaved edits) stays as it is.
+        const fresh = await $fetch(this.endpoint).catch(() => null)
+        if (fresh) this.webhook = fresh.data
       } catch (err) {
         this.testResult = { ok: false, error: apiErrorMessage(err, 'The test failed') }
       } finally {
         this.isTesting = false
+      }
+    },
+    async copySecret() {
+      try {
+        await navigator.clipboard.writeText(this.secret)
+        toast.success('Secret copied')
+      } catch {
+        toast.error('Could not copy; select the secret and copy it by hand')
       }
     },
     async remove() {
@@ -232,6 +252,8 @@ export default {
         await $fetch(this.endpoint, { method: 'DELETE' })
         this.webhook = null
         this.name = ''
+        this.url = ''
+        this.formError = ''
         this.testResult = null
         toast.success('Webhook removed')
       } catch (err) {

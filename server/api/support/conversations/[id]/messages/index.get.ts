@@ -27,6 +27,10 @@
  *       filed by a website form carries `formSubmission`: `{ submissionId,
  *       formId, formName, source, fields: [{ key, label, type, display }],
  *       metadata }` (null otherwise), for laying the values out as plain text.
+ *       `sentByApp` is the name of the connected app (e.g. a ChatGPT dot) that
+ *       wrote the message on the user's behalf (null otherwise), and
+ *       `suggestedReply` is true for an internal note that is a suggested
+ *       reply from such an app (false otherwise).
  *     operationId: listSupportConversationMessages
  *     parameters:
  *       - in: path

@@ -11,7 +11,11 @@ export default defineEventHandler(async (event) => {
     await requireOAuthRateLimit(event, 'oauth-revoke', 60, 60)
     const params = await readOAuthParams(event)
     if (typeof params.token !== 'string' || !params.token) throw new OAuthError('invalid_request', 'token is required')
-    await revokeOAuthToken(params.token, typeof params.client_id === 'string' ? params.client_id : null)
+    // Public clients identify themselves with client_id (RFC 7009 §2.1); a token is only revoked for its own client.
+    if (typeof params.client_id !== 'string' || !params.client_id) {
+      throw new OAuthError('invalid_request', 'client_id is required')
+    }
+    await revokeOAuthToken(params.token, params.client_id)
     return {}
   } catch (error) {
     return oauthErrorBody(event, error)
