@@ -509,6 +509,25 @@ decides that the sections above left open:
   disconnects it), hiding the repository name from members (the feedback list's issue links name it already, as the
   old integration did), and chunking the background move (it runs per project after the delivery commits).
 
+## 07C2 independent review (2026-12-10)
+
+- **Destination changes:** App filing (manual and automatic) reads the settings again under the repository lock
+  (`for share`); the settings PUT takes the repository locks of the connection it replaces and of the one chosen
+  before the settings row (`for update`), so the two serialize. A filing that finds them changed throws
+  `RepositoryLocksChanged`: the manual route runs again (`withRepositoryLockRetry`, 409 when it keeps changing),
+  automatic filing gives up (logged; a second repository lock could not be taken in order) and the list files it.
+- **Old automatic create** (`legacy-auto-create.ts`): checked again under the old row's lock (`for share`) right before
+  its POST: same project and repository, auto-create and sync on, a token, not moved, the App off.
+- **Unknown old create:** a post whose old-integration create got no answer (or a 5xx) is marked
+  (`feedback.legacy_github_attempt_at`, migration 0112). Every filing (App manual and automatic, old manual) refuses it
+  with 409 `GITHUB_ISSUE_MAY_EXIST` until a person sends `confirmNoIssue: true` (the list asks "Check GitHub first"),
+  which clears the mark.
+- **The move:** links are written with the connection as locked; one moved to another installation or repository
+  since the GitHub reads is not cut over in that run. A rerun reads only late links (not moved and not recorded as
+  unmovable) and adds to the record read under the lock.
+- **Settings:** one-way is reported before `not_shared`, so the form disables a private one-way repository in "issue
+  only" mode too. A finished Move reloads the App section.
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the
