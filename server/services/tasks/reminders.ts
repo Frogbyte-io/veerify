@@ -15,6 +15,7 @@ import {
   type CreateNotificationParams,
 } from '~/server/utils/notifications'
 import { hasProjectAccess } from '~/server/utils/project-access'
+import { queueNotificationEmail } from '~/server/services/notification-email/queue'
 import { lockTaskSpaces, personalSpace, projectSpace } from './space'
 
 const logger = createLogger('tasks')
@@ -232,6 +233,8 @@ export async function runTaskDueReminders(
         // The claim and the notification commit together: a failed notification leaves the reminder for next time.
         const inserted = await insertNotification(params, tx)
         if (!inserted) throw new Error('The notification was not stored')
+        // Collected into their next notification email when they chose email for due-date reminders.
+        await queueNotificationEmail(tx, { notification: inserted, settings, taskId: row.id, dueDate: live.dueDate })
         return { inserted, params }
       })
       if (!created) continue

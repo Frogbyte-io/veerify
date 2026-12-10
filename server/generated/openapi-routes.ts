@@ -731,6 +731,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/notifications-email-digest": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Send collected notification emails",
+      "operationId": "cronNotificationsEmailDigest",
+      "responses": {
+        "200": {
+          "description": "Notification emails sent"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/status-checks": {
     "get": {
       "tags": [
@@ -7218,6 +7235,159 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/notifications/email": {
+    "delete": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Send notification emails to the account email again",
+      "description": "Removes the other address (and any address waiting for its code). With pending=true, drops only the address waiting for its code and keeps the confirmed one. Not available to API key principals.",
+      "operationId": "resetNotificationEmail",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "pending",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "true: cancel only the address waiting for its code"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The new state"
+        },
+        "400": {
+          "description": "pending is not true or false"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Get the notification email address",
+      "description": "Where notification emails go: the account email (while verified) unless another confirmed address is set. Requires authentication: a session cookie or a personal API key.",
+      "operationId": "getNotificationEmail",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "accountEmail, accountEmailVerified, address (another confirmed address or null), pendingAddress (waiting for its code or null), deliverTo (where emails go now, or null)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "User not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Set the notification email address",
+      "description": "The account email is used right away. Any other address gets a 6-digit code (valid 30 minutes, one per minute) and is used once the code is confirmed. Not available to API key principals.",
+      "operationId": "setNotificationEmail",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email"
+              ],
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "status 'account' (using the account email) or 'code_sent', and the new state"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        },
+        "429": {
+          "description": "A code was sent less than a minute ago, or more than 10 requests in an hour"
+        },
+        "502": {
+          "description": "The code email could not be sent"
+        }
+      }
+    }
+  },
+  "/api/notifications/email/confirm": {
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Confirm the notification email address",
+      "description": "Checks the 6-digit code mailed to the pending address and starts sending notification emails there. Five wrong codes end the attempt. Not available to API key principals.",
+      "operationId": "confirmNotificationEmail",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "code"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{6}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The new state"
+        },
+        "400": {
+          "description": "Wrong, expired or missing code"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        }
+      }
+    }
+  },
   "/api/notifications/preferences": {
     "get": {
       "tags": [
@@ -7236,7 +7406,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7266,7 +7436,8 @@ export const openapiPaths = {
               "type": "object",
               "properties": {
                 "emailNotifications": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Master switch for notification emails"
                 },
                 "inAppNotifications": {
                   "type": "boolean"
@@ -7323,6 +7494,10 @@ export const openapiPaths = {
                   "type": "boolean",
                   "description": "Daily Marketing mentions digest email (team admins only receive it)"
                 }
+              },
+              "additionalProperties": {
+                "type": "boolean",
+                "description": "Delivery channel of a row: <preference>Push or <preference>Email, e.g. taskAssignedEmail. Push is offered on every row with a switch; Email on taskAssigned and taskDueReminders. Emails are collected for 10 minutes and sent as one message."
               }
             }
           }
