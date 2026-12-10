@@ -4,6 +4,7 @@
  * means "needs access to this project". Private views are their owner's; shared ones are seen by every member of the
  * workspace who can open `projectId` (when set). The owner, and workspace owners/admins for shared views, change them.
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, count, eq, isNull, max, or, type SQL } from 'drizzle-orm'
@@ -174,7 +175,7 @@ async function readableConfigs(
  */
 async function loadVisibleView(userId: string, viewId: string) {
   const [found] = await db
-    .select({ row: taskView, ownerName: user.name })
+    .select({ row: taskView, ownerName: userDisplayName })
     .from(taskView)
     .leftJoin(user, eq(user.id, taskView.ownerUserId))
     .where(eq(taskView.id, viewId))
@@ -205,7 +206,7 @@ export async function getTaskView(userId: string, viewId: string): Promise<TaskV
 export async function listTaskViews(userId: string, organizationId: string): Promise<TaskViewDto[]> {
   const [rows, organizationRole, visible] = await Promise.all([
     db
-      .select({ row: taskView, ownerName: user.name })
+      .select({ row: taskView, ownerName: userDisplayName })
       .from(taskView)
       .leftJoin(user, eq(user.id, taskView.ownerUserId))
       .where(
@@ -266,7 +267,7 @@ export async function createTaskView(
       updatedAt: now,
     })
     .returning()
-  const [owner] = await db.select({ name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
+  const [owner] = await db.select({ name: userDisplayName }).from(user).where(eq(user.id, userId)).limit(1)
   return toDto(row!, owner?.name ?? '', true, config)
 }
 

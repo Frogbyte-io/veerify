@@ -843,11 +843,14 @@ export default {
       // A failed load does not block Create (the labels chip shows the error and Retry).
       return !this.labelsError && this.labelsFor !== this.labelProjectIds().join(',')
     },
-    /** Where New task puts a task: the project filter's project, No project, else Personal. */
+    /**
+     * Where New task puts a task: the project filter's project; Personal for the Personal filter and for "mine" (My
+     * tasks: an unassigned team task would drop out of the view); otherwise No project, so people can be assigned.
+     */
     createProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
-      if (this.state.project === PROJECT_FILTER_NONE) return this.workspaceProject?.id || PROJECT_FILTER_NONE
-      return PERSONAL_SPACE
+      if (this.state.project === PERSONAL_SPACE || this.state.assignee === 'mine') return PERSONAL_SPACE
+      return this.workspaceProject?.id || PROJECT_FILTER_NONE
     },
     createChoices() {
       const real = this.realProjects.filter((project) => !project.isWorkspace)

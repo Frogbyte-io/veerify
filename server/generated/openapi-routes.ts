@@ -731,6 +731,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/notifications-email-digest": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Send collected notification emails",
+      "operationId": "cronNotificationsEmailDigest",
+      "responses": {
+        "200": {
+          "description": "Notification emails sent"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/status-checks": {
     "get": {
       "tags": [
@@ -7218,6 +7235,159 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/notifications/email": {
+    "delete": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Send notification emails to the account email again",
+      "description": "Removes the other address (and any address waiting for its code). With pending=true, drops only the address waiting for its code and keeps the confirmed one. Not available to API key principals.",
+      "operationId": "resetNotificationEmail",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "pending",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "true: cancel only the address waiting for its code"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The new state"
+        },
+        "400": {
+          "description": "pending is not true or false"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Get the notification email address",
+      "description": "Where notification emails go: the account email (while verified) unless another confirmed address is set. Requires authentication: a session cookie or a personal API key.",
+      "operationId": "getNotificationEmail",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "accountEmail, accountEmailVerified, address (another confirmed address or null), pendingAddress (waiting for its code or null), deliverTo (where emails go now, or null)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "User not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Set the notification email address",
+      "description": "The account email is used right away. Any other address gets a 6-digit code (valid 30 minutes, one per minute) and is used once the code is confirmed. Not available to API key principals.",
+      "operationId": "setNotificationEmail",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email"
+              ],
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 254
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "status 'account' (using the account email) or 'code_sent', and the new state"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        },
+        "429": {
+          "description": "A code was sent less than a minute ago, or more than 10 requests in an hour"
+        },
+        "502": {
+          "description": "The code email could not be sent"
+        }
+      }
+    }
+  },
+  "/api/notifications/email/confirm": {
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Confirm the notification email address",
+      "description": "Checks the 6-digit code mailed to the pending address and starts sending notification emails there. Five wrong codes end the attempt. Not available to API key principals.",
+      "operationId": "confirmNotificationEmail",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "code"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^[0-9]{6}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The new state"
+        },
+        "400": {
+          "description": "Wrong, expired or missing code"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Requires signing in directly"
+        }
+      }
+    }
+  },
   "/api/notifications/preferences": {
     "get": {
       "tags": [
@@ -7236,7 +7406,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7266,7 +7436,8 @@ export const openapiPaths = {
               "type": "object",
               "properties": {
                 "emailNotifications": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Master switch for notification emails"
                 },
                 "inAppNotifications": {
                   "type": "boolean"
@@ -7323,6 +7494,10 @@ export const openapiPaths = {
                   "type": "boolean",
                   "description": "Daily Marketing mentions digest email (team admins only receive it)"
                 }
+              },
+              "additionalProperties": {
+                "type": "boolean",
+                "description": "Delivery channel of a row: <preference>Push or <preference>Email, e.g. taskAssignedEmail. Push is offered on every row with a switch; Email on taskAssigned and taskDueReminders. Emails are collected for 10 minutes and sent as one message."
               }
             }
           }
@@ -7411,6 +7586,197 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/oauth/requests/{id}": {
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Read a pending OAuth authorization request",
+      "description": "What the consent screen shows: the app (name, verified host or not verified, redirect hosts), the requested scopes and the projects the signed-in user can include. Browser session only (API keys get 403).",
+      "operationId": "getOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The request"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        }
+      }
+    }
+  },
+  "/api/oauth/requests/{id}/approve": {
+    "post": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Approve an OAuth authorization request",
+      "description": "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin. 10 requests per 60 s per user.",
+      "operationId": "approveOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "scopes",
+                "projectIds"
+              ],
+              "properties": {
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "feedback:read",
+                      "tasks:read",
+                      "tasks:write",
+                      "agents:handoff",
+                      "inbox:read",
+                      "inbox:draft",
+                      "inbox:send"
+                    ]
+                  },
+                  "maxItems": 7
+                },
+                "projectIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "includePersonal": {
+                  "type": "boolean",
+                  "description": "Also allow the caller's personal tasks (needs tasks:read)"
+                },
+                "allProjects": {
+                  "type": "boolean",
+                  "description": "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data.redirectUrl: where to send the browser"
+        },
+        "400": {
+          "description": "No scope or no project chosen"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, cross-site request, or a project the user cannot open"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/oauth/requests/{id}/deny": {
+    "post": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Deny an OAuth authorization request",
+      "description": "Returns where to send the browser: the app's redirect with access_denied, or the consent page when the app's redirect host is no longer allowed. Browser session only, same origin. 10 requests per 60 s per user.",
+      "operationId": "denyOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data.redirectUrl: where to send the browser"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, or a cross-site request"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }
@@ -8050,6 +8416,215 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/orgs/{slug}/agent-webhook": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Remove the agent handoff webhook",
+      "description": "Tasks can no longer be handed to an agent until a webhook is set again. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "deleteAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Removed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace or webhook not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Get the agent handoff webhook",
+      "description": "The workspace's agent handoff webhook (where hand_off_to_agent sends tasks), or null. The URL and secret are never returned, only urlHint. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "getAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: the webhook or null"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Create or update the agent handoff webhook",
+      "description": "Sets where hand_off_to_agent sends tasks (one webhook per workspace), e.g. a T3 Code webhook-triggered task URL. Deliveries are signed: X-Veerify-Signature = sha256=HMAC-SHA256(secret, '<X-Veerify-Timestamp>.<body>'). Creating the webhook, or rotateSecret, returns the signing secret once in data.secret. https only unless AGENT_WEBHOOK_ALLOW_PRIVATE=true. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "saveAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "Shown in task activity, e.g. T3 Code"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "Required when creating"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "rotateSecret": {
+                  "type": "boolean",
+                  "description": "Issue a new signing secret (returned once)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data.webhook, and data.secret when a secret was issued"
+        },
+        "400": {
+          "description": "Invalid URL, or no URL when creating"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        },
+        "503": {
+          "description": "SECRETS_ENCRYPTION_KEY is not set"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/agent-webhook/test": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Send a test event to the agent handoff webhook",
+      "description": "Posts a signed { type: 'ping' } event. data.ok tells whether the webhook answered 2xx. Owners and admins; 5 per minute. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "testAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: { ok, status, error }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace or webhook not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/orgs/{slug}/assets/presign": {
     "post": {
       "tags": [
@@ -8134,6 +8709,115 @@ export const openapiPaths = {
         },
         "429": {
           "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/connected-apps-policy": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Get what connected apps may do",
+      "description": "Whether connected apps (OAuth connections such as ChatGPT dots) may send Inbox replies: the workspace default and each project's override (null = follows the workspace). Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "getConnectedAppsPolicy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: { allowInboxSend, projects: [{ id, name, allowInboxSend }] }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Set what connected apps may do",
+      "description": "Switches Inbox sending by connected apps on or off for the workspace (allowInboxSend) and per project (projects: { <projectId>: true | false | null }, null = follow the workspace). Takes effect on the next send. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "setConnectedAppsPolicy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "allowInboxSend": {
+                  "type": "boolean"
+                },
+                "projects": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data: the policy"
+        },
+        "400": {
+          "description": "A project of another workspace"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
         }
       }
     }
@@ -15640,7 +16324,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Get a conversation's message thread",
-      "description": "Returns the most recent window of messages in ascending (oldest-first) order, ready to render as a chat thread. `hasMore: true` means older history exists above the returned window - this endpoint always anchors to the newest messages, never to an arbitrary page. All kinds (`incoming`, `outgoing`, `note`, `activity`) are included, private notes too, since this is the agent-facing thread pane. Outgoing messages carry delivery detail for the retry UI: `deliveryError` (short sanitized text or null), `senderBlocked` (true when the failure is `SENDER_DOMAIN_NOT_AUTHORIZED`: the message was never submitted to the provider) and `retryable` (true only for a failed reply that has an email outbox entry; CSAT survey deliveries are never retryable). `deliveryStatus` is pending, sent, delayed (the recipient's server deferred it and the provider is retrying), delivered, failed or bounced. `failureReason` classifies a failed, bounced or delayed reply's `deliveryError` (sender_rejected, recipient_rejected, mailbox_full, provider_unavailable, configuration, abandoned, unknown; null otherwise). `deliveryAttempt` is set while the outbox retries a pending reply after a failed attempt: `{ current, max, nextAttemptAt }` (null otherwise). An incoming message filed by a website form carries `formSubmission`: `{ submissionId, formId, formName, source, fields: [{ key, label, type, display }], metadata }` (null otherwise), for laying the values out as plain text.\n",
+      "description": "Returns the most recent window of messages in ascending (oldest-first) order, ready to render as a chat thread. `hasMore: true` means older history exists above the returned window - this endpoint always anchors to the newest messages, never to an arbitrary page. All kinds (`incoming`, `outgoing`, `note`, `activity`) are included, private notes too, since this is the agent-facing thread pane. Outgoing messages carry delivery detail for the retry UI: `deliveryError` (short sanitized text or null), `senderBlocked` (true when the failure is `SENDER_DOMAIN_NOT_AUTHORIZED`: the message was never submitted to the provider) and `retryable` (true only for a failed reply that has an email outbox entry; CSAT survey deliveries are never retryable). `deliveryStatus` is pending, sent, delayed (the recipient's server deferred it and the provider is retrying), delivered, failed or bounced. `failureReason` classifies a failed, bounced or delayed reply's `deliveryError` (sender_rejected, recipient_rejected, mailbox_full, provider_unavailable, configuration, abandoned, unknown; null otherwise). `deliveryAttempt` is set while the outbox retries a pending reply after a failed attempt: `{ current, max, nextAttemptAt }` (null otherwise). An incoming message filed by a website form carries `formSubmission`: `{ submissionId, formId, formName, source, fields: [{ key, label, type, display }], metadata }` (null otherwise), for laying the values out as plain text. `sentByApp` is the name of the connected app (e.g. a ChatGPT dot) that wrote the message on the user's behalf (null otherwise), and `suggestedReply` is true for an internal note that is a suggested reply from such an app (false otherwise).\n",
       "operationId": "listSupportConversationMessages",
       "parameters": [
         {
@@ -23602,6 +24286,194 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Key not found, not yours, or already revoked"
+        }
+      }
+    }
+  },
+  "/api/user/connected-apps": {
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "List connected apps",
+      "description": "Apps connected through OAuth (for example a ChatGPT dot): scopes, projects and when they were last used. Browser session only (API keys get 403).",
+      "operationId": "listConnectedApps",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: connected apps, newest first"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        }
+      }
+    }
+  },
+  "/api/user/connected-apps/{grantId}": {
+    "delete": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Disconnect an app",
+      "description": "Revokes the connection and every token issued under it; the app's next call fails with 401. Browser session only (API keys get 403).",
+      "operationId": "disconnectConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Disconnected"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "No such connected app"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Read one connected app for changing it",
+      "description": "The app, its current permissions and projects, and every project the user could add. Browser session only (API keys get 403).",
+      "operationId": "getConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The connected app"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "No such connected app"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Change a connected app's permissions and projects",
+      "description": "Replaces the app's permissions and projects; it keeps its connection. Narrowing applies on the app's next call. Widening (a permission, a project or All projects added) ends the app's current access tokens, so its next call gets 401 until it refreshes; the response's accessTokensRenewed is then true. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin.",
+      "operationId": "updateConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "scopes",
+                "projectIds"
+              ],
+              "properties": {
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "feedback:read",
+                      "tasks:read",
+                      "tasks:write",
+                      "agents:handoff",
+                      "inbox:read",
+                      "inbox:draft",
+                      "inbox:send"
+                    ]
+                  },
+                  "maxItems": 7
+                },
+                "projectIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "includePersonal": {
+                  "type": "boolean"
+                },
+                "allProjects": {
+                  "type": "boolean",
+                  "description": "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The new permissions and projects"
+        },
+        "400": {
+          "description": "No permission or no project chosen"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, cross-site request, or a project the user cannot open"
+        },
+        "404": {
+          "description": "No such connected app"
         }
       }
     }

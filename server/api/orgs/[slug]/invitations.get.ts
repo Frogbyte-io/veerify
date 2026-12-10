@@ -23,6 +23,7 @@
  *       404: { description: "Organization not found" }
  *       429: { description: "Rate limit exceeded" }
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { invitation, user } from '~/server/database/schema/auth'
@@ -52,7 +53,7 @@ export default defineEventHandler(async (event) => {
       email: invitation.email,
       role: invitation.role,
       status: invitation.status,
-      inviterName: user.name,
+      inviterName: userDisplayName,
       expiresAt: invitation.expiresAt,
       createdAt: invitation.createdAt,
     })

@@ -1,0 +1,701 @@
+/**
+ * Tools of the OAuth connection (ChatGPT dots and other OAuth MCP clients): feedback reading, task management,
+ * reminders, agent suggestions and handoff; with the opt-in Inbox scopes also the Inbox tools (`inbox-tools.ts`) and
+ * the change feeds (`changes.ts`). No generic API access.
+ * Writes use the same task services and notification helpers as the dashboard routes.
+ */
+import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
+import { oauthGrant } from '~/server/database/schema/oauth'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
+import { z } from 'zod'
+import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { feedback, feedbackCategory, feedbackComment, product } from '~/server/database/schema/feedback'
+import { DUE_FILTERS } from '~/lib/task-due'
+import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } from '~/lib/tasks'
+import { todayInZone } from '~/lib/task-timeline'
+import type { OAuthScope } from '~/lib/oauth-scopes'
+import { getAgentWebhook, handOffTask, HandoffError } from '~/server/services/agent-handoff'
+import { createTaskComment, listTaskComments } from '~/server/services/tasks/comments'
+import { addTaskReminder, listMyTaskReminders } from '~/server/services/tasks/custom-reminders'
+import { reminderSettings } from '~/server/services/tasks/reminders'
+import {
+  createPersonalTask,
+  createTaskDetailed,
+  listTaskProjectRefs,
+  listTasksAcross,
+  updateTask,
+  type TaskDto,
+} from '~/server/services/tasks/tasks'
+import {
+  createTaskCommentSchema,
+  createTaskReminderSchema,
+  createTaskSchema,
+  updatePersonalTaskSchema,
+  updateTaskSchema,
+} from '~/server/utils/task-input'
+import {
+  notifyTaskAssigned,
+  notifyTaskFollowers,
+  notifyTaskMentioned,
+  publishTasksChanged,
+} from '~/server/utils/task-realtime'
+import {
+  allowedProjects,
+  ConnectionToolError,
+  connectionTaskChecks,
+  feedbackUrl,
+  requireGrantProject,
+  requireGrantTask,
+  requireLiveGrant,
+  requireLiveToken,
+  requireScope,
+  requireTaskSpaceRef,
+  requireUnexpired,
+  workableInboxes,
+  taskUrl,
+  type ConnectionContext,
+  type GrantPlace,
+} from './context'
+import { inboxTools } from './inbox-tools'
+import { changeTools } from './changes'
+
+export interface ConnectionTool<S extends z.ZodRawShape = z.ZodRawShape> {
+  name: string
+  title: string
+  description: string
+  /** Every scope listed is required; the tool is hidden from connections without them. */
+  scopes: OAuthScope[]
+  inputSchema: S
+  annotations: { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean }
+  handler(ctx: ConnectionContext, input: z.infer<z.ZodObject<S>>): Promise<unknown>
+}
+
+function defineTool<S extends z.ZodRawShape>(tool: ConnectionTool<S>): ConnectionTool<S> {
+  return tool
+}
+
+/** Label names that mark a task as something an agent can do. */
+export const AGENT_LABELS = ['agent', 'ai', 'dot', 'bot', 'automation', 'automate']
+/** Title openings of research / writing tasks an agent can usually do alone. */
+const AGENT_VERBS =
+  /^(research|summari[sz]e|draft|write|compare|collect|gather|find|look up|look into|investigate|review|translate|outline|list|check|analy[sz]e|proofread|prepare)\b/i
+
+const EXCERPT_LENGTH = 500
+const SUPPORT_SOURCE = 'support_conversation'
+
+function excerpt(text: string | null | undefined, length = EXCERPT_LENGTH): string {
+  const value = (text ?? '').trim()
+  return value.length > length ? `${value.slice(0, length)}…` : value
+}
+
+/** Turns a service error (createError) into a tool error with its message. */
+async function service<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof ConnectionToolError) throw error
+    const failure = error as { statusCode?: number; data?: { error?: { message?: string; code?: string } } }
+    if (failure?.statusCode && failure.statusCode < 500) {
+      const message = failure.data?.error?.message ?? (error as Error).message ?? 'Request failed'
+      throw new ConnectionToolError(failure.data?.error?.code ?? 'REQUEST_FAILED', message)
+    }
+    throw error
+  }
+}
+
+function zodMessage(error: z.ZodError): string {
+  return error.issues.map((issue) => issue.message).join('; ')
+}
+
+function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) throw new ConnectionToolError('VALIDATION_ERROR', zodMessage(parsed.error))
+  return parsed.data
+}
+
+function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<string, string>) {
+  return {
+    key: task.key,
+    projectId: task.projectId,
+    title: task.title,
+    status: task.status,
+    priority: task.priority,
+    dueDate: task.dueDate,
+    project: task.projectId ? (projectNames.get(task.projectId) ?? null) : 'Personal',
+    assignees: task.assignees.map((a) => a.name),
+    labels: task.labels.map((l) => l.name),
+    url: taskUrl(ctx, task),
+  }
+}
+
+async function userToday(userId: string): Promise<string> {
+  const [row] = await db.select({ settings: user.settings }).from(user).where(eq(user.id, userId)).limit(1)
+  const { timeZone } = reminderSettings(
+    (row?.settings as { notificationPreferences?: Record<string, unknown> }) ?? null
+  )
+  return todayInZone(timeZone)
+}
+
+const projectRef = z.string().min(1).max(200)
+const taskKey = z.string().min(1).max(40).describe('Task key, e.g. VEER-12 (or ME-3 for a personal task)')
+/** Disambiguates a key that exists in several workspaces (keys are unique per workspace only). */
+const taskProject = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe("The task's project id (as returned with tasks), needed only when the key exists in several workspaces")
+
+const listProjects = defineTool({
+  name: 'list_projects',
+  title: 'List projects',
+  description:
+    'The projects this connection may use (chosen when it was connected, or all of them) that you can still open, which tools are on in each, and whether your personal tasks are shared. Start here.',
+  scopes: [],
+  inputSchema: {},
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx) {
+    const feedbackOn = new Set((await allowedProjects(ctx, 'feedbackEnabled')).map((p) => p.id))
+    const tasksOn = new Set((await allowedProjects(ctx, 'tasksEnabled')).map((p) => p.id))
+    // The Inbox counts only for connections with an Inbox scope, and only where the user can work an inbox (what the
+    // Inbox tools return): such a project is usable by them even with Feedback and Tasks off.
+    const inboxOn = new Set<string>()
+    if (ctx.grant.scopes.includes('inbox:read')) {
+      for (const inbox of await workableInboxes(ctx)) inboxOn.add(inbox.projectId)
+    }
+    const refs = await listTaskProjectRefs(ctx.grant.projectIds)
+    const visible = [...feedbackOn, ...tasksOn, ...inboxOn]
+    const projects = refs
+      .filter((ref) => visible.includes(ref.id))
+      .map((ref) => ({
+        id: ref.id,
+        name: ref.name,
+        workspace: ref.organizationName,
+        taskKey: ref.key,
+        feedback: feedbackOn.has(ref.id),
+        tasks: tasksOn.has(ref.id),
+        inbox: inboxOn.has(ref.id),
+      }))
+    return {
+      user: { name: ctx.user.name },
+      scopes: ctx.grant.scopes,
+      projects,
+      // True when the user shared every project, including ones they get access to later.
+      allProjects: ctx.grant.allProjects,
+      personalTasks: ctx.grant.includePersonal && ctx.grant.scopes.includes('tasks:read'),
+    }
+  },
+})
+
+const listRecentFeedback = defineTool({
+  name: 'list_recent_feedback',
+  title: 'List recent feedback',
+  description:
+    'Newest feedback of one project (id or slug from list_projects), with vote and comment counts and a link to each item. Optional since (ISO date) and status filter.',
+  scopes: ['feedback:read'],
+  inputSchema: {
+    project: projectRef,
+    since: z.string().datetime({ offset: true }).or(z.string().date()).optional(),
+    status: z.string().min(1).max(100).optional(),
+    limit: z.number().int().min(1).max(50).default(20),
+  },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    const { project: proj } = await requireGrantProject(ctx, input.project, 'feedbackEnabled')
+    const conditions = [eq(feedback.projectId, proj.id)]
+    if (input.since) conditions.push(gte(feedback.createdAt, new Date(input.since)))
+    if (input.status) conditions.push(eq(feedback.status, input.status))
+    const rows = await db
+      .select({ item: feedback, category: feedbackCategory.name, product: product.name })
+      .from(feedback)
+      .leftJoin(feedbackCategory, eq(feedbackCategory.id, feedback.categoryId))
+      .leftJoin(product, eq(product.id, feedback.productId))
+      .where(and(...conditions))
+      .orderBy(desc(feedback.createdAt), asc(feedback.id))
+      .limit(input.limit)
+    return {
+      project: { id: proj.id, name: proj.name },
+      feedback: rows.map(({ item, category, product: productName }) => {
+        const fromInbox = item.metadata?.source === SUPPORT_SOURCE
+        return {
+          id: item.id,
+          title: fromInbox ? 'Support request' : item.title,
+          excerpt: fromInbox ? '' : excerpt(item.body),
+          status: item.status,
+          votes: item.voteCount,
+          comments: item.commentCount,
+          category: category ?? null,
+          product: productName ?? null,
+          hidden: item.isHidden,
+          createdAt: item.createdAt.toISOString(),
+          url: feedbackUrl(ctx, item.id),
+        }
+      }),
+    }
+  },
+})
+
+const getFeedback = defineTool({
+  name: 'get_feedback',
+  title: 'Get feedback',
+  description: 'One feedback item with its latest comments (up to 20) and a link back to Veerify.',
+  scopes: ['feedback:read'],
+  inputSchema: { id: z.string().min(1).max(100) },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    const notFound = () => new ConnectionToolError('FEEDBACK_NOT_FOUND', 'No such feedback in the allowed projects.')
+    const [row] = await db
+      .select({ item: feedback, category: feedbackCategory.name, product: product.name })
+      .from(feedback)
+      .leftJoin(feedbackCategory, eq(feedbackCategory.id, feedback.categoryId))
+      .leftJoin(product, eq(product.id, feedback.productId))
+      .where(eq(feedback.id, input.id))
+      .limit(1)
+    if (!row || !ctx.grant.projectIds.includes(row.item.projectId)) throw notFound()
+    const { project: proj } = await requireGrantProject(ctx, row.item.projectId, 'feedbackEnabled').catch(() => {
+      throw notFound()
+    })
+    const fromInbox = row.item.metadata?.source === SUPPORT_SOURCE
+    const comments = fromInbox
+      ? []
+      : await db
+          .select({ comment: feedbackComment, authorName: user.name })
+          .from(feedbackComment)
+          .leftJoin(user, eq(user.id, feedbackComment.authorUserId))
+          .where(eq(feedbackComment.feedbackId, row.item.id))
+          .orderBy(desc(feedbackComment.createdAt))
+          .limit(20)
+    return {
+      id: row.item.id,
+      project: { id: proj.id, name: proj.name },
+      title: fromInbox ? 'Support request' : row.item.title,
+      body: fromInbox ? '' : (row.item.body ?? ''),
+      fromInbox,
+      status: row.item.status,
+      votes: row.item.voteCount,
+      commentCount: row.item.commentCount,
+      category: row.category ?? null,
+      product: row.product ?? null,
+      author: fromInbox ? null : (row.item.authorName ?? null),
+      createdAt: row.item.createdAt.toISOString(),
+      url: feedbackUrl(ctx, row.item.id),
+      comments: comments.reverse().map(({ comment, authorName }) => ({
+        author: authorName ?? comment.authorName ?? 'Someone',
+        internal: comment.isInternal,
+        body: excerpt(comment.body, 2000),
+        createdAt: comment.createdAt.toISOString(),
+      })),
+    }
+  },
+})
+
+const listMyTasks = defineTool({
+  name: 'list_my_tasks',
+  title: 'List my tasks',
+  description:
+    "Tasks assigned to you plus your personal tasks (when shared), newest change first. due: overdue, today, next7 (due soon), later, none. status: any of backlog, todo, in_progress, review, done (default: everything but done). assignee 'anyone' lists every task of the allowed projects. search matches title and description.",
+  scopes: ['tasks:read'],
+  inputSchema: {
+    project: projectRef.optional().describe("A project id or slug, or 'personal'"),
+    due: z.enum(DUE_FILTERS).optional(),
+    status: z.array(z.enum(TASK_STATUSES)).max(5).optional(),
+    assignee: z.enum(['me', 'anyone']).default('me'),
+    search: z.string().min(1).max(200).optional(),
+    limit: z.number().int().min(1).max(50).default(25),
+  },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    let projectIds = (await allowedProjects(ctx, 'tasksEnabled')).map((p) => p.id)
+    let personalOwnerId: string | null = ctx.grant.includePersonal ? ctx.user.id : null
+    if (input.project) {
+      const { project: proj } = await requireTaskSpaceRef(ctx, input.project)
+      if (proj) {
+        projectIds = [proj.id]
+        personalOwnerId = null
+      } else projectIds = []
+    }
+    const status = input.status ?? TASK_STATUSES.filter((s) => s !== 'done')
+    const term = input.search?.toLowerCase()
+    const tasks: TaskDto[] = []
+    const today = await userToday(ctx.user.id)
+    // Search filters in memory over the newest tasks, a page at a time, up to 1,000 scanned.
+    for (let offset = 0; tasks.length < input.limit && offset < 1000; offset += 200) {
+      const page = await listTasksAcross({
+        projectIds,
+        personalOwnerId,
+        actorUserId: ctx.user.id,
+        filters: { assignee: input.assignee, status, due: input.due, today },
+        limit: term ? 200 : input.limit,
+        offset,
+      })
+      for (const task of page.tasks) {
+        if (term && !`${task.title}\n${task.description}`.toLowerCase().includes(term)) continue
+        tasks.push(task)
+        if (tasks.length >= input.limit) break
+      }
+      if (!term || !page.hasMore) break
+    }
+    const names = new Map((await listTaskProjectRefs(projectIds)).map((p) => [p.id, p.name]))
+    return { tasks: tasks.map((task) => taskSummary(ctx, task, names)) }
+  },
+})
+
+const getTaskTool = defineTool({
+  name: 'get_task',
+  title: 'Get task',
+  description: 'One task by key: description, status, dates, assignees, the latest 20 comments and your reminders.',
+  scopes: ['tasks:read'],
+  inputSchema: { key: taskKey, project: taskProject },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    const comments = await service(() => listTaskComments(space, task.id))
+    const reminders = await listMyTaskReminders(task.id, ctx.user.id)
+    return {
+      key: task.key,
+      title: task.title,
+      description: task.description,
+      type: task.type,
+      status: task.status,
+      priority: task.priority,
+      startDate: task.startDate,
+      dueDate: task.dueDate,
+      project: proj ? { id: proj.id, name: proj.name } : PERSONAL_SPACE,
+      assignees: task.assignees.map((a) => a.name),
+      labels: task.labels.map((l) => l.name),
+      completedAt: task.completedAt,
+      url: taskUrl(ctx, task),
+      comments: comments.slice(-20).map((c) => ({
+        author: c.author?.name ?? c.githubAuthor?.login ?? 'Someone',
+        body: excerpt(c.body, 2000),
+        createdAt: c.createdAt,
+      })),
+      myReminders: reminders.map((r) => r.remindAt),
+    }
+  },
+})
+
+const createTaskTool = defineTool({
+  name: 'create_task',
+  title: 'Create task',
+  description:
+    "Creates a task in a project (id or slug) or in your personal tasks ('personal'), as you. Optional description (markdown), priority, status (default backlog), dueDate (YYYY-MM-DD) and assignToMe.",
+  scopes: ['tasks:write'],
+  inputSchema: {
+    project: projectRef.describe("A project id or slug, or 'personal'"),
+    title: z.string().min(1).max(300),
+    description: z.string().max(50_000).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+    status: z.enum(TASK_STATUSES).optional(),
+    dueDate: z.string().date().optional(),
+    assignToMe: z.boolean().optional(),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  async handler(ctx, input) {
+    const { space, project: proj } = await requireTaskSpaceRef(ctx, input.project)
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    const body = parseInput(createTaskSchema, {
+      title: input.title,
+      description: input.description,
+      priority: input.priority,
+      status: input.status,
+      dueDate: input.dueDate,
+      ...(proj && input.assignToMe ? { assigneeIds: [ctx.user.id] } : {}),
+    })
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const actor = { id: ctx.user.id, name: ctx.user.name }
+    if (!proj) {
+      const task = await service(() =>
+        createPersonalTask(ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
+      )
+      await publishTasksChanged(space)
+      return { key: task.key, projectId: null, title: task.title, status: task.status, url: taskUrl(ctx, task) }
+    }
+    const { task, mentionedUserIds } = await service(() =>
+      createTaskDetailed(proj, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
+    )
+    await publishTasksChanged(proj.id)
+    if (body.assigneeIds?.length) {
+      await notifyTaskAssigned({ task, projectId: proj.id, assigneeIds: body.assigneeIds, actor })
+    }
+    if (mentionedUserIds.length) {
+      await notifyTaskMentioned({
+        task,
+        projectId: proj.id,
+        userIds: mentionedUserIds,
+        actor,
+        excerpt: task.description,
+      })
+    }
+    return {
+      key: task.key,
+      projectId: proj.id,
+      title: task.title,
+      status: task.status,
+      project: proj.name,
+      url: taskUrl(ctx, task),
+    }
+  },
+})
+
+const updateTaskTool = defineTool({
+  name: 'update_task',
+  title: 'Update task',
+  description:
+    "Changes a task's status (done marks it complete), priority, due date (YYYY-MM-DD, or null to clear) or title.",
+  scopes: ['tasks:write'],
+  inputSchema: {
+    key: taskKey,
+    project: taskProject,
+    status: z.enum(TASK_STATUSES).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+    dueDate: z.string().date().nullable().optional(),
+    title: z.string().min(1).max(300).optional(),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    const patch = Object.fromEntries(
+      Object.entries({
+        status: input.status,
+        priority: input.priority,
+        dueDate: input.dueDate,
+        title: input.title,
+      }).filter(([, value]) => value !== undefined)
+    )
+    const body = parseInput(proj ? updateTaskSchema : updatePersonalTaskSchema, patch)
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const { task, changed } = await service(() =>
+      updateTask(space, existing.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
+    )
+    await publishTasksChanged(space)
+    if (proj && changed.status) {
+      await notifyTaskFollowers({
+        task,
+        projectId: proj.id,
+        actor: { id: ctx.user.id, name: ctx.user.name },
+        exclude: [],
+        event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[task.status] },
+      })
+    }
+    return {
+      key: task.key,
+      title: task.title,
+      status: task.status,
+      priority: task.priority,
+      dueDate: task.dueDate,
+      url: taskUrl(ctx, task),
+    }
+  },
+})
+
+const addTaskComment = defineTool({
+  name: 'add_task_comment',
+  title: 'Comment on task',
+  description: 'Adds a comment (markdown) to a task, as you. Followers are notified.',
+  scopes: ['tasks:write'],
+  inputSchema: { key: taskKey, project: taskProject, body: z.string().min(1).max(20_000) },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  async handler(ctx, input) {
+    const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    const body = parseInput(createTaskCommentSchema, { body: input.body })
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const { comment, mentionedUserIds } = await service(() =>
+      createTaskComment(space, task.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
+    )
+    await publishTasksChanged(space)
+    const actor = { id: ctx.user.id, name: ctx.user.name }
+    if (proj && mentionedUserIds.length) {
+      await notifyTaskMentioned({ task, projectId: proj.id, userIds: mentionedUserIds, actor, excerpt: comment.body })
+    }
+    if (proj) {
+      await notifyTaskFollowers({
+        task,
+        projectId: proj.id,
+        actor,
+        event: { kind: 'comment', body: comment.body },
+        exclude: mentionedUserIds,
+      })
+    }
+    return { commentId: comment.id, task: task.key, url: taskUrl(ctx, task) }
+  },
+})
+
+const setTaskReminder = defineTool({
+  name: 'set_task_reminder',
+  title: 'Set reminder',
+  description:
+    'Veerify reminds you about a task at this time (ISO date-time with offset, e.g. 2026-12-10T09:00:00+01:00), by notification and email according to your settings.',
+  scopes: ['tasks:write'],
+  inputSchema: { key: taskKey, project: taskProject, remindAt: z.string().min(1).max(40) },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  async handler(ctx, input) {
+    const { task, space } = await requireGrantTask(ctx, input.key, input.project)
+    const body = parseInput(createTaskReminderSchema, { remindAt: input.remindAt })
+    const place: GrantPlace = task.projectId ? { projectId: task.projectId } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const reminder = await service(() =>
+      addTaskReminder(
+        space,
+        task.id,
+        ctx.user.id,
+        body.remindAt,
+        undefined,
+        connectionTaskChecks(ctx, ['tasks:write'], place)
+      )
+    )
+    return { task: task.key, remindAt: reminder.remindAt, url: taskUrl(ctx, task) }
+  },
+})
+
+/** Why an agent could do this task alone, or null. */
+export function agentSuggestionReason(task: { title: string; labels: { name: string }[] }): string | null {
+  const label = task.labels.find((l) => AGENT_LABELS.includes(l.name.trim().toLowerCase()))
+  if (label) return `Labelled "${label.name}"`
+  const verb = AGENT_VERBS.exec(task.title.trim())
+  if (verb) return `A ${verb[1]!.toLowerCase()} task: research and writing an agent can usually do on its own`
+  return null
+}
+
+const suggestAgentTasks = defineTool({
+  name: 'suggest_agent_tasks',
+  title: 'Suggest tasks for an agent',
+  description:
+    'Open tasks an agent could probably do by itself (labelled agent/ai/dot/bot/automation, or research and writing tasks such as "Research…", "Draft…", "Summarize…"), unassigned or yours, each with a short why and whether it can be handed to the workspace agent.',
+  scopes: ['tasks:read'],
+  inputSchema: { project: projectRef.optional(), limit: z.number().int().min(1).max(20).default(10) },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx, input) {
+    let projects = await allowedProjects(ctx, 'tasksEnabled')
+    let personal = ctx.grant.includePersonal
+    if (input.project) {
+      const { project: proj } = await requireTaskSpaceRef(ctx, input.project)
+      projects = proj ? [proj] : []
+      personal = !proj
+    }
+    const suggestions: Array<Record<string, unknown>> = []
+    const canHandOff = ctx.grant.scopes.includes('agents:handoff')
+    const webhookByOrg = new Map<string, boolean>()
+    const names = new Map(projects.map((p) => [p.id, p.name]))
+    const orgOf = new Map(projects.map((p) => [p.id, p.organizationId]))
+    for (let offset = 0; suggestions.length < input.limit && offset < 1000; offset += 200) {
+      const page = await listTasksAcross({
+        projectIds: projects.map((p) => p.id),
+        personalOwnerId: personal ? ctx.user.id : null,
+        actorUserId: ctx.user.id,
+        filters: { status: ['backlog', 'todo'] },
+        limit: 200,
+        offset,
+      })
+      for (const task of page.tasks) {
+        const mine = task.assignees.length === 0 || task.assignees.some((a) => a.id === ctx.user.id)
+        const why = mine ? agentSuggestionReason(task) : null
+        if (!why) continue
+        let handoff = false
+        if (canHandOff && task.projectId) {
+          const orgId = orgOf.get(task.projectId)!
+          if (!webhookByOrg.has(orgId)) {
+            const webhook = await getAgentWebhook(orgId)
+            webhookByOrg.set(orgId, Boolean(webhook?.enabled))
+          }
+          handoff = webhookByOrg.get(orgId)!
+        }
+        suggestions.push({ ...taskSummary(ctx, task, names), why, canHandOff: handoff })
+        if (suggestions.length >= input.limit) break
+      }
+      if (!page.hasMore) break
+    }
+    return { suggestions }
+  },
+})
+
+const handOffToAgent = defineTool({
+  name: 'hand_off_to_agent',
+  title: 'Hand task to agent',
+  description:
+    "Sends a project task to the workspace's agent webhook (for example a T3 Code agent), with an optional note. The agent reports back by commenting on the task. The task's activity shows it was handed to an agent.",
+  scopes: ['agents:handoff', 'tasks:read'],
+  inputSchema: { key: taskKey, project: taskProject, note: z.string().max(2000).optional() },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  async handler(ctx, input) {
+    const { task, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    if (!proj) {
+      throw new ConnectionToolError('PERSONAL_TASK', 'Personal tasks cannot be handed to a workspace agent.')
+    }
+    await requireLiveGrant(ctx, ['agents:handoff', 'tasks:read'], { projectId: proj.id })
+    let tokenExpiresAt: Date | null = null
+    try {
+      const result = await handOffTask({
+        organizationId: proj.organizationId,
+        task: {
+          id: task.id,
+          key: task.key,
+          title: task.title,
+          description: task.description,
+          status: task.status,
+          priority: task.priority,
+          dueDate: task.dueDate,
+          url: taskUrl(ctx, task),
+          project: { id: proj.id, name: proj.name },
+        },
+        userId: ctx.user.id,
+        userName: ctx.user.name,
+        grantId: ctx.grant.id,
+        note: input.note?.trim() || null,
+        // After the handoff locks: the connection must still be live with these permissions and this project.
+        authorize: async (tx) => {
+          const [grant] = await tx
+            .select()
+            .from(oauthGrant)
+            .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+            .limit(1)
+            .for('share')
+          if (!grant) {
+            throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+          }
+          tokenExpiresAt = await requireLiveToken(ctx, tx, { lock: true })
+          for (const scope of ['agents:handoff', 'tasks:read'] as const) {
+            if (!grant.scopes.includes(scope)) {
+              throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
+            }
+          }
+          if (!grantCoversProject(grant, proj.id)) {
+            throw new ConnectionToolError('PROJECT_NOT_ALLOWED', 'That project is not available to this connection.')
+          }
+        },
+        // The token has not expired during the task, membership and webhook lock waits that follow `authorize`.
+        beforeSend: () => requireUnexpired(tokenExpiresAt),
+        baseUrl: ctx.baseUrl,
+      })
+      await publishTasksChanged(proj.id)
+      return { handedOff: true, task: task.key, agent: result.webhook, deliveryId: result.deliveryId }
+    } catch (error) {
+      if (error instanceof HandoffError) throw new ConnectionToolError(error.code, error.message)
+      throw error
+    }
+  },
+})
+
+export const connectionTools: ConnectionTool[] = [
+  listProjects,
+  listRecentFeedback,
+  getFeedback,
+  listMyTasks,
+  getTaskTool,
+  createTaskTool,
+  updateTaskTool,
+  addTaskComment,
+  setTaskReminder,
+  suggestAgentTasks,
+  handOffToAgent,
+  ...(inboxTools as unknown as ConnectionTool<z.ZodRawShape>[]),
+  ...(changeTools as unknown as ConnectionTool<z.ZodRawShape>[]),
+] as unknown as ConnectionTool[]
+
+/** Throws unless every scope of the tool was granted. */
+export function requireToolScopes(ctx: ConnectionContext, tool: Pick<ConnectionTool, 'scopes'>): void {
+  for (const scope of tool.scopes) requireScope(ctx, scope)
+}

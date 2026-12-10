@@ -15,14 +15,19 @@
         </Button>
       </slot>
     </PopoverTrigger>
-    <PopoverContent class="w-64 p-0" align="start" :data-testid="`${testid}-popover`">
+    <PopoverContent
+      class="w-64 p-0"
+      align="start"
+      :data-testid="`${testid}-popover`"
+      @open-auto-focus="keepKeyboardClosed"
+    >
       <Command>
         <!-- Filtered here, not by the command list: it only knows items that existed before the search. -->
         <div class="flex h-9 items-center gap-2 border-b px-3">
           <Icon name="lucide:search" class="h-4 w-4 shrink-0 opacity-50" />
           <ListboxFilter
             v-model="search"
-            auto-focus
+            :auto-focus="!touch"
             maxlength="50"
             placeholder="Search or create…"
             aria-label="Search or create a label"
@@ -78,6 +83,7 @@
 import { ListboxFilter } from 'reka-ui'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { isTouchScreen, keepKeyboardClosed } from '~/lib/touch-focus'
 import { LABELS_PER_TASK, labelNameKey, normalizeLabelName } from '~/lib/task-labels'
 
 /**
@@ -100,7 +106,8 @@ export default {
   },
   emits: ['change', 'created', 'creating'],
   data() {
-    return { open: false, search: '', creating: false, unmounted: false, max: LABELS_PER_TASK }
+    // Touch screens: the search waits for a tap, so the keyboard does not cover the labels.
+    return { open: false, search: '', creating: false, unmounted: false, max: LABELS_PER_TASK, touch: false }
   },
   computed: {
     full() {
@@ -123,7 +130,8 @@ export default {
   },
   watch: {
     open(value) {
-      if (!value) this.clearSearch()
+      if (value) this.touch = isTouchScreen()
+      else this.clearSearch()
     },
   },
   beforeUnmount() {
@@ -132,6 +140,7 @@ export default {
     if (this.creating) this.$emit('creating', false)
   },
   methods: {
+    keepKeyboardClosed,
     clearSearch() {
       this.search = ''
     },

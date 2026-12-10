@@ -44,7 +44,14 @@
         <Icon name="lucide:chevron-down" class="h-3 w-3 opacity-60" />
       </button>
       <Sheet :open="open" @update:open="open = $event">
-        <SheetContent side="bottom" class="max-h-[80dvh] rounded-t-xl p-0" :data-testid="`task-chip-${testid}-sheet`">
+        <!-- No search focus on open (the keyboard would cover the list); with the keyboard up the sheet sits on it. -->
+        <SheetContent
+          side="bottom"
+          class="max-h-[80dvh] gap-2 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
+          :style="sheetStyle"
+          :data-testid="`task-chip-${testid}-sheet`"
+          @open-auto-focus="keepKeyboardClosed"
+        >
           <SheetHeader class="px-4 pb-0 pt-4 text-left">
             <SheetTitle>{{ label }}</SheetTitle>
             <SheetDescription class="sr-only">Choose a {{ label.toLowerCase() }} filter</SheetDescription>
@@ -57,6 +64,8 @@
             :loading="loading"
             :error="error"
             :testid="testid"
+            class="min-h-0 flex-1"
+            fill
             @choose="choose"
             @retry="$emit('load')"
           />
@@ -67,10 +76,12 @@
 </template>
 
 <script>
-import { watchPhoneScreen } from '~/lib/task-page-screen'
+import { watchPhoneScreen, watchVisualViewport } from '~/lib/task-page-screen'
+import { keepKeyboardClosed } from '~/lib/touch-focus'
 
 /**
- * One filter of the Tasks page as a chip: a popover on wider screens, a bottom sheet on phones. `options` are
+ * One filter of the Tasks page as a chip: a popover on wider screens, a bottom sheet on phones (its search waits
+ * for a tap there, so the keyboard does not cover the list). `options` are
  * `{ value, label, hint? }`; with `multiple` the value is a comma-separated set and the picker stays open. Asks its
  * parent to `load` its options the first time it opens (people, labels and epics are fetched on demand).
  */
@@ -95,7 +106,8 @@ export default {
   },
   emits: ['update', 'load'],
   data() {
-    return { open: false, phone: false }
+    // The visible viewport while the phone sheet is open (`inset`: the on-screen keyboard).
+    return { open: false, phone: false, viewport: null }
   },
   computed: {
     chipClass() {
@@ -117,6 +129,12 @@ export default {
       }
       return this.labelOf(this.value)
     },
+    /** With the keyboard up the sheet rests on it and fits what is left of the screen, so the list stays in view. */
+    sheetStyle() {
+      const viewport = this.viewport
+      if (!viewport || viewport.inset < 1) return undefined
+      return { bottom: `${viewport.inset}px`, maxHeight: `${Math.max(160, viewport.height - 24)}px`, paddingBottom: 0 }
+    },
     text() {
       if (!this.active) return this.label
       return this.showLabel ? `${this.label}: ${this.summary}` : this.summary
@@ -125,6 +143,10 @@ export default {
   watch: {
     open(value) {
       if (value) this.$emit('load')
+      this.stopViewport?.()
+      this.stopViewport = null
+      this.viewport = null
+      if (value && this.phone) this.stopViewport = watchVisualViewport((viewport) => (this.viewport = viewport))
     },
   },
   mounted() {
@@ -136,8 +158,10 @@ export default {
   },
   beforeUnmount() {
     this.stopWatchingScreen?.()
+    this.stopViewport?.()
   },
   methods: {
+    keepKeyboardClosed,
     labelOf(value) {
       return this.options.find((option) => option.value === value)?.label ?? this.label
     },

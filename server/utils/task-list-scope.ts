@@ -1,4 +1,5 @@
 // Imported explicitly rather than relying on Nuxt's auto-import, so this module can be unit tested.
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { createError } from 'h3'
 import { asc, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -87,14 +88,18 @@ export async function listTaskPeople(
         : null
   if (single) {
     return (await listProjectMembers(single)).map(
-      (row): TaskPerson => ({ id: row.userId, name: row.name, image: row.image })
+      (row): TaskPerson => ({
+        id: row.userId,
+        name: row.name,
+        image: row.image,
+      })
     )
   }
   const rows = await db
-    .select({ id: user.id, name: user.name, image: user.image })
+    .select({ id: user.id, name: userDisplayName, image: user.image })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(eq(member.organizationId, organizationId))
-    .orderBy(asc(user.name), asc(user.id))
+    .orderBy(asc(userDisplayName), asc(user.id))
   return rows.map((row): TaskPerson => ({ id: row.id, name: row.name, image: row.image ?? null }))
 }
