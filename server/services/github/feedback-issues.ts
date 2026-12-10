@@ -39,7 +39,7 @@ import { createIssue, getRepository, listIssuesCreatedSince, type CallContext } 
 import type { GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, holdLease, LeaseLostError, type SyncOpRow } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
-import { lockWorkspaceRepositories } from './repo-lock'
+import { lockWorkspaceRepositories, RepositoryLocksChanged, withRepositoryLockRetry } from './repo-lock'
 import { connectionSharesContent } from './sharing'
 import { DONE, deferFor, GITHUB_TITLE_MAX, OneWayError, PAUSED_RETRY_MS, type OpOutcome } from './sync-outbound'
 
@@ -186,59 +186,87 @@ export async function updateFeedbackGithubSettings(
   userId: string,
   changes: Partial<FeedbackGithubSettings>
 ): Promise<FeedbackGithubSettings> {
-  await db.transaction(async (tx) => {
-    const locked = await lockProjectAdmin(tx, proj.id, userId)
-    const current = await feedbackGithubSettingsOf(proj.id, tx)
-    const next = { ...current, ...changes }
-    if (next.mode === 'off' && changes.connectionId) {
-      // Kept for later while off, but still only one of this project's connections.
-      const [own] = await tx
-        .select({ id: githubRepoConnection.id })
-        .from(githubRepoConnection)
-        .where(and(eq(githubRepoConnection.id, changes.connectionId), eq(githubRepoConnection.projectId, proj.id)))
-        .for('share')
-      if (!own) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
-    }
-    if (next.mode !== 'off') {
-      if (!next.connectionId) fail(400, ErrorCode.VALIDATION_ERROR, 'Choose a repository first')
-      const [found] = await tx
-        .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
-        .from(githubRepoConnection)
-        .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
-        .where(and(eq(githubRepoConnection.id, next.connectionId), eq(githubRepoConnection.projectId, proj.id)))
-        .for('share', { of: githubRepoConnection })
-      if (!found) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
-      const problem = feedbackConnectionProblem(found.connection, found, next.mode)
-      if (problem === 'one_way') {
-        fail(
-          409,
-          ErrorCode.CONFLICT,
-          'This repository syncs GitHub → Veerify only, so Veerify cannot create issues in it'
+  await withRepositoryLockRetry(() =>
+    db.transaction(async (tx) => {
+      // The repository lock of the connection replaced and of the one chosen, first (as filing takes it): a filing
+      // that read the old choice finishes before this commits, or reads the new one under its lock.
+      const peek = await feedbackGithubSettingsOf(proj.id, tx)
+      const ids = [peek.connectionId, changes.connectionId].filter((id): id is string => Boolean(id))
+      const [owner] = await tx
+        .select({ organizationId: project.organizationId })
+        .from(project)
+        .where(eq(project.id, proj.id))
+      if (owner && ids.length) {
+        const repos = await tx
+          .select({ repoId: githubRepoConnection.repoId })
+          .from(githubRepoConnection)
+          .where(inArray(githubRepoConnection.id, ids))
+        await lockWorkspaceRepositories(
+          tx,
+          owner.organizationId,
+          repos.map((row) => row.repoId)
         )
       }
-      if (problem === 'not_shared') {
-        fail(409, ErrorCode.CONFLICT, 'Confirm sharing this repository’s issues with the project first')
+      const locked = await lockProjectAdmin(tx, proj.id, userId)
+      await tx
+        .select({ projectId: feedbackGithubSettings.projectId })
+        .from(feedbackGithubSettings)
+        .where(eq(feedbackGithubSettings.projectId, proj.id))
+        .for('update')
+      const current = await feedbackGithubSettingsOf(proj.id, tx)
+      // Changed between the peek and the locks: its repository may not be locked; run again.
+      if (current.connectionId !== peek.connectionId) throw new RepositoryLocksChanged()
+      const next = { ...current, ...changes }
+      if (next.mode === 'off' && changes.connectionId) {
+        // Kept for later while off, but still only one of this project's connections.
+        const [own] = await tx
+          .select({ id: githubRepoConnection.id })
+          .from(githubRepoConnection)
+          .where(and(eq(githubRepoConnection.id, changes.connectionId), eq(githubRepoConnection.projectId, proj.id)))
+          .for('share')
+        if (!own) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
       }
-      if (problem) fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
-      if (
-        next.mode === 'task_and_issue' &&
-        !isModuleEnabled(locked.settings as Record<string, unknown>, 'tasksEnabled')
-      ) {
-        fail(400, ErrorCode.VALIDATION_ERROR, '“Task + GitHub issue” needs the Tasks tool on')
+      if (next.mode !== 'off') {
+        if (!next.connectionId) fail(400, ErrorCode.VALIDATION_ERROR, 'Choose a repository first')
+        const [found] = await tx
+          .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
+          .from(githubRepoConnection)
+          .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+          .where(and(eq(githubRepoConnection.id, next.connectionId), eq(githubRepoConnection.projectId, proj.id)))
+          .for('share', { of: githubRepoConnection })
+        if (!found) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
+        const problem = feedbackConnectionProblem(found.connection, found, next.mode)
+        if (problem === 'one_way') {
+          fail(
+            409,
+            ErrorCode.CONFLICT,
+            'This repository syncs GitHub → Veerify only, so Veerify cannot create issues in it'
+          )
+        }
+        if (problem === 'not_shared') {
+          fail(409, ErrorCode.CONFLICT, 'Confirm sharing this repository’s issues with the project first')
+        }
+        if (problem) fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
+        if (
+          next.mode === 'task_and_issue' &&
+          !isModuleEnabled(locked.settings as Record<string, unknown>, 'tasksEnabled')
+        ) {
+          fail(400, ErrorCode.VALIDATION_ERROR, '“Task + GitHub issue” needs the Tasks tool on')
+        }
       }
-    }
-    const values = {
-      mode: next.mode,
-      connectionId: next.connectionId,
-      autoCreate: next.mode === 'off' ? false : next.autoCreate,
-      updatedByUserId: userId,
-      updatedAt: new Date(),
-    }
-    await tx
-      .insert(feedbackGithubSettings)
-      .values({ projectId: proj.id, ...values })
-      .onConflictDoUpdate({ target: feedbackGithubSettings.projectId, set: values })
-  })
+      const values = {
+        mode: next.mode,
+        connectionId: next.connectionId,
+        autoCreate: next.mode === 'off' ? false : next.autoCreate,
+        updatedByUserId: userId,
+        updatedAt: new Date(),
+      }
+      await tx
+        .insert(feedbackGithubSettings)
+        .values({ projectId: proj.id, ...values })
+        .onConflictDoUpdate({ target: feedbackGithubSettings.projectId, set: values })
+    })
+  )
   return feedbackGithubSettingsOf(proj.id)
 }
 
@@ -259,12 +287,19 @@ export function feedbackIssueBody(post: { id: string; body: string | null }): st
 
 export type FiledFeedback = { kind: 'task'; taskId: string; key: string } | { kind: 'issue'; id: string }
 
+/** 409 code: an old-integration create for the post may have made an issue; filing waits for a person (07C2). */
+export const GITHUB_ISSUE_MAY_EXIST = 'GITHUB_ISSUE_MAY_EXIST'
+
 /**
  * Files a post on GitHub the project's way, in the caller's transaction (the post's own for auto-create): "Task +
  * GitHub issue" creates a Backlog task linked to the post with a pending issue link and an `issue_create` op; "GitHub
  * issue only" a pending `feedback_github_issue` row and a `feedback_issue` op. Nothing reaches GitHub here. Lock order
- * as every GitHub write: the workspace repository lock, the connection row, then the task space. 409 when the post has
- * an issue already (one per post), or the connection cannot take issues now.
+ * as every GitHub write: the workspace repository lock, the settings row, the connection row, then the task space. The
+ * settings are read again under the repository lock (`for share`; a settings change takes the same locks first): one
+ * changed meanwhile throws `RepositoryLocksChanged`, and the caller runs again (`withRepositoryLockRetry`) or gives
+ * up. `auto` files only while automatic filing is on. 409 when the post has an issue already (one per post), the
+ * connection cannot take issues now, or an old-integration create may have made one (`GITHUB_ISSUE_MAY_EXIST`,
+ * until `confirmNoIssue`).
  */
 export async function fileFeedbackOnGithub(
   tx: Tx,
@@ -272,19 +307,39 @@ export async function fileFeedbackOnGithub(
     project: { id: string; organizationId: string; name: string; settings: unknown }
     post: { id: string; title: string; body: string | null }
     actorUserId: string | null
-    settings: FeedbackGithubSettings
+    auto?: boolean
+    /** A person checked GitHub: the earlier old-integration create made no issue. */
+    confirmNoIssue?: boolean
   }
 ): Promise<FiledFeedback> {
-  const { settings, post } = input
-  if (settings.mode === 'off' || !settings.connectionId) {
+  const { post } = input
+  const read = await feedbackGithubSettingsOf(input.project.id, tx)
+  if (read.mode === 'off' || !read.connectionId || (input.auto && !read.autoCreate)) {
     fail(409, ErrorCode.CONFLICT, 'This project does not send feedback to GitHub')
   }
   const [peek] = await tx
     .select({ repoId: githubRepoConnection.repoId })
     .from(githubRepoConnection)
-    .where(eq(githubRepoConnection.id, settings.connectionId))
+    .where(eq(githubRepoConnection.id, read.connectionId))
   if (!peek) fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues was disconnected')
   await lockWorkspaceRepositories(tx, input.project.organizationId, [peek.repoId])
+  const [lockedSettings] = await tx
+    .select()
+    .from(feedbackGithubSettings)
+    .where(eq(feedbackGithubSettings.projectId, input.project.id))
+    .for('share')
+  // An admin changed the mode or repository while the lock was awaited: what was locked is not the choice now.
+  if (lockedSettings?.mode !== read.mode || lockedSettings.connectionId !== read.connectionId) {
+    throw new RepositoryLocksChanged()
+  }
+  const settings: FeedbackGithubSettings = {
+    mode: lockedSettings.mode as FeedbackGithubMode,
+    connectionId: lockedSettings.connectionId,
+    autoCreate: lockedSettings.autoCreate,
+  }
+  if (settings.mode === 'off' || !settings.connectionId || (input.auto && !settings.autoCreate)) {
+    fail(409, ErrorCode.CONFLICT, 'This project does not send feedback to GitHub')
+  }
   const [found] = await tx
     .select({ connection: githubRepoConnection, installation: githubInstallation })
     .from(githubRepoConnection)
@@ -303,6 +358,7 @@ export async function fileFeedbackOnGithub(
   // One issue per post, whatever the mode or repository: filings of a post run one at a time (an advisory lock per
   // post, which nothing else takes, so it adds no lock order), and each looks for every kind of link first.
   await claimFeedbackFiling(tx, post.id)
+  await settleLegacyAttempt(tx, post.id, input.confirmNoIssue === true)
   const [direct] = await tx
     .select({ id: feedbackGithubIssue.id, state: feedbackGithubIssue.state })
     .from(feedbackGithubIssue)
@@ -542,6 +598,27 @@ export async function recordLegacyIssueOnApp(
   return inserted.length > 0
 }
 
+/**
+ * An old-integration create for the post whose outcome is unknown (`feedback.legacy_github_attempt_at`, 07C2): GitHub
+ * may have made the issue, so filing waits (409 `GITHUB_ISSUE_MAY_EXIST`) until a person confirms there is none, which
+ * clears the mark. Call under the post's filing claim.
+ */
+export async function settleLegacyAttempt(tx: Tx, feedbackId: string, confirmedNoIssue: boolean): Promise<void> {
+  const [row] = await tx
+    .select({ at: feedback.legacyGithubAttemptAt })
+    .from(feedback)
+    .where(eq(feedback.id, feedbackId))
+  if (!row?.at) return
+  if (!confirmedNoIssue) {
+    fail(
+      409,
+      GITHUB_ISSUE_MAY_EXIST,
+      'An earlier try may have created a GitHub issue for this post. Check GitHub before creating another.'
+    )
+  }
+  await tx.update(feedback).set({ legacyGithubAttemptAt: null }).where(eq(feedback.id, feedbackId))
+}
+
 /** The per-post filing claim (an advisory lock nothing else takes): App and old-integration filings of a post run one at a time. */
 export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + feedbackId}, 0))`)
@@ -563,10 +640,12 @@ export async function autoFileNewFeedback(
   const settings = await feedbackGithubSettingsOf(input.project.id, executor)
   if (settings.mode === 'off' || !settings.autoCreate || !settings.connectionId) return null
   try {
+    // Settings changed while the repository lock was awaited: not filed (a retry here would take a second repository
+    // lock out of order); the list's action files it.
     return await executor.transaction(async (savepoint) => {
       const [owner] = await savepoint.select().from(project).where(eq(project.id, input.project.id))
       if (!owner) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
-      return fileFeedbackOnGithub(savepoint, { ...input, project: owner, settings })
+      return fileFeedbackOnGithub(savepoint, { ...input, project: owner, auto: true })
     })
   } catch (error) {
     logger.warn('Feedback was not filed on GitHub', {

@@ -355,6 +355,9 @@ export const feedback = pgTable(
     // Set when submitted through an app key; sourceLabel is the public origin label
     apiKeyId: text('api_key_id').references(() => projectApiKey.id, { onDelete: 'set null' }),
     sourceLabel: text('source_label'),
+    // An old GitHub integration create for this post whose outcome is unknown (sent, then no answer or a server error):
+    // GitHub may have made an issue, so filing it again waits for a person to confirm there is none (07C2).
+    legacyGithubAttemptAt: timestamp('legacy_github_attempt_at'),
     // Import bookkeeping: id in the source platform, last imported values, baseline votes without rows
     externalSource: text('external_source'),
     externalId: text('external_id'),

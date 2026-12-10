@@ -19,7 +19,9 @@ import { stripAttemptMarker } from '../../server/services/github/attempts'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import {
   autoFileNewFeedback,
+  feedbackConnectionProblem,
   feedbackGithubSettingsOf,
+  GITHUB_ISSUE_MAY_EXIST,
   feedbackGithubView,
   fileFeedbackOnGithub,
   githubIssuesOfFeedback,
@@ -34,12 +36,17 @@ import { clearEtagCache } from '../../server/services/github/issues-api'
 import { rateLimitOf } from '../../server/services/github/http'
 import type { SyncOpRow } from '../../server/services/github/outbox'
 import { recordQuota, resetQuotas } from '../../server/services/github/quota'
+import {
+  lockWorkspaceRepositories,
+  RepositoryLocksChanged,
+  withRepositoryLockRetry,
+} from '../../server/services/github/repo-lock'
 import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { runDueSyncOps } from '../../server/services/github/sync-worker'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
-import { taskFixture } from './task-fixtures'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
 /**
  * Stage 07C2: feedback on the GitHub App. Per-project settings, "issue only" (`feedback_github_issue`) and "task + issue"
@@ -99,17 +106,30 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
     return row!
   }
 
+  /** The project's saved choice (filing reads it under the repository lock). */
+  async function choose(mode: 'off' | 'issue_only' | 'task_and_issue', connectionId: string | null = conn.two) {
+    await db
+      .insert(feedbackGithubSettings)
+      .values({ projectId: fx.proj.id, mode, connectionId, autoCreate: true })
+      .onConflictDoUpdate({ target: feedbackGithubSettings.projectId, set: { mode, connectionId } })
+  }
+
   async function file(
     row: { id: string; title: string; body: string | null },
     mode: 'issue_only' | 'task_and_issue',
-    connectionId = conn.two
+    connectionId = conn.two,
+    extra: {
+      confirmNoIssue?: boolean
+      project?: Omit<ReturnType<typeof proj>, 'settings'> & { settings: unknown }
+    } = {}
   ) {
+    await choose(mode, connectionId)
     return db.transaction((tx) =>
       fileFeedbackOnGithub(tx, {
-        project: proj(),
+        project: extra.project ?? proj(),
         post: row,
         actorUserId: fx.ownerId,
-        settings: { mode, connectionId, autoCreate: true },
+        confirmNoIssue: extra.confirmNoIssue,
       })
     )
   }
@@ -596,16 +616,7 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       try {
         await runWorker()
         expect(github.writes()).toHaveLength(0)
-        await expect(
-          db.transaction((tx) =>
-            fileFeedbackOnGithub(tx, {
-              project: proj(),
-              post: row,
-              actorUserId: fx.ownerId,
-              settings: { mode: 'task_and_issue', connectionId: second, autoCreate: false },
-            })
-          )
-        ).resolves.toMatchObject({ kind: 'task', taskId: filed.taskId })
+        await expect(file(row, 'task_and_issue', second)).resolves.toMatchObject({ kind: 'task', taskId: filed.taskId })
         await runWorker()
         expect([...otherRepo.issues.values()].map((item) => item.title)).toEqual(['One-way before send'])
       } finally {
@@ -776,14 +787,7 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
     it('needs Tasks on', async () => {
       const row = await post('No tasks here')
       await expect(
-        db.transaction((tx) =>
-          fileFeedbackOnGithub(tx, {
-            project: { ...proj(), settings: {} },
-            post: row,
-            actorUserId: fx.ownerId,
-            settings: { mode: 'task_and_issue', connectionId: conn.two, autoCreate: false },
-          })
-        )
+        file(row, 'task_and_issue', conn.two, { project: { ...proj(), settings: {} } })
       ).rejects.toMatchObject({ statusCode: 409 })
     })
   })
@@ -912,6 +916,127 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       const ids = [...Array.from({ length: 70_000 }, () => randomUUID()), row.id]
       expect((await githubIssuesOfFeedback(ids)).get(row.id)).toMatchObject({ issueState: 'open' })
       expect((await pendingGithubIssuesOfFeedback(ids)).size).toBe(0)
+    })
+  })
+
+  describe('independent review fixes', () => {
+    const otherRepoId = repoId + 5
+    const switched = randomUUID()
+
+    beforeAll(async () => {
+      await db.insert(githubRepoConnection).values({
+        id: switched,
+        projectId: fx.proj.id,
+        installationRowId: rowId,
+        repoId: otherRepoId,
+        repoFullName: 'acme/switched',
+        repoVisibility: 'public',
+      })
+    })
+
+    afterAll(async () => {
+      await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, switched))
+    })
+
+    it('a filing that read one repository while an admin switched to another files nowhere and runs again', async () => {
+      const row = await post('Switched while filing')
+      await choose('issue_only', conn.two)
+      const settled = await settleBlockedBehind(
+        (tx) => lockWorkspaceRepositories(tx, fx.orgId, [repoId]),
+        () => db.transaction((tx) => fileFeedbackOnGithub(tx, { project: proj(), post: row, actorUserId: fx.ownerId })),
+        async (tx) => {
+          await tx
+            .update(feedbackGithubSettings)
+            .set({ connectionId: switched })
+            .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+        }
+      )
+      expect(settled.status).toBe('rejected')
+      expect((settled as PromiseRejectedResult).reason).toBeInstanceOf(RepositoryLocksChanged)
+      expect(await issueRowOf(row.id)).toBeUndefined()
+      // Run again, it files in the repository chosen now.
+      const filed = await withRepositoryLockRetry(() =>
+        db.transaction((tx) => fileFeedbackOnGithub(tx, { project: proj(), post: row, actorUserId: fx.ownerId }))
+      )
+      expect(filed).toMatchObject({ kind: 'issue' })
+      expect(await issueRowOf(row.id)).toMatchObject({ connectionId: switched, repoId: otherRepoId })
+      await choose('issue_only', conn.two)
+    })
+
+    it('automatic filing that read one repository while an admin switched files nothing', async () => {
+      await db
+        .insert(feedbackGithubSettings)
+        .values({ projectId: fx.proj.id, mode: 'issue_only', connectionId: conn.two, autoCreate: true })
+        .onConflictDoUpdate({
+          target: feedbackGithubSettings.projectId,
+          set: { mode: 'issue_only', connectionId: conn.two, autoCreate: true },
+        })
+      const row = await post('Auto while switched')
+      const settled = await settleBlockedBehind(
+        (tx) => lockWorkspaceRepositories(tx, fx.orgId, [repoId]),
+        () => db.transaction((tx) => autoFileNewFeedback(tx, { project: proj(), post: row, actorUserId: null })),
+        async (tx) => {
+          await tx
+            .update(feedbackGithubSettings)
+            .set({ connectionId: switched })
+            .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+        }
+      )
+      expect(settled).toMatchObject({ status: 'fulfilled', value: null })
+      expect(await issueRowOf(row.id)).toBeUndefined()
+      await choose('issue_only', conn.two)
+    })
+
+    it('a settings change takes the repository lock of the connection it replaces first', async () => {
+      await choose('issue_only', conn.two)
+      const settled = await settleBlockedBehind(
+        (tx) => lockWorkspaceRepositories(tx, fx.orgId, [repoId]),
+        () => updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { connectionId: switched })
+      )
+      expect(settled).toMatchObject({ status: 'fulfilled', value: { connectionId: switched } })
+      await choose('issue_only', conn.two)
+    })
+
+    it('a post whose old-integration create may have worked waits for a person to confirm there is no issue', async () => {
+      const row = await post('Maybe created by the old integration')
+      await db.update(feedback).set({ legacyGithubAttemptAt: new Date() }).where(eq(feedback.id, row.id))
+      await expect(file(row, 'issue_only')).rejects.toMatchObject({
+        statusCode: 409,
+        data: { error: { code: GITHUB_ISSUE_MAY_EXIST } },
+      })
+      await db
+        .update(feedbackGithubSettings)
+        .set({ autoCreate: true })
+        .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+      expect(
+        await db.transaction((tx) => autoFileNewFeedback(tx, { project: proj(), post: row, actorUserId: null }))
+      ).toBeNull()
+      expect(await issueRowOf(row.id)).toBeUndefined()
+      await expect(file(row, 'issue_only', conn.two, { confirmNoIssue: true })).resolves.toMatchObject({
+        kind: 'issue',
+      })
+      const [after] = await db
+        .select({ at: feedback.legacyGithubAttemptAt })
+        .from(feedback)
+        .where(eq(feedback.id, row.id))
+      expect(after!.at).toBeNull()
+    })
+
+    it('a one-way private repository reports one-way in either mode (not the sharing it would also need)', async () => {
+      const connection = {
+        accessLostAt: null,
+        repoVisibility: 'private',
+        contentSharedAt: null,
+        syncDirection: 'from_github',
+      }
+      expect(feedbackConnectionProblem(connection, { suspendedAt: null }, 'issue_only')).toBe('one_way')
+      expect(feedbackConnectionProblem(connection, { suspendedAt: null }, 'task_and_issue')).toBe('one_way')
+      expect(
+        feedbackConnectionProblem({ ...connection, syncDirection: 'both' }, { suspendedAt: null }, 'task_and_issue')
+      ).toBe('not_shared')
+      expect(
+        feedbackConnectionProblem({ ...connection, syncDirection: 'both' }, { suspendedAt: null }, 'issue_only')
+      ).toBeNull()
     })
   })
 })

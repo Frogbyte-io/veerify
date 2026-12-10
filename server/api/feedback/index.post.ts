@@ -56,7 +56,7 @@ import {
   githubIssueLink,
 } from '~/server/database/schema/feedback'
 import { sendFeedbackConfirmationEmail } from '~/lib/email'
-import { buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
+import { buildIssueLabels } from '~/server/utils/github'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers } from '~/server/utils/notifications'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
@@ -71,7 +71,11 @@ import {
   type FiledFeedback,
 } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
-import { legacyCreateMayExist } from '~/server/utils/github-integration'
+import {
+  legacyAutoCreateIssue,
+  legacyGithubHeaders,
+  type LegacyCreatedIssue,
+} from '~/server/services/github/legacy-auto-create'
 
 const logger = createLogger('feedback')
 
@@ -89,16 +93,6 @@ const createFeedbackSchema = z.object({
   attachmentIds: z.array(z.string().min(1)).max(FEEDBACK_ATTACHMENT_MAX_COUNT).optional(),
 })
 
-function createGitHubHeaders(accessToken: string) {
-  return {
-    Authorization: `Bearer ${accessToken}`,
-    Accept: 'application/vnd.github+json',
-    'Content-Type': 'application/json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'Veerify',
-  }
-}
-
 async function rollbackCreatedGitHubIssue(params: {
   owner: string
   repo: string
@@ -109,7 +103,7 @@ async function rollbackCreatedGitHubIssue(params: {
     `https://api.github.com/repos/${params.owner}/${params.repo}/issues/${params.issueNumber}`,
     {
       method: 'PATCH',
-      headers: createGitHubHeaders(params.accessToken),
+      headers: legacyGithubHeaders(params.accessToken),
       body: JSON.stringify({
         state: 'closed',
         state_reason: 'not_planned',
@@ -212,71 +206,32 @@ export default defineEventHandler(async (event) => {
       ? await db.select().from(githubIntegration).where(eq(githubIntegration.projectId, body.projectId)).limit(1)
       : []
 
-  let createdIssue: {
-    id?: number
-    node_id?: string
-    number: number
-    html_url: string
-    state: string
-  } | null = null
+  let createdIssue: LegacyCreatedIssue | null = null
   // A create sent through the old integration whose outcome is unknown (no answer, or a server error): GitHub may have
-  // made the issue, so this post is not filed on the App as well (it can still be filed from the feedback list).
+  // made the issue, so this post is not filed on the App as well. It is marked (`legacyGithubAttemptAt`), and filing it
+  // later waits until a person confirms there is no issue.
   let legacyOutcomeUnknown = false
-  let legacySent = false
+  let legacyToken: string | null = null
 
   if (integration?.autoCreateIssues && integration.syncEnabled && integration.accessToken) {
     const labels = buildIssueLabels({
       categoryLabel: categoryName,
       feedbackStatus: 'open',
     })
-
     const feedbackUrl = `${getRequestURL(event).origin}/feedback/${feedbackId}`
-
-    try {
-      await ensureGitHubLabels(integration.owner, integration.repo, labels, integration.accessToken)
-
-      legacySent = true
-      const issueResponse = await fetch(
-        `https://api.github.com/repos/${integration.owner}/${integration.repo}/issues`,
-        {
-          method: 'POST',
-          headers: createGitHubHeaders(integration.accessToken),
-          body: JSON.stringify({
-            title: body.title,
-            body: [
-              body.body?.trim() || '*No description provided*',
-              '',
-              `[View feedback on Veerify](${feedbackUrl})`,
-            ].join('\n'),
-            labels,
-          }),
-        }
-      )
-
-      if (!issueResponse.ok) {
-        legacyOutcomeUnknown = legacyCreateMayExist({ sent: legacySent, status: issueResponse.status })
-        const issueError = (await issueResponse.json().catch(() => null)) as { message?: string } | null
-        logger.error('Failed to auto-create GitHub issue', {
-          feedbackId,
-          projectId: body.projectId,
-          error: issueError?.message || issueResponse.statusText,
-        })
-      } else {
-        createdIssue = (await issueResponse.json()) as {
-          number: number
-          html_url: string
-          state: string
-        }
-      }
-    } catch (error) {
-      // Sent but no answer (or a later step failed): the issue may exist on GitHub.
-      if (!createdIssue) legacyOutcomeUnknown = legacyCreateMayExist({ sent: legacySent, threw: true })
-      logger.error('Auto-create GitHub issue failed', {
-        feedbackId,
-        projectId: body.projectId,
-        error: error instanceof Error ? error.message : error,
-      })
-    }
+    // Checked again under the old row's lock right before the POST (a move or a change meanwhile sends nothing).
+    const legacy = await legacyAutoCreateIssue({
+      integration,
+      feedbackId,
+      title: body.title,
+      body: [body.body?.trim() || '*No description provided*', '', `[View feedback on Veerify](${feedbackUrl})`].join(
+        '\n'
+      ),
+      labels,
+    })
+    createdIssue = legacy.issue
+    legacyOutcomeUnknown = legacy.outcomeUnknown
+    legacyToken = legacy.accessToken
   }
 
   let filedOnGithub: FiledFeedback | null = null
@@ -293,6 +248,7 @@ export default defineEventHandler(async (event) => {
             title: body.title,
             body: body.body,
             status: createdIssue ? 'in_progress' : 'open',
+            legacyGithubAttemptAt: legacyOutcomeUnknown ? now : null,
             authorUserId: session?.user?.id || null,
             authorSessionId: anonSessionId,
             authorName: session?.user ? session.user.name : body.authorName || null,
@@ -379,13 +335,13 @@ export default defineEventHandler(async (event) => {
         }
       })
     } catch (error) {
-      if (createdIssue && integration?.accessToken) {
+      if (createdIssue && integration && legacyToken) {
         try {
           await rollbackCreatedGitHubIssue({
             owner: integration.owner,
             repo: integration.repo,
             issueNumber: createdIssue.number,
-            accessToken: integration.accessToken,
+            accessToken: legacyToken,
           })
         } catch (rollbackError) {
           logger.error('GitHub issue rollback request failed', {

@@ -2398,7 +2398,7 @@ export const openapiPaths = {
         "Feedback"
       ],
       "summary": "File a feedback post on GitHub",
-      "description": "Files the post the project's way on the GitHub App (Stage 07C2): \"Create task + issue\" (`task_and_issue`: a Backlog task linked to the post, with a GitHub issue created for it) or \"Create GitHub issue\" (`issue_only`). The issue is created in the background with the app's installation token; the post moves from open to in progress once it exists. 409 when the project does not file feedback on the App, the post has an issue already, or the repository cannot take issues now. Anyone who can open the project (Tasks on for `task_and_issue`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Files the post the project's way on the GitHub App (Stage 07C2): \"Create task + issue\" (`task_and_issue`: a Backlog task linked to the post, with a GitHub issue created for it) or \"Create GitHub issue\" (`issue_only`). The issue is created in the background with the app's installation token; the post moves from open to in progress once it exists. 409 when the project does not file feedback on the App, the post has an issue already, or the repository cannot take issues now. 409 with code `GITHUB_ISSUE_MAY_EXIST` when an earlier create through the old integration may have made an issue (GitHub did not answer): check GitHub, then send `confirmNoIssue: true` to file it anyway. Anyone who can open the project (Tasks on for `task_and_issue`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "fileFeedbackOnGithub",
       "security": [
         {
@@ -2418,6 +2418,22 @@ export const openapiPaths = {
           }
         }
       ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "confirmNoIssue": {
+                  "type": "boolean",
+                  "description": "A person checked GitHub: the earlier old-integration create made no issue"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "201": {
           "description": "{ kind: 'task', taskId, key } or { kind: 'issue', id }"
@@ -2432,7 +2448,7 @@ export const openapiPaths = {
           "description": "Feedback not found"
         },
         "409": {
-          "description": "Not filed on the App, an issue exists already, or the repository cannot take issues"
+          "description": "Not filed on the App, an issue exists already, the repository cannot take issues, or an earlier create may have made one (`GITHUB_ISSUE_MAY_EXIST`)\n"
         }
       }
     }
@@ -3437,7 +3453,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "Create GitHub issue from feedback",
-      "description": "Creates a new GitHub issue and links it to a feedback item",
+      "description": "Creates a new GitHub issue and links it to a feedback item. 409 with code `GITHUB_ISSUE_MAY_EXIST` when an earlier automatic create may have made an issue (GitHub did not answer): check GitHub, then send `confirmNoIssue: true` to create it anyway.\n",
       "operationId": "createGitHubIssue",
       "security": [
         {
@@ -3484,6 +3500,10 @@ export const openapiPaths = {
                     "feature",
                     "user-feedback"
                   ]
+                },
+                "confirmNoIssue": {
+                  "type": "boolean",
+                  "description": "A person checked GitHub: the earlier automatic create made no issue"
                 }
               }
             }
@@ -3562,6 +3582,16 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Feedback not found",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Error"
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "An issue is linked already, the project files on the GitHub app, or one may exist (`GITHUB_ISSUE_MAY_EXIST`)",
           "content": {
             "application/json": {
               "schema": {

@@ -792,6 +792,25 @@
       </DialogContent>
     </Dialog>
 
+    <!-- An earlier automatic create may have made the issue (07C2): a person checks GitHub before sending again. -->
+    <Dialog :open="Boolean(githubConfirmItem)" @update:open="!$event && (githubConfirmItem = null)">
+      <DialogContent class="sm:max-w-[420px]" data-testid="feedback-github-confirm">
+        <DialogHeader>
+          <DialogTitle>Check GitHub first</DialogTitle>
+          <DialogDescription>
+            An earlier try may have created an issue for "{{ githubConfirmItem?.title }}". Create one only if GitHub has
+            none.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="githubConfirmItem = null">Cancel</Button>
+          <Button data-testid="feedback-github-confirm-create" @click="confirmGithubIssue">
+            There is none, create it
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <!-- Delete Confirmation Dialog -->
     <Dialog :open="showDeleteDialog" @update:open="showDeleteDialog = $event">
       <DialogContent class="sm:max-w-[400px]">
@@ -926,6 +945,8 @@ export default {
       isExporting: false,
 
       showDeleteDialog: false,
+      /** A post whose earlier automatic GitHub create may have worked: asked before sending again. */
+      githubConfirmItem: null,
       isDeleting: false,
       feedbackToDelete: null,
 
@@ -1455,9 +1476,9 @@ export default {
       return this.creatingGithubIssueFeedbackIds.includes(feedbackId)
     },
 
-    async createGithubIssue(item) {
+    async createGithubIssue(item, confirmNoIssue = false) {
       if (!this.canCreateGithubIssue(item) || this.isCreatingGithubIssue(item.id)) return
-      if (this.githubAppFor(item)) return this.fileOnGithubApp(item)
+      if (this.githubAppFor(item)) return this.fileOnGithubApp(item, confirmNoIssue)
 
       const repo = this.githubIntegrationFor(item)?.repoFullName
       if (!repo) return
@@ -1469,6 +1490,7 @@ export default {
           body: {
             feedbackId: item.id,
             repo,
+            ...(confirmNoIssue ? { confirmNoIssue: true } : {}),
           },
         })
 
@@ -1489,6 +1511,7 @@ export default {
 
         this.updateStatusCounts()
       } catch (err) {
+        if (this.askGithubConfirm(item, err)) return
         console.error('Error creating GitHub issue:', err)
         alert(err?.data?.error?.message || 'Failed to create GitHub issue')
       } finally {
@@ -1499,10 +1522,13 @@ export default {
     },
 
     /** Files the post on the App (07C2): the issue is created in the background; the list shows it once it exists. */
-    async fileOnGithubApp(item) {
+    async fileOnGithubApp(item, confirmNoIssue = false) {
       this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
       try {
-        const response = await $fetch(`/api/feedback/${item.id}/github-issue`, { method: 'POST' })
+        const response = await $fetch(`/api/feedback/${item.id}/github-issue`, {
+          method: 'POST',
+          body: confirmNoIssue ? { confirmNoIssue: true } : {},
+        })
         item.githubPending = { error: null }
         // The issue shows once the worker created it.
         this.watchGithubPending()
@@ -1512,10 +1538,24 @@ export default {
             : 'Creating the GitHub issue'
         )
       } catch (err) {
+        if (this.askGithubConfirm(item, err)) return
         toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
       } finally {
         this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter((id) => id !== item.id)
       }
+    },
+
+    /** An earlier automatic create may have made the issue (409 `GITHUB_ISSUE_MAY_EXIST`): ask before sending again. */
+    askGithubConfirm(item, err) {
+      if (err?.data?.error?.code !== 'GITHUB_ISSUE_MAY_EXIST') return false
+      this.githubConfirmItem = item
+      return true
+    },
+
+    confirmGithubIssue() {
+      const item = this.githubConfirmItem
+      this.githubConfirmItem = null
+      if (item) this.createGithubIssue(item, true)
     },
 
     /** Reloads the list every 5 s, for up to a minute, while a post's GitHub issue is still on its way. */

@@ -1,0 +1,1 @@
+ALTER TABLE "feedback" ADD COLUMN "legacy_github_attempt_at" timestamp;

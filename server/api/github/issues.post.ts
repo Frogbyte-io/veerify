@@ -7,7 +7,10 @@
  *   post:
  *     tags: [GitHub]
  *     summary: Create GitHub issue from feedback
- *     description: Creates a new GitHub issue and links it to a feedback item
+ *     description: >
+ *       Creates a new GitHub issue and links it to a feedback item. 409 with code `GITHUB_ISSUE_MAY_EXIST` when an
+ *       earlier automatic create may have made an issue (GitHub did not answer): check GitHub, then send
+ *       `confirmNoIssue: true` to create it anyway.
  *     operationId: createGitHubIssue
  *     security:
  *       - cookieAuth: []
@@ -42,6 +45,9 @@
  *                 items:
  *                   type: string
  *                 example: [feature, user-feedback]
+ *               confirmNoIssue:
+ *                 type: boolean
+ *                 description: "A person checked GitHub: the earlier automatic create made no issue"
  *     responses:
  *       201:
  *         description: GitHub issue created successfully
@@ -92,6 +98,12 @@
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Error'
+ *       409:
+ *         description: "An issue is linked already, the project files on the GitHub app, or one may exist (`GITHUB_ISSUE_MAY_EXIST`)"
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
  *       501:
  *         description: Not implemented
  *         content:
@@ -110,7 +122,7 @@ import { requireFeedbackAccess } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
-import { claimFeedbackFiling, feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
+import { claimFeedbackFiling, feedbackHasAppIssue, settleLegacyAttempt } from '~/server/services/github/feedback-issues'
 import { isSameLegacyConnection, movedToApp } from '~/server/utils/github-integration'
 
 const createGitHubIssueSchema = z.object({
@@ -119,6 +131,7 @@ const createGitHubIssueSchema = z.object({
   title: z.string().optional().nullable(),
   body: z.string().optional().nullable(),
   labels: z.array(z.string()).optional().default([]),
+  confirmNoIssue: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -214,6 +227,8 @@ export default defineEventHandler(async (event) => {
   // route.
   const created = await db.transaction(async (tx) => {
     await claimFeedbackFiling(tx, selectedFeedback.id)
+    // An earlier automatic create may have made the issue: only after a person confirmed there is none.
+    await settleLegacyAttempt(tx, selectedFeedback.id, body.confirmNoIssue === true)
     const [active] = await tx
       .select()
       .from(githubIntegration)
