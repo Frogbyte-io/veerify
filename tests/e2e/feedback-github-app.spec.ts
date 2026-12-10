@@ -218,6 +218,46 @@ test('"Task + GitHub issue": the list action makes a Backlog task whose issue th
     .toBe('in_progress')
 })
 
+test('an app section that cannot load hides the move until Try again loads it', async ({ page }) => {
+  test.slow()
+  await setup(page)
+  const [owner, name] = repo.full_name.split('/')
+  const legacyId = randomUUID()
+  await db.insert(githubIntegration).values({
+    id: legacyId,
+    projectId,
+    owner: owner!,
+    repo: name!,
+    accessToken: 'e2e-old-token',
+    syncEnabled: true,
+  })
+  try {
+    // The App settings answer 500 until released.
+    await page.route(`**/api/projects/${SLUG}/feedback-github`, (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
+    )
+    await page.goto('/feedback/settings?tab=github', { waitUntil: 'domcontentloaded' })
+    const section = page.getByTestId('feedback-github-app')
+    const legacy = page.getByTestId('feedback-github-legacy')
+    await expect(section.getByRole('button', { name: 'Try again' })).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText(repo.full_name)
+    // No App guidance while it is unknown whether this server has the App.
+    await expect(page.getByTestId('feedback-github-migrate')).toHaveCount(0)
+    await expect(page.getByTestId('feedback-github-legacy-setup-app')).toHaveCount(0)
+    await expect(legacy).not.toContainText('GitHub app above')
+    await shot(page, '07c2-feedback-app-failed')
+
+    await page.unroute(`**/api/projects/${SLUG}/feedback-github`)
+    await section.getByRole('button', { name: 'Try again' }).click()
+    await expect(section.getByTestId('feedback-github-mode')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('feedback-github-migrate')).toBeVisible()
+    await expect(legacy).toContainText('GitHub app above')
+  } finally {
+    await page.unroute(`**/api/projects/${SLUG}/feedback-github`).catch(() => {})
+    await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
+  }
+})
+
 test('moving the old integration shows the app settings it turned on without a reload', async ({ page }) => {
   test.slow()
   await setup(page)
