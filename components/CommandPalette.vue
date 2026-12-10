@@ -41,9 +41,8 @@
               </CommandShortcut>
             </CommandItem>
           </CommandGroup>
-          <!-- Record search (#125 phase 2). Results arrive after the input's filter ran, so they are items without a
-               CommandGroup (a group mounted later stays hidden); each carries the query it was found for, so the
-               filter keeps it. -->
+          <!-- Record search (#125 phase 2). Each result carries the query it was found for, so the input's filter
+               keeps it. -->
           <div v-if="search.query" data-testid="command-search">
             <p
               v-if="search.loading"
@@ -52,19 +51,16 @@
             >
               Searching…
             </p>
-            <template v-for="group in searchGroups" :key="group.id">
-              <p
-                role="presentation"
-                class="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground"
-                :data-testid="`command-search-group-${group.id}`"
-              >
-                {{ group.label }}
-              </p>
+            <CommandGroup
+              v-for="group in searchGroups"
+              :key="`${group.id}:${search.foundFor}`"
+              :heading="group.label"
+              :data-testid="`command-search-group-${group.id}`"
+            >
               <CommandItem
                 v-for="item in group.items"
-                :key="`${item.id}:${search.foundFor}`"
+                :key="item.id"
                 :value="item.id"
-                class="mx-1"
                 :data-testid="`command-search-item-${item.id}`"
                 @select="openResult(item)"
               >
@@ -75,19 +71,17 @@
                 </span>
                 <span class="hidden"> {{ search.foundFor }}</span>
               </CommandItem>
-            </template>
-            <CommandItem
-              v-if="offerCreateTask"
-              :key="`search:create-task:${search.foundFor}`"
-              value="search:create-task"
-              class="mx-1"
-              data-testid="command-search-create-task"
-              @select="createTaskFromSearch"
-            >
-              <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
-              <span class="truncate">Create task “{{ search.foundFor }}”</span>
-              <span class="hidden"> {{ search.foundFor }}</span>
-            </CommandItem>
+            </CommandGroup>
+            <CommandGroup v-if="offerCreateTask" :key="`create:${search.foundFor}`" heading="Tasks">
+              <CommandItem
+                value="search:create-task"
+                data-testid="command-search-create-task"
+                @select="createTaskFromSearch"
+              >
+                <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
+                <span class="truncate">Create task “{{ search.foundFor }}”</span>
+              </CommandItem>
+            </CommandGroup>
             <p
               v-if="nothingFound"
               class="py-6 text-center text-sm text-muted-foreground"

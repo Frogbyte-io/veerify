@@ -920,6 +920,7 @@ export default {
     if (this.showCreate && this.$route.query.new) {
       const query = { ...this.$route.query }
       delete query.new
+      delete query.text
       this.$router.replace({ query })
     }
     rememberReminderTimeZone()

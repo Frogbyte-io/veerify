@@ -61,10 +61,13 @@ export function searchScope(context: ActiveProjectContext | null | undefined, ta
         ]
       : []
   const on = (key: 'feedbackEnabled' | 'supportEnabled') => projects.filter((item) => item.modules?.[key])
+  const active = all ? null : (projects[0] ?? null)
   return {
     all,
-    activeProjectId: all ? null : (context?.project?.id ?? null),
+    activeProjectId: active?.id ?? null,
     tasks: tasksAnywhere,
+    // One project with Tasks off: only the caller's personal tasks (the project itself would be refused).
+    tasksProject: all ? null : active?.modules?.tasksEnabled ? active.id : 'personal',
     feedbackProjects: on('feedbackEnabled'),
     inboxProjects: on('supportEnabled'),
     projectName: new Map(projects.map((item) => [item.id, item.name])),
@@ -83,7 +86,7 @@ async function searchTasks(fetcher: SearchFetch, query: string, scope: Scope): P
       q: query,
       status: 'any',
       limit: SEARCH_LIMIT,
-      ...(scope.activeProjectId ? { project: scope.activeProjectId } : {}),
+      ...(scope.tasksProject ? { project: scope.tasksProject } : {}),
     },
   })
   const tasks =

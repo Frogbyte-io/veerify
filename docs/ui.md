@@ -93,3 +93,5 @@ After regenerating, check these local changes are still there (the CLI overwrite
 - `sheet/SheetContent.vue`: `showCloseButton` prop (default `true`); `false` keeps the close button for screen
   readers only (`sr-only`).
 - `sidebar/SidebarProvider.vue`: keeps the open state in `localStorage` (our version, not upstream's cookie).
+- `command/Command.vue`: filters again when items mount while a search is typed (the command palette's record search
+  results arrive after the text changed); upstream filters only on text changes.

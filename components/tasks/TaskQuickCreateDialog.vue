@@ -371,7 +371,8 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
-      description: '',
+      // Mounted already open (a page opened with `?new=1`): the open watcher does not run, so start from the prop here.
+      description: this.open ? this.initialDescription.slice(0, 50_000) : '',
       // The workspace the choices were offered for when the dialog opened (No project is made there, never in one
       // another tab switched to meanwhile).
       openedWorkspaceId: '',
