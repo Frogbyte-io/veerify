@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import FeedbackSettingsGithub from '~/components/feedback/settings/FeedbackSettingsGithub.vue'
 import FeedbackSettingsGithubApp from '~/components/feedback/settings/FeedbackSettingsGithubApp.vue'
+import { toast } from 'vue-sonner'
 
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const migrate = FeedbackSettingsGithub.methods?.migrate as () => Promise<void>
+const connect = FeedbackSettingsGithubApp.methods?.connect as (repo: unknown) => Promise<void>
 const problemFor = FeedbackSettingsGithubApp.methods?.problemFor as (connection: { problem: string | null }) => unknown
 
 describe('Feedback settings → GitHub (07C2)', () => {
@@ -17,10 +19,20 @@ describe('Feedback settings → GitHub (07C2)', () => {
     )
     const load = vi.fn()
     const refreshIntegration = vi.fn()
-    const instance = { project: { slug: 'web' }, $refs: { app: { load } }, refreshIntegration, migration: null }
+    const instance = {
+      project: { slug: 'web' },
+      $refs: { app: { load } },
+      refreshIntegration,
+      migration: null,
+      migrationText: 'Moved: 1 linked issues, 2 links not moved.',
+    }
     await migrate.call(instance)
     expect(refreshIntegration).toHaveBeenCalled()
     expect(load).toHaveBeenCalled()
+    // The old section goes after the move: the links not moved are told in the toast.
+    expect(toast.success).toHaveBeenCalledWith('Moved to the GitHub app', {
+      description: 'Moved: 1 linked issues, 2 links not moved.',
+    })
   })
 
   it('a move that did not finish leaves the app section alone', async () => {
@@ -37,5 +49,29 @@ describe('Feedback settings → GitHub (07C2)', () => {
     const issueOnly = { form: { mode: 'issue_only' } }
     expect(problemFor.call(issueOnly, { problem: 'one_way' })).toBe('syncs one-way')
     expect(problemFor.call(issueOnly, { problem: 'not_shared' })).toBeNull()
+  })
+
+  it('a connected repository is reported connected even when the list cannot be read again', async () => {
+    vi.mocked(toast.error).mockClear()
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async (_url: string, init?: { method?: string }) => {
+        if (init?.method === 'POST') return { data: { id: 'conn' } }
+        throw new Error('offline')
+      })
+    )
+    const instance = {
+      api: '/api/projects/web/feedback-github',
+      form: { mode: 'issue_only', connectionId: '', autoCreate: false },
+      pickerOpen: true,
+      sharing: null,
+      connecting: null,
+      refreshAfterConnect: FeedbackSettingsGithubApp.methods?.refreshAfterConnect,
+    }
+    await connect.call(instance, { repoId: 1, fullName: 'acme/web', visibility: 'public' })
+    expect(toast.success).toHaveBeenCalledWith('Connected acme/web')
+    expect(toast.error).toHaveBeenCalledWith('Connected, but the list could not be refreshed. Reload the page.')
+    expect(instance.pickerOpen).toBe(false)
+    expect(instance.connecting).toBeNull()
   })
 })

@@ -273,7 +273,8 @@ export default {
         const response = await $fetch(`/api/projects/${this.project.slug}/feedback-github/migrate`, { method: 'POST' })
         this.migration = response.data
         if (this.migration.status === 'migrated') {
-          toast.success('Moved to the GitHub app')
+          // This section goes once the move finished, so the counts (and links not moved) go in the toast.
+          toast.success('Moved to the GitHub app', { description: this.migrationText })
           this.refreshIntegration?.()
           // The move may have turned on "GitHub issue only": the app section shows what was saved.
           this.$refs.app?.load()

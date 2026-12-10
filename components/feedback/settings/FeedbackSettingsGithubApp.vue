@@ -336,23 +336,34 @@ export default {
         return
       }
       this.connecting = repo.repoId
+      let connectionId
       try {
         const response = await $fetch(`${this.api}/connect`, {
           method: 'POST',
           body: { repoId: repo.repoId, ...(needsSharing ? { confirmPrivate: true } : {}) },
         })
-        const draft = { ...this.form }
+        connectionId = response.data.id
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not connect the repository'))
+        this.connecting = null
+        return
+      }
+      this.pickerOpen = false
+      this.sharing = null
+      toast.success(`Connected ${repo.fullName}`)
+      // A separate step: the repository is connected even when the list cannot be read again now.
+      await this.refreshAfterConnect(connectionId)
+      this.connecting = null
+    },
+    async refreshAfterConnect(connectionId) {
+      const draft = { ...this.form }
+      try {
         const fresh = await $fetch(this.api)
         this.view = fresh.data
         // Keep what is being edited, and pick the new repository.
-        this.form = { ...draft, connectionId: response.data.id }
-        this.pickerOpen = false
-        this.sharing = null
-        toast.success(`Connected ${repo.fullName}`)
-      } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not connect the repository'))
-      } finally {
-        this.connecting = null
+        this.form = { ...draft, connectionId }
+      } catch {
+        toast.error('Connected, but the list could not be refreshed. Reload the page.')
       }
     },
   },
