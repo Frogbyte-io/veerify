@@ -127,6 +127,7 @@
               class="h-7 px-2 text-xs text-muted-foreground"
               :disabled="imageUploads > 0"
               data-testid="task-description-add-image"
+              @mousedown.prevent
               @click="$refs.imageInput?.click()"
             >
               <Icon

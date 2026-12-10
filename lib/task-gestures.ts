@@ -26,8 +26,6 @@ export const LONG_PRESS_SLOP_PX = 8
 /** A swipe commits past min(120 px, 35 % of the row): right for Done, left for Assign. Shorter swipes spring back. */
 export const SWIPE_COMMIT_MAX_PX = 120
 export const SWIPE_COMMIT_RATIO = 0.35
-/** How long a released row takes to settle (ms; none with reduced motion). */
-export const SWIPE_SETTLE_MS = 150
 /** Pull to refresh: the indicator follows at half the finger's distance and commits at this many pixels. */
 export const PULL_COMMIT_PX = 64
 export const PULL_MAX_PX = 96

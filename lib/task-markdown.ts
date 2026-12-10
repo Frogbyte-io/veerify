@@ -7,8 +7,9 @@ import { taskImageUrl } from '~/lib/task-images'
  *
  * - raw HTML in the source is shown as text, never parsed;
  * - links keep only http(s) and mailto targets and open in a new tab; anything else renders as its text;
- * - images render only for the task's own uploads (`/api/tasks/images/<id>`, `lib/task-images.ts`), so a description
- *   never loads an image from anywhere else; other images show their alt text;
+ * - images render only for task image uploads (`/api/tasks/images/<id>`, `lib/task-images.ts`), so a description
+ *   never loads an image from anywhere else; other images show their alt text. The server serves an upload only to
+ *   people who can open its task now;
  * - mentions (`@[Name](user:<id>)`, `lib/task-mentions.ts`) become chips with the member's current name.
  *
  * Single newlines are line breaks (`breaks`), as the plain-text rendering kept them.
