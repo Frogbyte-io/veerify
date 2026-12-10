@@ -1201,10 +1201,24 @@ async function applyIssueState(
   if (statusChanged && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
 
   // Mapped labels (08B): merged as a set, never a conflict; the task's unmapped labels stay.
-  // A mapped label the issue shows under a type or priority name counts as unmapped for this merge (the task keeps
-  // its label); see `mapForIssue`.
-  const labelMap = input.access.connectionId ? await mapForIssue(tx, input.access.connectionId, issue) : EMPTY_LABEL_MAP
-  let labelSnapshot: number[] = []
+  // A mapped label the issue (or the event's own `label`) shows under a reserved name is suspended, and counts as
+  // unmapped for this merge (the task keeps its label); see `mapForIssue`.
+  const labelMap = input.access.connectionId
+    ? await mapForIssue(
+        tx,
+        {
+          connectionId: input.access.connectionId,
+          repoId: input.repo.id,
+          organizationId: ctx.installation.organizationId,
+        },
+        issue,
+        ctx.payload.label
+      )
+    : EMPTY_LABEL_MAP
+  // Snapshot entries of labels not mapped right now (a suspended mapping) stay as they were: confirmed again, the
+  // mapping merges against them instead of starting over.
+  const unmappedSnapshot = link.snapLabels.filter((id) => !labelMap.byGithubId.has(id))
+  let labelSnapshot: number[] = unmappedSnapshot
   let labelPush = false
   let labelsChanged = false
   // The marker's changes GitHub now shows are settled (this is their echo, or someone made the same change).
@@ -1233,7 +1247,7 @@ async function applyIssueState(
       skipped = applied.skipped
     }
     // Labels the task had no room for stay out of the snapshot: never removed from GitHub, tried again next time.
-    labelSnapshot = labels.snapshot.filter((id) => !skipped.includes(id))
+    labelSnapshot = sortedIds([...unmappedSnapshot, ...labels.snapshot.filter((id) => !skipped.includes(id))])
     labelPush = labels.push
     ctx.labelMerge = {
       // Labels skipped for the task's cap are on GitHub and in `merged`: never removed there.
@@ -1606,7 +1620,13 @@ export async function createTaskFromIssue(
     .select({ id: githubRepoConnection.id })
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.id)))
-  const importMap = importConnection ? await mapForIssue(tx, importConnection.id, issue) : EMPTY_LABEL_MAP
+  const importMap = importConnection
+    ? await mapForIssue(
+        tx,
+        { connectionId: importConnection.id, repoId: repo.id, organizationId: input.connection.organizationId },
+        issue
+      )
+    : EMPTY_LABEL_MAP
   const importedLabels = mappedIssueLabelIds(issue, importMap).slice(0, LABELS_PER_TASK)
   if (importedLabels.length) {
     await tx

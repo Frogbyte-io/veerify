@@ -195,7 +195,7 @@ export async function afterMappingChange(
   connection: { projectId: string; repoId: number },
   ids: number[],
   /** False when the label is gone from GitHub (deleted): nothing to merge, so no read. */
-  options: { read?: boolean; readDelayMs?: number } = {}
+  options: { read?: boolean; readDelayMs?: number; keepSnapshot?: boolean } = {}
 ) {
   if (!ids.length) return
   const links = await tx
@@ -205,24 +205,26 @@ export async function afterMappingChange(
     .where(and(eq(taskGithubIssue.repoId, connection.repoId), eq(task.projectId, connection.projectId)))
   if (!links.length) return
   // The labels leave the snapshot and any push marker: what a push of the former mapping left must not count for the
-  // new one.
-  await tx
-    .update(taskGithubIssue)
-    .set({
-      labelsInFlight: sql`case when ${taskGithubIssue.labelsInFlight} is null then null else jsonb_build_object(
+  // new one. A suspended mapping confirmed again keeps both (same label, same Tasks label).
+  if (!options.keepSnapshot) {
+    await tx
+      .update(taskGithubIssue)
+      .set({
+        labelsInFlight: sql`case when ${taskGithubIssue.labelsInFlight} is null then null else jsonb_build_object(
         'add', coalesce((select jsonb_agg(value) from jsonb_array_elements(${taskGithubIssue.labelsInFlight}->'add') value
           where not (value::text::bigint = any(${bigintArray(ids)}::bigint[]))), '[]'::jsonb),
         'remove', coalesce((select jsonb_agg(value) from jsonb_array_elements(${taskGithubIssue.labelsInFlight}->'remove') value
           where not (value::text::bigint = any(${bigintArray(ids)}::bigint[]))), '[]'::jsonb),
         'at', ${taskGithubIssue.labelsInFlight}->'at') end`,
-      snapLabels: sql`array(select unnest(${taskGithubIssue.snapLabels}) except select unnest(${bigintArray(ids)}::bigint[]) order by 1)`,
-    })
-    .where(
-      inArray(
-        taskGithubIssue.id,
-        links.map((link) => link.id)
+        snapLabels: sql`array(select unnest(${taskGithubIssue.snapLabels}) except select unnest(${bigintArray(ids)}::bigint[]) order by 1)`,
+      })
+      .where(
+        inArray(
+          taskGithubIssue.id,
+          links.map((link) => link.id)
+        )
       )
-    )
+  }
   const live = await tx
     .select({ taskId: taskGithubIssue.taskId })
     .from(taskGithubIssue)
@@ -388,6 +390,7 @@ async function writeMapping(
         githubLabelNodeId: label.node_id,
         // Changed: inert until GitHub confirms the label right after this commits (`verifyMappings`).
         verifiedAt: null,
+        suspendedAt: null,
         createdByUserId: userId,
         updatedAt: now,
       })
@@ -402,6 +405,7 @@ async function writeMapping(
       githubLabelName: label.name,
       taskLabelId,
       verifiedAt: null,
+      suspendedAt: null,
       createdByUserId: userId,
       createdAt: now,
       updatedAt: now,
@@ -572,6 +576,8 @@ async function verifyMappings(
     await lockTaskSpaces(tx, [projectSpace(connection.projectId)])
     const routing = await routingLabels(tx, connection, proj.organizationId)
     const verified: number[] = []
+    /** Suspended mappings confirmed again: they keep their snapshot (no union), only the issues are read. */
+    const resumed: number[] = []
     for (const [index, row] of rows.entries()) {
       const node = nodes[index]
       // Only the mapping as it was checked: one changed since waits for its own check.
@@ -591,16 +597,17 @@ async function verifyMappings(
       } else {
         const updated = await tx
           .update(githubLabelMapping)
-          .set({ verifiedAt: new Date(), githubLabelName: node.name, updatedAt: new Date() })
+          .set({ verifiedAt: new Date(), suspendedAt: null, githubLabelName: node.name, updatedAt: new Date() })
           .where(same)
           .returning({ id: githubLabelMapping.id })
-        if (updated.length) verified.push(row.githubLabelId)
+        if (updated.length) (row.suspendedAt ? resumed : verified).push(row.githubLabelId)
       }
     }
     if (dropped.size) await afterMappingChange(tx, connection, [...dropped], { read: false })
     // Now the mappings work: each linked issue is read and ends with the labels of both sides (a mapped GitHub label a
     // task has no room for, past its 20-label cap, stays on GitHub only).
     if (verified.length) await afterMappingChange(tx, connection, verified)
+    if (resumed.length) await afterMappingChange(tx, connection, resumed, { keepSnapshot: true })
   })
   return { dropped, deleted, checked: true }
 }
@@ -822,20 +829,39 @@ export async function confirmPushLabels(
  * payload names a mapped label as reserved: the payload may be older than a rename back, so nothing is deleted on its
  * word, and no issue applies a stale mapping meanwhile.
  */
-export async function suspendMappings(tx: Tx, connectionId: string, githubLabelIds: number[]): Promise<void> {
+export async function suspendMappings(
+  tx: Tx,
+  repo: { repoId: number; organizationId: string },
+  githubLabelIds: number[]
+): Promise<void> {
   if (!githubLabelIds.length) return
+  // Every connection of the repository in the workspace: one label, one meaning.
+  const connections = await tx
+    .select({ id: githubRepoConnection.id })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(eq(githubRepoConnection.repoId, repo.repoId), eq(githubInstallation.organizationId, repo.organizationId))
+    )
+  if (!connections.length) return
   const suspended = await tx
     .update(githubLabelMapping)
-    .set({ verifiedAt: null, updatedAt: new Date() })
+    .set({ verifiedAt: null, suspendedAt: new Date(), updatedAt: new Date() })
     .where(
       and(
-        eq(githubLabelMapping.connectionId, connectionId),
+        inArray(
+          githubLabelMapping.connectionId,
+          connections.map((row) => row.id)
+        ),
         inArray(githubLabelMapping.githubLabelId, githubLabelIds),
         isNotNull(githubLabelMapping.verifiedAt)
       )
     )
-    .returning({ id: githubLabelMapping.id })
-  if (suspended.length) await enqueueSyncOp(tx, { kind: 'repo_read', connectionId, keepDue: true })
+    .returning({ connectionId: githubLabelMapping.connectionId })
+  // A new revision even for a read already running, so it checks again after the run.
+  for (const connectionId of new Set(suspended.map((row) => row.connectionId))) {
+    await enqueueSyncOp(tx, { kind: 'repo_read', connectionId })
+  }
 }
 
 /**
@@ -846,20 +872,32 @@ export async function suspendMappings(tx: Tx, connectionId: string, githubLabelI
  */
 export async function mapForIssue(
   tx: Tx,
-  connectionId: string,
-  issue: Pick<GithubIssuePayload, 'labels'>
+  input: { connectionId: string; repoId: number; organizationId: string },
+  issue: Pick<GithubIssuePayload, 'labels'>,
+  /** The delivery's own `label` (an `issues.labeled` / `unlabeled` event names the label it added or removed). */
+  eventLabel?: unknown
 ): Promise<LabelMap> {
-  const map = await connectionLabelMap(tx, connectionId)
-  const renamed = issueLabelRefs(issue)
-    .filter(
-      (label) =>
-        label.id !== null &&
-        map.byGithubId.has(label.id) &&
-        (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
-    )
-    .map((label) => label.id as number)
+  const map = await connectionLabelMap(tx, input.connectionId)
+  if (!map.rows.length) return map
+  const [connection] = await tx
+    .select()
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, input.connectionId))
+  const routing = connection ? await routingLabels(tx, connection, input.organizationId) : { own: null, elsewhere: [] }
+  const refs = issueLabelRefs(issue)
+  const extra = eventLabel as { id?: unknown; name?: unknown } | null | undefined
+  if (extra && typeof extra.id === 'number' && typeof extra.name === 'string') {
+    refs.push({ id: extra.id, name: extra.name })
+  }
+  const renamed = [
+    ...new Set(
+      refs
+        .filter((label) => label.id !== null && map.byGithubId.has(label.id) && reservedReason(label.name, routing))
+        .map((label) => label.id as number)
+    ),
+  ]
   if (!renamed.length) return map
-  await suspendMappings(tx, connectionId, renamed)
+  await suspendMappings(tx, { repoId: input.repoId, organizationId: input.organizationId }, renamed)
   return labelMapOf(map.rows.filter((row) => !renamed.includes(row.githubLabelId)))
 }
 
@@ -999,9 +1037,7 @@ export async function applyLabelEvent(
     if (reservedReason(name, { own: null, elsewhere: routes.map((row) => row.labelFilter) })) {
       // Renamed into a type, priority or routing label: the mappings stop syncing now and GitHub is asked for the label
       // (a delivery may arrive after a rename back): still reserved, they go; renamed back, they work again.
-      for (const connectionId of new Set(mappings.map((row) => row.mapping.connectionId))) {
-        await suspendMappings(tx, connectionId, [labelId])
-      }
+      await suspendMappings(tx, { repoId: input.repoId, organizationId: input.organizationId }, [labelId])
       return true
     }
     await tx

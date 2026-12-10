@@ -487,6 +487,11 @@ export const githubLabelMapping = pgTable(
      * was being mapped never touches a task.
      */
     verifiedAt: timestamp('verified_at'),
+    /**
+     * Set while a confirmed mapping is taken out of the sync because a payload named its label as reserved
+     * (`suspendMappings`): confirmed again, it comes back without the union a new mapping gets.
+     */
+    suspendedAt: timestamp('suspended_at'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

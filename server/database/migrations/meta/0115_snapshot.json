@@ -1,5 +1,5 @@
 {
-  "id": "deab2b93-7333-4560-84fe-5967afff157e",
+  "id": "d34d750e-5889-473b-9904-ea6b219f5e96",
   "prevId": "b260fe22-9ef6-4e7e-a8c3-e05ee641dd35",
   "version": "7",
   "dialect": "postgresql",
@@ -19920,6 +19920,12 @@
         },
         "verified_at": {
           "name": "verified_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suspended_at": {
+          "name": "suspended_at",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false

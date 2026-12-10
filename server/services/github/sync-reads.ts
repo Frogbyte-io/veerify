@@ -206,8 +206,6 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
   if (connection.suspendedAt) return deferFor(PAUSED_RETRY_MS, 'The GitHub app is suspended')
   const wait = quotaWait(connection.installationRowId)
   if (wait) return wait
-  // Label mappings taken out of the sync (08B) are confirmed or removed by GitHub's answer for their labels.
-  await verifyPendingMappings(config, connection.id)
   const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
   let repository: { id: number; full_name: string; private?: boolean; visibility?: string }
   try {
@@ -269,5 +267,10 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
       for (const item of links) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: item.taskId })
     }
   )
+  // Then label mappings taken out of the sync (08B), confirmed or removed by GitHub's answer for their labels: only
+  // while the repository may share its content with the project (as GitHub just said).
+  const [after] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
+  // A GitHub that cannot answer fails the op: it retries with the worker's backoff (the visibility is already stored).
+  if (after && !after.accessLostAt && connectionSharesContent(after)) await verifyPendingMappings(config, connection.id)
   return DONE
 }

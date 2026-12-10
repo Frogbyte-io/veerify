@@ -660,6 +660,34 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect((await connectionLabelMap(db, connectionId)).rows.map((row) => row.taskLabelId)).toEqual([labels.bug])
     })
 
+    it('the first event after a missed rename, an unlabeled of that label, keeps the Tasks label', async () => {
+      const { taskId, issue } = await linkedTask('First event', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      const renamed = github.renameLabel(repo, 'frontend', 'type:bug')
+      // No `label` delivery; the first issue event removes the label, and names it in its own `label` field.
+      issue.labels = []
+      issue.updated_at = github.tick()
+      await deliver('issues', { action: 'unlabeled', issue: payloadOf(issue), label: { ...renamed } })
+      expect(await labelNamesOf(taskId)).toEqual(['frontend'])
+      expect((await connectionLabelMap(db, connectionId)).rows.map((row) => row.taskLabelId)).toEqual([labels.bug])
+    })
+
+    it('a suspended mapping confirmed again keeps its snapshot, so a removal made meanwhile is not undone', async () => {
+      const { taskId, issue } = await linkedTask('Resumed', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      // Renamed into a type label and back on GitHub; the first rename's delivery suspends the mapping.
+      const renamed = github.renameLabel(repo, 'frontend', 'type:bug')
+      await deliver('label', { action: 'edited', label: { ...renamed }, changes: { name: { from: 'frontend' } } })
+      github.renameLabel(repo, 'type:bug', 'frontend')
+      // Removed in Veerify while the mapping is suspended.
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.frontend] })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 30 * 60_000), budgetMs: 5_000 })
+      expect(await labelNamesOf(taskId)).toEqual([])
+      expect(issue.labels).toEqual([])
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id
