@@ -22,15 +22,16 @@ describe('Feedback settings → GitHub app (07C2)', () => {
       form: { mode: 'issue_only', connectionId: '', autoCreate: false },
       view: null,
     }
+    let resolveFetch: (value: { data: { mode: string } }) => void = () => {}
     vi.stubGlobal(
       '$fetch',
-      vi.fn(async () => {
-        // The admin changes the mode and auto-create while the GET is pending.
-        instance.form = { ...instance.form, mode: 'task_and_issue', autoCreate: true }
-        return { data: { mode: 'off' } }
-      })
+      vi.fn(() => new Promise((resolve) => (resolveFetch = resolve)))
     )
-    await refresh.call(instance, 'conn')
+    const pending = refresh.call(instance, 'conn')
+    // The admin changes the mode and auto-create while the GET is pending.
+    instance.form = { ...instance.form, mode: 'task_and_issue', autoCreate: true }
+    resolveFetch({ data: { mode: 'off' } })
+    await pending
     expect(instance.form).toEqual({ mode: 'task_and_issue', connectionId: 'conn', autoCreate: true })
     expect(instance.view).toEqual({ mode: 'off' })
   })

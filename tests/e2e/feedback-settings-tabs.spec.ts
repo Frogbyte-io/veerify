@@ -99,16 +99,17 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       .allTextContents()
     expect(categoryFilterOptions).toContain('Shared Cache Category')
 
-    // The GitHub section shows the GitHub app settings (07C2).
+    // The GitHub section shows the GitHub app settings (07C2), loaded: the mode, or the note that the App is off.
+    const githubLoaded = page.getByTestId('feedback-github-mode').or(page.getByTestId('feedback-github-app-off'))
     await githubTab.click()
-    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
+    await expect(githubLoaded).toBeVisible()
 
     // Revisiting the GitHub section keeps it mounted: no new request.
     await expect.poll(() => requestCounts.github, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
     const githubRequestsAfterOpen = requestCounts.github
     await manageTab.click()
     await githubTab.click()
-    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
+    await expect(githubLoaded).toBeVisible()
     expect(requestCounts.github).toBe(githubRequestsAfterOpen)
 
     // The section lives in the URL and survives a reload.
