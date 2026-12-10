@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
-import { feedback, githubIntegration, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
+import { feedback, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -28,7 +28,6 @@ import { lastPosition } from '~/server/services/tasks/tasks'
 import { installationAuth } from './actor-token'
 import { attemptListingSince, attemptMarkerOf, withAttemptMarker, writtenByAttempt } from './attempts'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
-import { linkNamesIssue } from './legacy-link'
 import { announceAfter, applyFeedbackIssueState, linkFeedbackIssue, type FeedbackChange } from './feedback-issue-sync'
 import { issueStates } from './graphql'
 import { applyAsInstallation } from './sync-apply'
@@ -525,15 +524,15 @@ export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<v
 
 /**
  * For a transaction that creates a post: takes the project's feedback → GitHub lock (`feedback-lock.ts`) FIRST, before
- * the post's other writes (its contact link and uploads lock rows of their own), when the post will be filed
- * automatically. Projects that do not file automatically take no lock, so their posts never wait on a filing or a
- * settings change. Returns whether automatic filing applies; pass that on to `autoFileNewFeedback`.
+ * the post's other writes (its contact link and uploads lock rows of their own), then reads the settings under it. Every
+ * post takes it, so a settings save that turns automatic filing on either commits before the post reads the settings
+ * or waits for the post's commit; it cannot land in between and leave the post unfiled. Returns whether automatic
+ * filing applies; pass that on to `autoFileNewFeedback`.
  */
 export async function lockForAutoFiling(tx: Tx, projectId: string): Promise<boolean> {
-  const settings = await feedbackGithubSettingsOf(projectId, tx)
-  if (settings.mode === 'off' || !settings.autoCreate || !settings.connectionId) return false
   await lockFeedbackGithubProject(tx, projectId)
-  return true
+  const settings = await feedbackGithubSettingsOf(projectId, tx)
+  return settings.mode !== 'off' && settings.autoCreate && Boolean(settings.connectionId)
 }
 
 /**

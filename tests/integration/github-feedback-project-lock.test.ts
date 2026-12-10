@@ -43,7 +43,7 @@ const { feedback, githubIntegration } = await import('../../server/database/sche
 const { feedbackGithubIssue, feedbackGithubSettings, githubInstallation, githubRepoConnection } =
   await import('../../server/database/schema/github')
 const { readGithubAppConfig } = await import('../../server/services/github/config')
-const { fileFeedbackOnGithub, updateFeedbackGithubSettings } =
+const { fileFeedbackOnGithub, lockForAutoFiling, updateFeedbackGithubSettings } =
   await import('../../server/services/github/feedback-issues')
 const { lockFeedbackGithubProject } = await import('../../server/services/github/feedback-lock')
 const { migrateLegacyGithubIntegration } = await import('../../server/services/github/legacy-migration')
@@ -192,6 +192,24 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
         updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { mode: 'off' })
       )
       expect(changed).toMatchObject({ status: 'fulfilled', value: { mode: 'off' } })
+    })
+
+    it('turning automatic filing on waits for a new post in flight, even one that read it off', async () => {
+      await connect()
+      await db
+        .insert(feedbackGithubSettings)
+        .values({ projectId: fx.proj.id, mode: 'issue_only', connectionId, autoCreate: false })
+      let readOff: boolean | null = null
+      const changed = await settleBlockedBehind(
+        async (tx) => {
+          readOff = !(await lockForAutoFiling(tx, fx.proj.id))
+        },
+        () => updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { autoCreate: true })
+      )
+      expect(readOff).toBe(true)
+      expect(changed).toMatchObject({ status: 'fulfilled', value: { autoCreate: true } })
+      // The next post reads it on.
+      expect(await db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id))).toBe(true)
     })
 
     it("the old integration's filing and PUT answer 410 and call nothing", async () => {
