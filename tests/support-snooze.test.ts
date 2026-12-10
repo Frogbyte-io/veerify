@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import { snoozeFromLocalInput, snoozeNextMonday, snoozeTomorrow, toLocalInput } from '~/lib/support-snooze'
+import { diffConversationPatch } from '~/server/utils/conversation-activity'
+import { updatesForInboundReply } from '~/server/utils/inbound-threading'
+
+describe('snooze times (#39)', () => {
+  it('offers tomorrow and next Monday at 9:00 local time', () => {
+    const wednesday = new Date(2026, 11, 9, 15, 30)
+    expect(snoozeTomorrow(wednesday)).toEqual(new Date(2026, 11, 10, 9, 0))
+    expect(snoozeNextMonday(wednesday)).toEqual(new Date(2026, 11, 14, 9, 0))
+    // On a Monday, next Monday is a week ahead.
+    expect(snoozeNextMonday(new Date(2026, 11, 14, 8, 0))).toEqual(new Date(2026, 11, 21, 9, 0))
+  })
+
+  it('takes a custom time only in the future', () => {
+    const now = new Date(2026, 11, 9, 15, 30)
+    expect(snoozeFromLocalInput(toLocalInput(new Date(2026, 11, 9, 16, 0)), now)).toEqual(new Date(2026, 11, 9, 16, 0))
+    expect(snoozeFromLocalInput(toLocalInput(new Date(2026, 11, 9, 15, 0)), now)).toBeNull()
+    expect(snoozeFromLocalInput('', now)).toBeNull()
+  })
+})
+
+describe('snooze in a conversation patch (#39)', () => {
+  const now = new Date('2026-12-10T12:00:00Z')
+  const until = new Date('2026-12-11T09:00:00Z')
+
+  it('stores the wake time with status snoozed', () => {
+    const { changes, updates } = diffConversationPatch(
+      { status: 'open' },
+      { status: 'snoozed', snoozedUntil: until },
+      now
+    )
+    expect(updates).toMatchObject({ status: 'snoozed', snoozedUntil: until })
+    expect(changes).toEqual([{ field: 'status', from: 'open', to: 'snoozed' }])
+  })
+
+  it('changes only the wake time while snoozed, and any other status clears it', () => {
+    const later = new Date('2026-12-14T09:00:00Z')
+    expect(diffConversationPatch({ status: 'snoozed', snoozedUntil: until }, { snoozedUntil: later }, now)).toEqual({
+      changes: [],
+      updates: { snoozedUntil: later },
+    })
+    expect(
+      diffConversationPatch({ status: 'snoozed', snoozedUntil: until }, { status: 'open' }, now).updates
+    ).toMatchObject({ status: 'open', snoozedUntil: null })
+    // The same wake time again changes nothing.
+    expect(
+      diffConversationPatch({ status: 'snoozed', snoozedUntil: until }, { snoozedUntil: new Date(until) }, now)
+    ).toEqual({
+      changes: [],
+      updates: {},
+    })
+  })
+
+  it('a customer reply reopens a snoozed conversation early', () => {
+    const at = new Date('2026-12-10T12:00:00Z')
+    expect(updatesForInboundReply({ status: 'snoozed' }, at, at)).toMatchObject({ status: 'open', snoozedUntil: null })
+  })
+})
