@@ -37,7 +37,6 @@ import {
   project,
   product,
   feedbackSubscription,
-  githubIssueLink,
 } from '~/server/database/schema/feedback'
 import { user } from '~/server/database/schema/auth'
 import { conversation } from '~/server/database/schema/support'
@@ -192,8 +191,8 @@ export default defineEventHandler(async (event) => {
         }
   const publicSafeAuthor = !isTeamMember && item.feedback.metadata?.source === 'support_conversation' ? null : author
 
-  // GitHub details only for project members: the repository may be private (07C2). The App's link first, then the old
-  // integration's (as on the list).
+  // GitHub details only for project members: the repository may be private (07C2). Only the App's links: the old
+  // integration is going away (#186).
   let githubIssue:
     | FeedbackGithubIssueRef
     | { issueNumber: number; issueUrl: string; issueState: string | null }
@@ -205,20 +204,6 @@ export default defineEventHandler(async (event) => {
       pendingGithubIssuesOfFeedback([item.feedback.id]),
     ])
     githubIssue = appIssues.get(item.feedback.id) ?? null
-    if (!githubIssue) {
-      const [legacy] = await db
-        .select({
-          issueNumber: githubIssueLink.issueNumber,
-          issueUrl: githubIssueLink.issueUrl,
-          issueState: githubIssueLink.issueState,
-        })
-        .from(githubIssueLink)
-        .where(eq(githubIssueLink.feedbackId, item.feedback.id))
-        .limit(1)
-      if (legacy?.issueNumber && legacy.issueUrl) {
-        githubIssue = { issueNumber: legacy.issueNumber, issueUrl: legacy.issueUrl, issueState: legacy.issueState }
-      }
-    }
     if (appPending.has(item.feedback.id)) githubPending = { error: appPending.get(item.feedback.id) ?? null }
   }
 
