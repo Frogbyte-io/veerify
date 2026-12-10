@@ -433,7 +433,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .select()
         .from(githubLabelMapping)
         .where(eq(githubLabelMapping.connectionId, connectionId))
-      expect(mappings).toHaveLength(2)
+      expect(mappings.map((row) => row.taskLabelId).sort()).toEqual([labels.bug, labels.frontend].sort())
     })
 
     it('an add GitHub confirmed is recorded even when the remove after it fails', async () => {
@@ -601,8 +601,13 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .select()
         .from(githubLabelMapping)
         .where(eq(githubLabelMapping.connectionId, connectionId))
-      // Nothing is deleted on a payload's word: the mapping stays until GitHub itself says the label is reserved.
-      expect(mappings).toHaveLength(2)
+      // Nothing is deleted on a payload's word: the frontend mapping stays, suspended until GitHub confirms the label.
+      expect(mappings.map((row) => [row.taskLabelId, row.verifiedAt === null]).sort()).toEqual(
+        [
+          [labels.bug, false],
+          [labels.frontend, true],
+        ].sort()
+      )
     })
 
     it('the echo of a half-done push does not retry it before its backoff', async () => {
@@ -767,7 +772,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
           .select()
           .from(githubLabelMapping)
           .where(eq(githubLabelMapping.connectionId, connectionId))
-        expect(mappings).toHaveLength(2)
+        expect(mappings.map((row) => row.taskLabelId).sort()).toEqual([labels.bug, labels.frontend].sort())
       } finally {
         await db.delete(githubInstallation).where(eq(githubInstallation.installationId, otherInstallation))
       }
