@@ -1999,7 +1999,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Feedback item"
+          "description": "Feedback item. `bodyHtml` is the description as sanitised HTML (markdown rendered); `githubIssue` ({ issueNumber, issueUrl, issueState }) and `githubPending` ({ error }) are set for project members only"
         },
         "401": {
           "description": "Invalid personal API key"
