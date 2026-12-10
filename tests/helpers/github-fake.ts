@@ -305,6 +305,15 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       return ifNoneMatch === etag ? json(304, null, { etag }) : json(200, value, { etag })
     }
 
+    if (rest === '' && method === 'GET') {
+      return get({
+        id: repo.id,
+        full_name: repo.full_name,
+        private: repo.visibility !== 'public',
+        visibility: repo.visibility,
+      })
+    }
+
     if (rest === '/issues' && method === 'POST') {
       const drop = options2.dropForUsers && call.as.startsWith('user:')
       const assignees = drop ? [] : (call.body.assignees ?? []).map((login: string) => userRef(login))

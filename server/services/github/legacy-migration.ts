@@ -8,6 +8,7 @@ import {
   githubInstallation,
   githubRepoConnection,
 } from '~/server/database/schema/github'
+import { notMovedToApp } from '~/server/utils/github-integration'
 import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
 import { installationAuth } from './actor-token'
@@ -18,7 +19,7 @@ import { linkNamesIssue } from './legacy-link'
 import { feedbackConnectionProblem } from './feedback-issues'
 import { completeForClose } from './feedback-issue-sync'
 import type { GithubIssuePayload } from './mapping'
-import { connectRepository, listWorkspaceRepositories } from './repos'
+import { connectRepository, findWorkspaceRepository } from './repos'
 import { lockWorkspaceRepositories } from './repo-lock'
 
 /**
@@ -57,6 +58,8 @@ interface MigrationRecord {
   reason: LegacyMigrationReason | null
   linked: number
   missing: number
+  /** Posts whose old link cannot move (counted in `missing`): a later run does not read them again for nothing. */
+  unmoved?: string[]
 }
 
 async function recordAttempt(integrationId: string, record: MigrationRecord, extra: Record<string, unknown> = {}) {
@@ -68,22 +71,21 @@ async function recordAttempt(integrationId: string, record: MigrationRecord, ext
       ...extra,
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(githubIntegration.id, integrationId),
-        sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
-      )
-    )
+    .where(and(eq(githubIntegration.id, integrationId), notMovedToApp()))
 }
 
-/** Old links whose post has no App link yet (written after a move, by a request that was in flight). */
-async function hasUnmovedLinks(integrationId: string): Promise<boolean> {
+/**
+ * Old links whose post has no App link yet (written after a move, by a request that was in flight). Links the move
+ * found it cannot move (issue gone, another repository, a pull request, an issue linked elsewhere) do not count.
+ */
+async function hasUnmovedLinks(integrationId: string, record: MigrationRecord): Promise<boolean> {
+  const unmovable = new Set(record.unmoved ?? [])
   const rows = await db
     .select({ feedbackId: githubIssueLink.feedbackId, moved: feedbackGithubIssue.id })
     .from(githubIssueLink)
     .leftJoin(feedbackGithubIssue, eq(feedbackGithubIssue.feedbackId, githubIssueLink.feedbackId))
     .where(eq(githubIssueLink.githubIntegrationId, integrationId))
-  return rows.some((row) => !row.moved)
+  return rows.some((row) => !row.moved && !unmovable.has(row.feedbackId))
 }
 
 /** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
@@ -107,7 +109,7 @@ export async function migrateLegacyGithubIntegration(
     missing = 0
   ) => ({ projectId, repository: fullName, status, reason, linked, missing }) satisfies LegacyMigrationResult
   // Already moved: only old links written after the move (a request that was in flight) still need moving.
-  if (previous?.status === 'migrated' && !(await hasUnmovedLinks(integration.id))) {
+  if (previous?.status === 'migrated' && !(await hasUnmovedLinks(integration.id, previous))) {
     return result('migrated', null, previous.linked, previous.missing)
   }
 
@@ -127,9 +129,9 @@ export async function migrateLegacyGithubIntegration(
   }
 
   // 1. The repository among those the workspace's installations reach.
-  let listed: Awaited<ReturnType<typeof listWorkspaceRepositories>>
+  let repo: Awaited<ReturnType<typeof findWorkspaceRepository>>
   try {
-    listed = await listWorkspaceRepositories(config, found.project.organizationId)
+    repo = await findWorkspaceRepository(config, found.project.organizationId, { fullName })
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     await recordAttempt(integration.id, {
@@ -141,7 +143,6 @@ export async function migrateLegacyGithubIntegration(
     })
     return result('not_migrated', 'github_unavailable')
   }
-  const repo = listed.find((item) => item.fullName.toLowerCase() === fullName.toLowerCase())
   if (!repo) {
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
@@ -162,26 +163,33 @@ export async function migrateLegacyGithubIntegration(
     })
     .from(githubIssueLink)
     .where(eq(githubIssueLink.githubIntegrationId, integration.id))
-  const auth = await installationAuth(config, repo.installation.id, repo.repoId)
-  const read: CallContext = { config, auth: auth.auth, quotaKey: repo.installation.id }
   const issues: { feedbackId: string; issue: GithubIssuePayload }[] = []
   let missing = 0
+  const unmoved: string[] = []
   try {
+    // The token mint too: GitHub refusing it is GitHub being unavailable for this run, reported like a failed read.
+    const auth = await installationAuth(config, repo.installation.id, repo.repoId)
+    const read: CallContext = { config, auth: auth.auth, quotaKey: repo.installation.id }
     for (const link of links) {
       // The old integration kept its links when its repository was changed: only a link whose stored URL names this
       // repository and number is the same issue. Others are reported, never bound to an issue that happens to share
       // the number here.
       if (!linkNamesIssue(link.issueUrl, repo.fullName, link.issueNumber)) {
         missing++
+        unmoved.push(link.feedbackId)
         continue
       }
       try {
         const issue = await getIssue(read, repo.repoId, link.issueNumber)
         if (issue && !issue.pull_request) issues.push({ feedbackId: link.feedbackId, issue })
-        else missing++
+        else {
+          missing++
+          unmoved.push(link.feedbackId)
+        }
       } catch (error) {
         if (error instanceof GithubApiError && (error.status === 404 || error.status === 410 || error.status === 301)) {
           missing++
+          unmoved.push(link.feedbackId)
         } else throw error
       }
     }
@@ -337,6 +345,18 @@ export async function migrateLegacyGithubIntegration(
           .onConflictDoNothing()
           .returning({ id: feedbackGithubIssue.id })
         linked += inserted.length
+        // Not written: unless the post was filed on the App meanwhile, its issue is linked to another post already
+        // (one post per issue). Reported, never dropped silently; the old link stays.
+        if (!inserted.length) {
+          const [own] = await tx
+            .select({ id: feedbackGithubIssue.id })
+            .from(feedbackGithubIssue)
+            .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
+          if (!own) {
+            missing++
+            unmoved.push(feedbackId)
+          }
+        }
         // Already closed on GitHub: its post is completed now (as a close delivery would), without announcements
         // (it is history).
         if (inserted.length && issue.state === 'closed') {
@@ -351,6 +371,7 @@ export async function migrateLegacyGithubIntegration(
       reason: null,
       linked: linked + (wasMigrated ? (previous?.linked ?? 0) : 0),
       missing,
+      unmoved,
       connectionId: connection!.id,
     }
     await tx

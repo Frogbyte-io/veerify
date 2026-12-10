@@ -36,9 +36,9 @@
  *       401: { description: "Not authenticated" }
  *       403: { description: "Caller is not a project admin" }
  *       404: { description: "Project not found in the active workspace" }
- *       409: { description: "Repository already connected to another project" }
+ *       409: { description: "Repository already connected to another project, or the project moved to the GitHub app" }
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { githubIntegration } from '~/server/database/schema/feedback'
@@ -46,6 +46,7 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 import { requireProjectCategoryAccess } from '~/server/utils/project-categories'
 import { validateBody } from '~/server/utils/validation'
 import { registerGitHubWebhook, deleteGitHubWebhook } from '~/server/utils/github'
+import { movedToApp, notMovedToApp } from '~/server/utils/github-integration'
 
 const updateGithubIntegrationSchema = z.object({
   repoFullName: z
@@ -72,9 +73,7 @@ export default defineEventHandler(async (event) => {
     .limit(1)
 
   // Moved to the GitHub App (07C2): the old integration is no longer changed (its token is gone for good).
-  const movedToApp = (row: typeof existing) =>
-    (row?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
-  if (existing && movedToApp(existing)) {
+  if (existing && movedToApp(existing.settings)) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',
@@ -141,14 +140,14 @@ export default defineEventHandler(async (event) => {
         updatedAt: now,
       })
       // Only while it has not moved meanwhile (the move clears the token under the row lock; this write waits for it).
-      .where(
-        and(
-          eq(githubIntegration.id, existing.id),
-          sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
-        )
-      )
+      .where(and(eq(githubIntegration.id, existing.id), notMovedToApp()))
       .returning()
     if (!updated) {
+      // The move to the App won the race after the check above: the webhook this request registered is removed again
+      // (best effort), so a stale reconnect leaves nothing behind on GitHub.
+      if (webhookFields && tokenForWebhook) {
+        await deleteGitHubWebhook(owner, repo, webhookFields.webhookId, tokenForWebhook).catch(() => {})
+      }
       throw createError({
         statusCode: 409,
         statusMessage: 'Conflict',

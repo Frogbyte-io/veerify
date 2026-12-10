@@ -9,12 +9,15 @@ import {
   feedbackGithubSettings,
   githubInstallation,
   githubRepoConnection,
+  githubWebhookDelivery,
 } from '../../server/database/schema/github'
 import { task } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
 import { legacyReport, migrateLegacyGithubIntegration } from '../../server/services/github/legacy-migration'
 import { resetQuotas } from '../../server/services/github/quota'
+import { forgetInstallationTokens } from '../../server/services/github/tokens'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
 import { taskFixture } from './task-fixtures'
@@ -135,7 +138,29 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const b = await post(fx.proj.id, fx.productIds.proj, 'Closed one')
     const c = await post(fx.proj.id, fx.productIds.proj, 'Gone one')
     const d = await post(fx.proj.id, fx.productIds.proj, 'Other repository')
+    // An issue another post is linked to on the App already: one post per issue, so this old link cannot move.
+    const taken = github.addIssue(web, { title: 'Taken' })
+    const e = await post(fx.proj.id, fx.productIds.proj, 'Issue taken')
+    const holder = await post(fx.proj.id, fx.productIds.proj, 'Holder')
+    await db.insert(feedbackGithubIssue).values({
+      id: randomUUID(),
+      feedbackId: holder.id,
+      installationRowId: rowId,
+      repoId: repoIds.web,
+      repoFullName: 'acme/web',
+      issueNumber: taken.number,
+      issueId: taken.id,
+      issueNodeId: taken.node_id,
+      state: 'linked',
+    })
     await db.insert(githubIssueLink).values([
+      {
+        id: randomUUID(),
+        feedbackId: e.id,
+        githubIntegrationId: integration.proj,
+        issueNumber: taken.number,
+        issueUrl: `https://github.com/acme/web/issues/${taken.number}`,
+      },
       {
         id: randomUUID(),
         feedbackId: a.id,
@@ -169,7 +194,7 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const tasksBefore = await db.select({ id: task.id }).from(task).where(eq(task.projectId, fx.proj.id))
 
     const result = await migrateLegacyGithubIntegration(config, fx.proj.id)
-    expect(result).toMatchObject({ status: 'migrated', linked: 2, missing: 2, repository: 'acme/web' })
+    expect(result).toMatchObject({ status: 'migrated', linked: 2, missing: 3, repository: 'acme/web' })
 
     const [connection] = await db
       .select()
@@ -193,6 +218,7 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     expect(bAfter!.status).toBe('completed')
     expect(byPost.has(c.id)).toBe(false)
     expect(byPost.has(d.id)).toBe(false)
+    expect(await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, e.id))).toHaveLength(0)
     expect(await integrationRow(integration.proj)).toMatchObject({
       accessToken: null,
       autoCreateIssues: false,
@@ -204,9 +230,11 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     // Only reads, with the installation token.
     expect(github.writes()).toHaveLength(0)
 
-    // Running again changes nothing (links that could not move are looked at again, never invented).
+    // Running again changes nothing, and the links that could not move are not read again.
+    const readsBefore = github.apiCalls().length
     const again = await migrateLegacyGithubIntegration(config, fx.proj.id)
-    expect(again).toMatchObject({ status: 'migrated', linked: 2, missing: 2 })
+    expect(again).toMatchObject({ status: 'migrated', linked: 2, missing: 3 })
+    expect(github.apiCalls()).toHaveLength(readsBefore)
     expect(
       await db
         .select()
@@ -215,8 +243,16 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     ).toHaveLength(2)
     expect(github.writes()).toHaveLength(0)
 
-    // After the cutover an admin turns filing off, then disconnects the repository: a later run (the missing link keeps
-    // it looking unfinished) changes neither.
+    // After the cutover an admin turns filing off, then disconnects the repository: a later run (an old link written
+    // after the move makes it look unfinished) changes neither.
+    const late = await post(fx.proj.id, fx.productIds.proj, 'Late one')
+    await db.insert(githubIssueLink).values({
+      id: randomUUID(),
+      feedbackId: late.id,
+      githubIntegrationId: integration.proj,
+      issueNumber: 9_998,
+      issueUrl: 'https://github.com/acme/web/issues/9998',
+    })
     await db
       .update(feedbackGithubSettings)
       .set({ mode: 'off', autoCreate: false })
@@ -229,6 +265,14 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
       .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
     expect(kept).toMatchObject({ mode: 'off', autoCreate: false })
     await db.delete(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
+    const later = await post(fx.proj.id, fx.productIds.proj, 'Later one')
+    await db.insert(githubIssueLink).values({
+      id: randomUUID(),
+      feedbackId: later.id,
+      githubIntegrationId: integration.proj,
+      issueNumber: 9_997,
+      issueUrl: 'https://github.com/acme/web/issues/9997',
+    })
     const fourth = await migrateLegacyGithubIntegration(config, fx.proj.id)
     expect(fourth).toMatchObject({ status: 'migrated' })
     expect(
@@ -315,5 +359,96 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     )
     expect((await legacyReport(fx.otherOrgId))[0]).toMatchObject({ status: 'not_migrated', reason: 'no_installation' })
     expect(await migrateLegacyGithubIntegration(config, `no-such-${randomUUID()}`)).toBeNull()
+  })
+  describe('Cubic review fixes', () => {
+    async function legacyProject(repo: string) {
+      const [row] = await db
+        .insert(project)
+        .values({
+          id: `gh_legacy_extra_${randomUUID()}`,
+          organizationId: fx.orgId,
+          name: 'Extra',
+          slug: `extra-${randomUUID()}`,
+        })
+        .returning()
+      const legacyId = randomUUID()
+      await db.insert(githubIntegration).values({
+        id: legacyId,
+        projectId: row!.id,
+        owner: 'acme',
+        repo,
+        accessToken: 'extra-token',
+        autoCreateIssues: false,
+        syncEnabled: true,
+      })
+      return { projectId: row!.id, legacyId }
+    }
+
+    it('a repository the listing left out (past its cap) is looked up directly', async () => {
+      const found = await legacyProject('web')
+      const gone = await legacyProject('nowhere')
+      try {
+        github.options.omitRepositoryList = true
+        await expect(migrateLegacyGithubIntegration(config, found.projectId)).resolves.toMatchObject({
+          status: 'migrated',
+        })
+        await expect(migrateLegacyGithubIntegration(config, gone.projectId)).resolves.toMatchObject({
+          status: 'not_migrated',
+          reason: 'repo_not_reachable',
+        })
+        expect(github.apiCalls().some((call) => call.method === 'GET' && call.path === '/repos/acme/web')).toBe(true)
+      } finally {
+        await db.delete(project).where(inArray(project.id, [found.projectId, gone.projectId]))
+      }
+    })
+
+    it('repositories added to an installation move the workspace once the delivery committed', async () => {
+      const proj = await legacyProject('web')
+      const deliveryId = randomUUID()
+      try {
+        await expect(
+          handleWebhookDelivery({
+            deliveryId,
+            event: 'installation_repositories',
+            payload: {
+              action: 'added',
+              installation: { id: installationId, repository_selection: 'all' },
+              repositories_added: [{ id: repoIds.web, full_name: 'acme/web' }],
+            },
+          })
+        ).resolves.toBe('processed')
+        await vi.waitFor(
+          async () => {
+            const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, proj.legacyId))
+            expect(row!.settings).toMatchObject({ appMigration: { status: 'migrated' } })
+          },
+          { timeout: 5_000 }
+        )
+      } finally {
+        await db.delete(githubWebhookDelivery).where(eq(githubWebhookDelivery.deliveryId, deliveryId))
+        await db.delete(project).where(eq(project.id, proj.projectId))
+      }
+    })
+
+    it('GitHub refusing the repository token is reported as GitHub unavailable', async () => {
+      const proj = await legacyProject('web')
+      try {
+        forgetInstallationTokens(rowId)
+        github.failNext(
+          (call) =>
+            call.method === 'POST' && call.path.endsWith('/access_tokens') && Boolean(call.body?.repository_ids),
+          500
+        )
+        await expect(migrateLegacyGithubIntegration(config, proj.projectId)).resolves.toMatchObject({
+          status: 'not_migrated',
+          reason: 'github_unavailable',
+        })
+        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, proj.legacyId))
+        expect(row!.settings).toMatchObject({ appMigration: { status: 'not_migrated', reason: 'github_unavailable' } })
+        expect(row!.accessToken).toBe('extra-token')
+      } finally {
+        await db.delete(project).where(eq(project.id, proj.projectId))
+      }
+    })
   })
 })

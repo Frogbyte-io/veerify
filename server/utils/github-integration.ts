@@ -28,15 +28,23 @@ export async function persistGithubIntegrationAccessToken(
       updatedAt,
     })
     // Never on a project that moved to the GitHub App (07C2): its token is gone for good.
-    .where(
-      and(
-        eq(githubIntegration.projectId, projectId),
-        sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
-      )
-    )
+    .where(and(eq(githubIntegration.projectId, projectId), notMovedToApp()))
     .returning({ id: githubIntegration.id })
 
   return updated.length > 0
+}
+
+/**
+ * SQL condition: the old integration row has not moved to the GitHub App (07C2). Every write that could bring the old
+ * integration back (its token, its settings, a late attempt report) is guarded by it.
+ */
+export function notMovedToApp() {
+  return sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
+}
+
+/** Whether an old integration row (its `settings`) moved to the GitHub App (07C2). */
+export function movedToApp(settings: unknown): boolean {
+  return (settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
 }
 
 /**

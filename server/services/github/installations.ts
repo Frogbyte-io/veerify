@@ -178,10 +178,6 @@ export function confirmPendingInstall(
 }
 
 /**
- * The final confirmation of a verified candidate: links it, re-reading the installation with the App JWT (it must
- * still be the verified account) and re-checking the workspace admin under a lock.
- */
-/**
  * Links the installation; once it is linked, projects of the workspace still on the old GitHub integration move to the
  * App in the background (07C2, `legacy-migration.ts`).
  */
@@ -197,6 +193,10 @@ async function linkAndMigrate(
   return outcome
 }
 
+/**
+ * The final confirmation of a verified candidate: links it, re-reading the installation with the App JWT (it must
+ * still be the verified account) and re-checking the workspace admin under a lock.
+ */
 export async function finishVerifiedInstall(
   config: GithubAppConfig,
   state: InstallState | null,

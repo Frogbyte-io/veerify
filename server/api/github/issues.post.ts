@@ -111,7 +111,7 @@ import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
 import { claimFeedbackFiling, feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
-import { isSameLegacyConnection } from '~/server/utils/github-integration'
+import { isSameLegacyConnection, movedToApp } from '~/server/utils/github-integration'
 
 const createGitHubIssueSchema = z.object({
   feedbackId: z.string().min(1, 'Feedback ID is required'),
@@ -207,9 +207,11 @@ export default defineEventHandler(async (event) => {
     ].join('\n')
 
   // The post is reserved before GitHub is written to (07C2): the per-post claim App filing takes, and the old row
-  // `for share`, which the move to the App locks `for update`. The issue and its link are written in this transaction,
-  // so neither an App filing nor a move can slip in between. (A rare, admin-triggered action holding one connection
-  // while GitHub answers.)
+  // `for share`, which the move to the App locks `for update`. Both are held from before the POST until the link is
+  // committed, so neither an App filing nor a move can slip in between. (A rare, admin-triggered action holding one
+  // connection while GitHub answers.) The issue itself is not part of the transaction: if the link write fails after
+  // GitHub created it, the issue stays unlinked on GitHub, as with the old integration before 07C2; 07D removes this
+  // route.
   const created = await db.transaction(async (tx) => {
     await claimFeedbackFiling(tx, selectedFeedback.id)
     const [active] = await tx
@@ -229,8 +231,7 @@ export default defineEventHandler(async (event) => {
         ),
       })
     }
-    const moved =
-      (active?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
+    const moved = movedToApp(active?.settings)
     if (!active?.accessToken || moved || (await feedbackHasAppIssue(selectedFeedback.id, project.id, tx))) {
       return null
     }

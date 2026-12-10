@@ -315,6 +315,12 @@ export async function handleWebhookDelivery(input: {
       // are read again right away.
       if (input.event === 'installation_repositories' && action === 'added') {
         await queueLinkReads(tx, row.id, repositoryIds(input.payload.repositories_added))
+        // Projects of the workspace still on the old integration may move to the App now (07C2), once this commits.
+        const organizationId = row.organizationId
+        after.push(async () => {
+          const config = readGithubAppConfig()
+          if (config) migrateWorkspaceLegacyLater(config, organizationId)
+        })
       } else if (input.event === 'installation' && action === 'unsuspend') {
         await queueLinkReads(tx, row.id)
       }
@@ -325,18 +331,6 @@ export async function handleWebhookDelivery(input: {
   if (forget === null) return 'duplicate'
   // Reads and pushes it queued run now (the minute job otherwise).
   kickSyncOps()
-  // Repositories added to an installation: projects still on the old integration may move to the App now (07C2).
-  if (input.event === 'installation_repositories' && input.payload.action === 'added') {
-    const config = readGithubAppConfig()
-    const installationId = Number((input.payload.installation as { id?: unknown } | undefined)?.id)
-    const [linked] = Number.isSafeInteger(installationId)
-      ? await db
-          .select({ organizationId: githubInstallation.organizationId })
-          .from(githubInstallation)
-          .where(eq(githubInstallation.installationId, installationId))
-      : []
-    if (config && linked) migrateWorkspaceLegacyLater(config, linked.organizationId)
-  }
   if (forget) forgetInstallationTokens(forget)
   for (const effect of after) await effect()
   return 'processed'

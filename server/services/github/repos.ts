@@ -84,14 +84,19 @@ interface ListedRepository {
   installation: GithubInstallationRow
 }
 
-/** Every repository the workspace's active installations can access, read from GitHub with each one's token. */
-export async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+/**
+ * Every repository the workspace's active installations can access, read from GitHub with each one's token. The
+ * listing stops after 1,000 repositories per installation; `incomplete` names the installations whose listing was cut
+ * short (or came without its list).
+ */
+async function listWorkspaceRepositoriesOf(config: GithubAppConfig, organizationId: string) {
   const installations = await db
     .select()
     .from(githubInstallation)
     .where(eq(githubInstallation.organizationId, organizationId))
     .orderBy(asc(githubInstallation.createdAt), asc(githubInstallation.id))
   const listed: ListedRepository[] = []
+  const incomplete: GithubInstallationRow[] = []
   for (const installation of installations) {
     if (installation.suspendedAt) continue
     const token = await installationToken(config, installation.id)
@@ -103,7 +108,11 @@ export async function listWorkspaceRepositories(config: GithubAppConfig, organiz
         auth: { kind: 'installation', token },
         query: { per_page: PER_PAGE, page },
       })
-      const repositories = data?.repositories ?? []
+      if (!Array.isArray(data?.repositories)) {
+        incomplete.push(installation)
+        break
+      }
+      const repositories = data.repositories
       for (const repo of repositories) {
         if (!Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string') continue
         listed.push({
@@ -116,9 +125,67 @@ export async function listWorkspaceRepositories(config: GithubAppConfig, organiz
         })
       }
       if (repositories.length < PER_PAGE) break
+      if (page === MAX_PAGES) incomplete.push(installation)
     }
   }
-  return listed
+  return { listed, incomplete }
+}
+
+/** Every repository the workspace's active installations can access (at most 1,000 per installation). */
+async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+  return (await listWorkspaceRepositoriesOf(config, organizationId)).listed
+}
+
+/**
+ * One repository (by id, or by `owner/repo`) among those the workspace's installations reach. When an installation's
+ * listing was cut short, that installation is asked for the repository directly, so a repository past the listing cap
+ * is not taken for unreachable.
+ */
+export async function findWorkspaceRepository(
+  config: GithubAppConfig,
+  organizationId: string,
+  target: { repoId: number } | { fullName: string }
+): Promise<ListedRepository | null> {
+  const matches = (repo: { id?: number; repoId?: number; full_name?: string; fullName?: string }) =>
+    'repoId' in target
+      ? (repo.repoId ?? repo.id) === target.repoId
+      : (repo.fullName ?? repo.full_name ?? '').toLowerCase() === target.fullName.toLowerCase()
+  const { listed, incomplete } = await listWorkspaceRepositoriesOf(config, organizationId)
+  const found = listed.find((item) => matches(item))
+  if (found || !incomplete.length) return found ?? null
+  let path: string
+  if ('repoId' in target) path = `/repositories/${target.repoId}`
+  else {
+    const [owner, name] = target.fullName.split('/')
+    if (!owner || !name) return null
+    path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  }
+  for (const installation of incomplete) {
+    const token = await installationToken(config, installation.id)
+    let repo: { id: number; full_name: string; private?: boolean; visibility?: string } | null
+    try {
+      const { data } = await githubRequest<{ id: number; full_name: string; private?: boolean; visibility?: string }>(
+        config,
+        { path, auth: { kind: 'installation', token } }
+      )
+      repo = data ?? null
+    } catch (error) {
+      // Not one this installation can reach (or renamed: the old row names the repository as it was).
+      if (error instanceof GithubApiError && !error.rateLimited && [301, 403, 404].includes(error.status)) {
+        continue
+      }
+      throw error
+    }
+    if (!repo || !Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string' || !matches(repo)) continue
+    return {
+      repoId: repo.id,
+      fullName: repo.full_name,
+      private: Boolean(repo.private),
+      visibility: visibilityOf(repo) ?? 'private',
+      installation,
+    }
+  }
+  return null
 }
 
 /** No project (the workspace's hidden project, Stage 11) has no repositories: its tasks move to a project first. */
@@ -315,7 +382,7 @@ interface ConnectInput {
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
-  // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
+  // findWorkspaceRepository loads first). A webhook changing access since then (a removal committing between the
   // listing and the lock) bumps it: list again once, then give up with a retryable 409.
   for (let attempt = 1; ; attempt++) {
     try {
@@ -331,8 +398,9 @@ export async function connectRepository(config: GithubAppConfig, input: ConnectI
 
 async function connectListedRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   requireGithubConnectableProject(input.project)
-  const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
-  const repo = listed.find((item) => item.repoId === input.repoId)
+  const repo = await fromGithub(() =>
+    findWorkspaceRepository(config, input.project.organizationId, { repoId: input.repoId })
+  )
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
