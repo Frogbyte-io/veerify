@@ -344,6 +344,10 @@ integration (`github_integration`, Feedback settings → GitHub) is read-only si
   delivery's transaction. The old integration (`github_integration`) is read-only: it keeps syncing the issues it
   linked, but its filing, PUT, connect and OAuth return answer 410 / save nothing and nothing creates issues through
   it. Moving off it: `legacy-migration.ts` (report on the old row's `settings.appMigration`).
+- Linking a GitHub account later (`recordGithubIdentity` → `link-catchup.ts`) drops the person's id from the merge base
+  of tasks that do not have them and queues quiet reads (they are added, not notified) and pushes (Veerify-only
+  assignments go to GitHub). Without it the next sync would unassign them on GitHub. `/tasks` asks people without
+  GitHub to connect it (`TaskGithubConnectBanner`, `GET /api/tasks/github-account`).
 - Label mapping (08B, `labels.ts`, `github_label_mapping`; Repository settings → Labels, `TaskGithubLabelMapping.vue`):
   one GitHub label per Tasks label per connection, stored by GitHub id and node id; `type:*`, `priority:*` and routing
   labels are reserved. Mapped labels merge as sets (`mergeLabels`), both ways on two-way repositories (one-way ones send

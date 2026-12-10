@@ -177,6 +177,30 @@ test('repository settings: one-way warns what is not sent back, and the defaults
   await expect(row.getByTestId('task-github-repo-summary')).toHaveText('Two-way · no automatic import')
 })
 
+test('the Tasks page asks someone without GitHub to connect it, until they dismiss it', async ({ page }) => {
+  await setup(page)
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  const banner = page.getByTestId('tasks-github-connect')
+  await expect(banner).toContainText('Connect GitHub to see your GitHub assignments in My tasks', {
+    timeout: 30_000,
+  })
+  await expect(banner.getByTestId('tasks-github-connect-scope')).toHaveText(
+    'Covers issues in the 1 GitHub repository connected to your Veerify projects.'
+  )
+  await banner.getByTestId('tasks-github-connect-help').click()
+  await expect(page.getByTestId('tasks-github-connect-help-content')).toContainText(
+    'Issues in other repositories are not included.'
+  )
+  await page.keyboard.press('Escape')
+  await expect(banner.getByTestId('tasks-github-connect-button')).toBeEnabled()
+  await shot(page, 'tasks-github-connect')
+  await banner.getByTestId('tasks-github-connect-dismiss').click()
+  await expect(banner).toHaveCount(0)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-page')).toBeVisible()
+  await expect(page.getByTestId('tasks-github-connect')).toHaveCount(0)
+})
+
 test('pick and import: filter Unassigned, import two issues, they land in Backlog and leave the list', async ({
   page,
 }) => {

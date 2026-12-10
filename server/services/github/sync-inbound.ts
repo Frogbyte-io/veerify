@@ -144,6 +144,8 @@ export interface DeliveryContext {
    * history and notify nobody.
    */
   readingComments?: boolean
+  /** Veerify users this read adds as assignees without notifying them (the catch-up after linking GitHub). */
+  quietAssigneeIds?: string[]
   /**
    * For a read: the issue state the link had applied when the read was sent to GitHub. When a delivery applied
    * something else meanwhile (even with the same `updated_at`), the read may be older than it: it is not applied and
@@ -1323,7 +1325,10 @@ async function applyIssueState(
     : []
   ctx.after.push(async () => {
     if (changedTask) await publishTasksChanged(space)
-    if (added.length) await notifyTaskAssigned({ task: ref, projectId, assigneeIds: added, actor: notifyAs })
+    const notifyAdded = added.filter((id) => !ctx.quietAssigneeIds?.includes(id))
+    if (notifyAdded.length) {
+      await notifyTaskAssigned({ task: ref, projectId, assigneeIds: notifyAdded, actor: notifyAs })
+    }
     if (mentioned.length) {
       await notifyTaskMentioned({
         task: ref,
