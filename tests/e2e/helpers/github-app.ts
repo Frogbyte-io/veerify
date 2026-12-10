@@ -119,6 +119,8 @@ export interface FakeIssueStore {
   writes: string[]
   /** GitHub's label ids (Stage 08B), by lowercase repository name and lowercase label name. */
   labelDefs: Map<string, Map<string, FakeLabelDef>>
+  /** Label lookups by node id answer 502 while set (GitHub cannot confirm mappings). */
+  failLabelNodes?: boolean
 }
 
 /** A repository label with GitHub's ids. */
@@ -181,6 +183,7 @@ export function issueOut(store: FakeIssueStore, repoName: string, issue: FakeGit
 function labelMutation(store: FakeIssueStore, body: any): { status: number; body: unknown } | null {
   const query = String(body?.query ?? '')
   if (query.includes('nodes(ids:') && query.includes('... on Label')) {
+    if (store.failLabelNodes) return { status: 502, body: { message: 'Server Error' } }
     // Labels by node id: `{ id, name }` while the repository still has the label, else null.
     const ids: string[] = body.variables?.ids ?? []
     const nodes = ids.map((id) => {

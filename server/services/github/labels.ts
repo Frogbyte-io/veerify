@@ -76,7 +76,7 @@ export interface MapAllResult {
   /** False when GitHub has more labels than Veerify lists (1,000): those were not looked at. */
   complete: boolean
   /** GitHub labels left unmapped, with why. */
-  skipped: { name: string; reason: 'label_mapped_elsewhere' | 'label_limit' | 'reserved' }[]
+  skipped: { name: string; reason: 'label_mapped_elsewhere' | 'label_limit' | 'reserved' | 'label_gone' }[]
 }
 
 function fail(statusCode: 400 | 404 | 409, code: string, message: string): never {
@@ -476,7 +476,7 @@ export async function setLabelMapping(
   })
   const check = result.taskLabelId
     ? await verifyMappings(config, proj, connection, [githubLabelId])
-    : { dropped: new Set<number>(), checked: true }
+    : { dropped: new Set<number>(), deleted: new Set<number>(), checked: true }
   if (!check.checked) {
     throw createError({
       statusCode: 502,
@@ -487,6 +487,7 @@ export async function setLabelMapping(
       ),
     })
   }
+  if (check.deleted.size) fail(404, ErrorCode.NOT_FOUND, 'GitHub label not found')
   if (check.dropped.size) {
     fail(400, LabelMappingErrorCode.LABEL_RESERVED, 'GitHub renamed this label into a reserved one meanwhile')
   }
@@ -544,12 +545,14 @@ async function verifyMappings(
   proj: { id: string; organizationId: string },
   connection: GithubRepoConnectionRow,
   ids?: number[]
-): Promise<{ dropped: Set<number>; checked: boolean }> {
+): Promise<{ dropped: Set<number>; deleted: Set<number>; checked: boolean }> {
   const dropped = new Set<number>()
+  /** Of `dropped`, those GitHub no longer has (the others were renamed into a reserved name). */
+  const deleted = new Set<number>()
   const rows = (await mappingsOfRows(db, connection.id)).filter(
     (row) => !row.verifiedAt && (!ids || ids.includes(row.githubLabelId))
   )
-  if (!rows.length) return { dropped, checked: true }
+  if (!rows.length) return { dropped, deleted, checked: true }
   let nodes: ({ id: string; name: string } | null)[]
   try {
     const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
@@ -561,7 +564,7 @@ async function verifyMappings(
     )
   } catch {
     // GitHub could not confirm: the mappings stay inert (not deleted) until a later check confirms them.
-    return { dropped, checked: false }
+    return { dropped, deleted, checked: false }
   }
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, proj.organizationId, [connection.repoId])
@@ -579,8 +582,11 @@ async function verifyMappings(
       )
       if (!node || reservedReason(node.name, routing)) {
         // Deleted on GitHub, or renamed into a type, priority or routing label meanwhile: not mapped.
-        const deleted = await tx.delete(githubLabelMapping).where(same).returning({ id: githubLabelMapping.id })
-        if (deleted.length) dropped.add(row.githubLabelId)
+        const removed = await tx.delete(githubLabelMapping).where(same).returning({ id: githubLabelMapping.id })
+        if (removed.length) {
+          dropped.add(row.githubLabelId)
+          if (!node) deleted.add(row.githubLabelId)
+        }
       } else {
         const updated = await tx
           .update(githubLabelMapping)
@@ -591,10 +597,11 @@ async function verifyMappings(
       }
     }
     if (dropped.size) await afterMappingChange(tx, connection, [...dropped], { read: false })
-    // Now the mappings work: each linked issue is read and ends with the labels of both sides.
+    // Now the mappings work: each linked issue is read and ends with the labels of both sides (a mapped GitHub label a
+    // task has no room for, past its 20-label cap, stays on GitHub only).
     if (verified.length) await afterMappingChange(tx, connection, verified)
   })
-  return { dropped, checked: true }
+  return { dropped, deleted, checked: true }
 }
 
 function reservedMessage(reason: ReservedReason): string {
@@ -665,7 +672,7 @@ export async function mapAllByName(
     await afterMappingChange(tx, locked, changed, { read: false })
     return result
   })
-  const { dropped: reserved, checked } = await verifyMappings(config, proj, connection, mappedIds)
+  const { dropped: reserved, deleted, checked } = await verifyMappings(config, proj, connection, mappedIds)
   if (!checked) {
     throw createError({
       statusCode: 502,
@@ -679,7 +686,7 @@ export async function mapAllByName(
   if (reserved.size) {
     result.mapped -= reserved.size
     for (const label of listing.labels.filter((item) => reserved.has(item.id))) {
-      result.skipped.push({ name: label.name, reason: 'reserved' })
+      result.skipped.push({ name: label.name, reason: deleted.has(label.id) ? 'label_gone' : 'reserved' })
     }
   }
   return result

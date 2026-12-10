@@ -362,6 +362,35 @@ test('Map all by name counts the label cap; an unreadable repository shows its r
   }
 })
 
+test('a mapping GitHub has not confirmed shows it is waiting', async ({ page }) => {
+  test.slow()
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const created = await page.request.post(`/api/tasks/projects/${projectId}/labels`, { data: { name: 'Pending one' } })
+  expect(created.status(), await created.text()).toBe(201)
+  const triage = fakeLabel(store, repo.full_name, 'needs-triage')
+  const mappingId = randomUUID()
+  await db.insert(githubLabelMapping).values({
+    id: mappingId,
+    connectionId,
+    repoId: repo.id,
+    githubLabelId: triage.id,
+    githubLabelNodeId: triage.node_id,
+    githubLabelName: triage.name,
+    taskLabelId: (await created.json()).data.id,
+    verifiedAt: null,
+  })
+  store.failLabelNodes = true
+  try {
+    const { mapping } = await openLabelMapping(page)
+    await expect(
+      mapping.getByTestId(`task-github-label-${triage.id}`).getByTestId('task-github-label-pending')
+    ).toHaveText('Waiting for GitHub to confirm the label')
+  } finally {
+    store.failLabelNodes = false
+    await db.delete(githubLabelMapping).where(eq(githubLabelMapping.id, mappingId))
+  }
+})
+
 test('phone: the label mapping fits the dialog', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 390, height: 844 })
