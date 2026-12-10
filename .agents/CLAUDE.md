@@ -800,3 +800,16 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
 14. **Always use project access utilities** when implementing new endpoints that interact with projects or feedback. Never rely solely on `projectId` parameter presence.
 15. **Public vs Private projects** — Public projects accept anonymous feedback/votes. Private projects (and private products) require project access for all operations.
 16. **Always read `.agents/CLAUDE.md` first** — it is the authoritative source of project conventions. The root `CLAUDE.md` imports it via `@.agents/CLAUDE.md`.
+17. **Claim an issue before you build it.** Several agent threads often work through the same issue list at once, all as
+    the same GitHub user, so an issue's assignee says nothing. Before you start any issue or plan stage, even one your
+    brief names (two briefs can name the same one):
+    - Check that nobody has started it. Run `gh issue view <n> --comments` and look for a claim comment.
+      `gh pr list --state open --search "<n>"` and `git ls-remote origin | grep -i <stage or n>` must show no PR or
+      branch for it.
+    - If something is there, don't start. Pick another issue, or ask the user, saying which PR, branch or comment you
+      found.
+    - If it's free, claim it before writing code. Comment on the issue:
+      `Started by an agent on branch <branch> (<UTC time>). Don't start this in parallel.`
+      Push the branch and open a **draft** PR that says `Closes #<n>` as soon as the first commit exists.
+    - Re-run the check just before you open the real PR. If someone else got there first, stop and tell the user.
+      Don't open a second PR for the same issue.
