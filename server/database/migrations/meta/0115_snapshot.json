@@ -1,5 +1,5 @@
 {
-  "id": "28cc68f4-fc1f-4b99-8228-05b0039c11a4",
+  "id": "d34d750e-5889-473b-9904-ea6b219f5e96",
   "prevId": "b260fe22-9ef6-4e7e-a8c3-e05ee641dd35",
   "version": "7",
   "dialect": "postgresql",
@@ -10267,12 +10267,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "undo_state": {
-          "name": "undo_state",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_error": {
           "name": "last_error",
           "type": "text",
@@ -19878,6 +19872,210 @@
       },
       "isRLSEnabled": false
     },
+    "public.github_label_mapping": {
+      "name": "github_label_mapping",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "connection_id": {
+          "name": "connection_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "repo_id": {
+          "name": "repo_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "github_label_id": {
+          "name": "github_label_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "github_label_node_id": {
+          "name": "github_label_node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "github_label_name": {
+          "name": "github_label_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_label_id": {
+          "name": "task_label_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suspended_at": {
+          "name": "suspended_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "github_label_mapping_github_label_idx": {
+          "name": "github_label_mapping_github_label_idx",
+          "columns": [
+            {
+              "expression": "connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "github_label_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "github_label_mapping_task_label_idx": {
+          "name": "github_label_mapping_task_label_idx",
+          "columns": [
+            {
+              "expression": "connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "task_label_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "github_label_mapping_repo_label_idx": {
+          "name": "github_label_mapping_repo_label_idx",
+          "columns": [
+            {
+              "expression": "repo_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "github_label_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "github_label_mapping_label_idx": {
+          "name": "github_label_mapping_label_idx",
+          "columns": [
+            {
+              "expression": "task_label_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "github_label_mapping_connection_id_github_repo_connection_id_fk": {
+          "name": "github_label_mapping_connection_id_github_repo_connection_id_fk",
+          "tableFrom": "github_label_mapping",
+          "tableTo": "github_repo_connection",
+          "columnsFrom": [
+            "connection_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "github_label_mapping_task_label_id_task_label_id_fk": {
+          "name": "github_label_mapping_task_label_id_task_label_id_fk",
+          "tableFrom": "github_label_mapping",
+          "tableTo": "task_label",
+          "columnsFrom": [
+            "task_label_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "github_label_mapping_created_by_user_id_user_id_fk": {
+          "name": "github_label_mapping_created_by_user_id_user_id_fk",
+          "tableFrom": "github_label_mapping",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.github_repo_connection": {
       "name": "github_repo_connection",
       "schema": "",
@@ -20384,7 +20582,7 @@
       "checkConstraints": {
         "github_sync_op_kind_check": {
           "name": "github_sync_op_kind_check",
-          "value": "\"github_sync_op\".\"kind\" in ('issue_create','issue_push','issue_close','comment_push','comment_delete','issue_read','comments_read','feedback_issue','repo_read')"
+          "value": "\"github_sync_op\".\"kind\" in ('issue_create','issue_push','issue_close','issue_labels','comment_push','comment_delete','issue_read','comments_read','feedback_issue','repo_read')"
         }
       },
       "isRLSEnabled": false
@@ -20690,6 +20888,13 @@
           "notNull": true,
           "default": "'{}'::bigint[]"
         },
+        "snap_labels": {
+          "name": "snap_labels",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::bigint[]"
+        },
         "snap_type_label": {
           "name": "snap_type_label",
           "type": "text",
@@ -20753,6 +20958,12 @@
         },
         "push_in_flight": {
           "name": "push_in_flight",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "labels_in_flight": {
+          "name": "labels_in_flight",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

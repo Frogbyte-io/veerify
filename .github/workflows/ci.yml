@@ -25,6 +25,13 @@ jobs:
 
       - run: yarn openapi:check
 
+      # Fails when this branch's migrations collide with main's (same number, older `when`, broken snapshot chain).
+      # On a pull request the checkout is the merge with main, so this checks the result of any conflict resolution.
+      - name: Check migrations against main
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          yarn db:check-migrations origin/main
+
       - run: yarn lint
 
       - run: yarn format:check

@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member } from '~/server/database/schema/auth'
+import { member, user } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  githubLabelMapping,
   feedbackGithubIssue,
   githubRepoConnection,
   taskGithubComment,
@@ -262,6 +263,9 @@ async function lockInstallation(
  * that decide it locked (`for share`) so a concurrent demotion waits for this write or is seen by it.
  */
 async function lockProjectAdmin(tx: Tx, projectId: string, userId: string, options: { allowTasksOff?: boolean } = {}) {
+  // The admin's user row first (key share), as `lockAccessSnapshot` does: an account deletion locks the user row and
+  // then cascades into the memberships, and these writes insert rows pointing at the user (`created_by_user_id`).
+  await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('key share')
   const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
   if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
   await tx
@@ -337,7 +341,7 @@ function defaultKey(row: { installationRowId: string; repoId: number }): string 
 }
 
 /** The connections that share `row`'s default: the same repository through the same installation. */
-function sameRepository(row: { installationRowId: string; repoId: number }) {
+export function sameRepository(row: { installationRowId: string; repoId: number }) {
   return and(
     eq(githubRepoConnection.installationRowId, row.installationRowId),
     eq(githubRepoConnection.repoId, row.repoId)
@@ -481,8 +485,35 @@ export function parseLabelFilter(value: unknown): string | null {
   return label
 }
 
+/**
+ * A routing label may not be a GitHub label mapped to a Tasks label on a connection of the same repository (Stage 08B):
+ * 409 `LABEL_MAPPED`. Call under the repository's lock (mapping writes take it too).
+ */
+async function assertRoutingLabelUnmapped(
+  tx: Tx,
+  connection: { repoId: number },
+  organizationId: string,
+  labelFilter: string
+): Promise<void> {
+  // Every connection of the repository in the workspace (any installation): routing labels are reserved there.
+  const [mapped] = await tx
+    .select({ id: githubLabelMapping.id })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubRepoConnection.repoId, connection.repoId),
+        eq(githubInstallation.organizationId, organizationId),
+        sql`lower(${githubLabelMapping.githubLabelName}) = ${labelFilter.trim().toLowerCase()}`
+      )
+    )
+    .limit(1)
+  if (mapped) fail(409, 'LABEL_MAPPED', 'This label is mapped to a Tasks label. Unmap it first.')
+}
+
 /** Loads a connection of the project, then runs `write` with its installation and the project admin locked. */
-async function withLockedConnection<T>(
+export async function withLockedConnection<T>(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
@@ -499,6 +530,9 @@ async function withLockedConnection<T>(
     // (`feedback-lock.ts`). Then the workspace repository's lock (a connection's repository never changes), then the
     // installation row, with the workspace and suspension checked under it. (A removed installation took its
     // connections with it: 409, and a reload shows them gone.)
+    // The acting admin's user row first (key share), before every other lock: an account deletion locks the user row
+    // and then clears or cascades rows this write locks (the installation's `linked_by_user_id`, memberships).
+    await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('key share')
     await lockFeedbackGithubProject(tx, proj.id)
     await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
@@ -539,6 +573,9 @@ export async function updateConnection(
   }
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
+    if (changes.labelFilter) {
+      await assertRoutingLabelUnmapped(tx, connection, proj.organizationId, changes.labelFilter)
+    }
     if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
       // A connection that cannot take issues must not displace a default that can.
       fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
@@ -576,6 +613,10 @@ export async function updateConnection(
       .returning()
     if (changes.syncDirection === 'both' && syncDirectionOf(connection) !== 'both') {
       await resumeTwoWay(tx, connection)
+    }
+    // Sharing just confirmed: label mappings waiting for GitHub (08B) are checked by the repository read.
+    if (!connectionSharesContent(connection) && connectionSharesContent(row)) {
+      await enqueueSyncOp(tx, { kind: 'repo_read', connectionId: connection.id })
     }
     const [repoDefault] = row.isDefault
       ? [row]

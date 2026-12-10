@@ -2,15 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-// Always the scratch database, never the shared dev or integration ones.
-// Prepare it once: PGDATABASE=veerify_backfill yarn db:migrate
-vi.hoisted(() => {
-  delete process.env.DATABASE_URL
-  process.env.PGHOST = 'localhost'
-  process.env.PGPORT = '5432'
-  process.env.PGUSER = 'veerify'
-  process.env.PGPASSWORD = 'veerifypassword'
-  process.env.PGDATABASE = 'veerify_backfill'
+// A scratch database of its own on the server the environment points at (only the name changes, #201).
+// Prepare it once: createdb veerify_backfill && PGDATABASE=veerify_backfill yarn db:migrate
+await vi.hoisted(async () => {
+  const { useScratchDatabase } = await import('./helpers/scratch-db')
+  useScratchDatabase('veerify_backfill')
   process.env.SUPPORT_SENDING_DOMAINS_ENABLED = 'true'
   process.env.SUPPORT_SENDING_DOMAIN_PROVIDER = 'fake'
 })
@@ -23,7 +19,11 @@ import { project, projectMember } from '../../server/database/schema/feedback'
 import { supportInbox, projectMailAddress, projectMailDomain } from '../../server/database/schema/support'
 import { FakeSendingDomainProvider } from '../../server/services/sending-domains/providers/fake'
 import { parseArgs, productionDatabaseReason, runBackfill } from '../../scripts/backfill-sending-domains'
+import { reportScratchSkip, scratchDatabaseProblem } from './helpers/scratch-db'
 /* eslint-enable import/first */
+
+const scratchProblem = await scratchDatabaseProblem('veerify_backfill')
+reportScratchSkip('backfill-sending-domains', scratchProblem)
 
 const run = randomUUID().slice(0, 8)
 const now = new Date('2026-10-22T12:00:00.000Z')
@@ -68,6 +68,7 @@ async function claimsFor(projectId: string) {
 }
 
 beforeAll(async () => {
+  if (scratchProblem) return
   expect(process.env.PGDATABASE).toBe('veerify_backfill')
   await db.insert(organization).values({ id: orgId, name: 'BF org', slug: `bf-${run}`, createdAt: now, updatedAt: now })
   // Mail limits count per workspace; every scenario here shares one, so lift the domain limit.
@@ -99,12 +100,13 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  if (scratchProblem) return
   await db.delete(project).where(inArray(project.id, Object.values(projects)))
   await db.delete(organization).where(eq(organization.id, orgId))
   await db.delete(user).where(inArray(user.id, [userA, userB]))
 })
 
-describe('backfill-sending-domains', () => {
+describe.skipIf(scratchProblem)('backfill-sending-domains', () => {
   it('adopts a domain used by a single project when it is active on the provider', async () => {
     const domain = fresh()
     await activeOnProvider(domain)

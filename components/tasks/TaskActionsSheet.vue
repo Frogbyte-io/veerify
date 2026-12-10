@@ -6,14 +6,15 @@
     >
       <div v-if="task" class="space-y-4 p-4" data-testid="task-actions-sheet">
         <SheetHeader class="p-0 text-left">
-          <SheetTitle class="truncate">
+          <SheetTitle class="truncate pr-6">
+            <span v-if="assignOnly">Assign </span>
             <span class="font-mono text-sm text-muted-foreground">{{ task.key }}</span>
             {{ task.title }}
           </SheetTitle>
           <SheetDescription>{{ projectLabel }}</SheetDescription>
         </SheetHeader>
 
-        <section class="space-y-2">
+        <section v-if="!assignOnly" class="space-y-2">
           <h3 class="text-xs font-medium text-muted-foreground">Status</h3>
           <div class="flex flex-wrap gap-1.5">
             <Button
@@ -29,7 +30,7 @@
           </div>
         </section>
 
-        <section class="space-y-2">
+        <section v-if="!assignOnly" class="space-y-2">
           <h3 class="text-xs font-medium text-muted-foreground">Priority</h3>
           <div class="flex flex-wrap gap-1.5">
             <Button
@@ -45,7 +46,7 @@
           </div>
         </section>
 
-        <section class="space-y-2">
+        <section v-if="!assignOnly" class="space-y-2">
           <h3 class="text-xs font-medium text-muted-foreground">Due date</h3>
           <div class="flex flex-wrap items-center gap-1.5">
             <Button
@@ -77,7 +78,7 @@
         </section>
 
         <section v-if="task.projectId" class="space-y-2">
-          <h3 class="text-xs font-medium text-muted-foreground">Assignees</h3>
+          <h3 v-if="!assignOnly" class="text-xs font-medium text-muted-foreground">Assignees</h3>
           <div v-if="peopleLoading" class="flex gap-1.5">
             <Skeleton v-for="n in 3" :key="n" class="h-7 w-20 rounded-full" />
           </div>
@@ -105,8 +106,11 @@
           </div>
         </section>
 
-        <section v-if="moveTargets.length" class="space-y-2">
+        <section v-if="moveTargets.length && (!assignOnly || !task.projectId)" class="space-y-2">
           <h3 class="text-xs font-medium text-muted-foreground">Move</h3>
+          <p v-if="assignOnly" class="text-sm text-muted-foreground" data-testid="task-actions-assign-personal">
+            Personal tasks have no assignees. Move it to a project to assign it.
+          </p>
           <div class="flex flex-wrap gap-1.5">
             <Button
               v-for="target in moveTargets"
@@ -126,6 +130,16 @@
             <NuxtLink :to="to" data-testid="task-actions-open" @click="$emit('close')">Open task</NuxtLink>
           </Button>
           <Button
+            v-if="assignOnly"
+            variant="outline"
+            size="sm"
+            data-testid="task-actions-more"
+            @click="expanded = true"
+          >
+            <Icon name="lucide:ellipsis" class="mr-2 h-4 w-4" />More actions
+          </Button>
+          <Button
+            v-else
             variant="outline"
             size="sm"
             class="text-destructive hover:text-destructive"
@@ -150,7 +164,9 @@ import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_STATUSES, TASK_STATUS_LABEL
 /**
  * Everything a row or card offers in one sheet: status, priority, due date (Today / Tomorrow / Next week / a date),
  * assignees (project tasks), moving between personal tasks and a project, and delete. Opened by a long press on
- * phones, and by "…" or a right-click elsewhere. It only emits; the page applies changes with Undo.
+ * phones, and by "…" or a right-click elsewhere. A swipe left or Assign opens it with `focus="assign"`: only the
+ * people (or, for a personal task, where to move it), with More actions for the rest. It only emits; the page applies
+ * changes with Undo.
  */
 export default {
   name: 'TaskActionsSheet',
@@ -161,6 +177,8 @@ export default {
     projects: { type: Array, default: () => [] },
     /** Route of the task page. */
     to: { type: [String, Object], default: '' },
+    /** `assign`: only the people (a swipe or Assign), with More actions for the rest; `all`: everything. */
+    focus: { type: String, default: 'all' },
   },
   emits: ['close', 'update', 'delete', 'transfer'],
   data() {
@@ -171,9 +189,14 @@ export default {
       peopleFor: '',
       peopleLoading: false,
       peopleError: '',
+      // More actions was pressed in the assign-only sheet.
+      expanded: false,
     }
   },
   computed: {
+    assignOnly() {
+      return this.focus === 'assign' && !this.expanded
+    },
     assigned() {
       return (this.task?.assignees || []).map((person) => person.id)
     },
@@ -197,7 +220,8 @@ export default {
   },
   watch: {
     task: {
-      handler(task) {
+      handler(task, previous) {
+        if (task?.id !== previous?.id) this.expanded = false
         if (task?.projectId) this.loadPeople()
       },
       immediate: true,

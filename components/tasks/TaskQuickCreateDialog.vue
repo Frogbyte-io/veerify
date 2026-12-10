@@ -345,6 +345,8 @@ export default {
     personalTitle: { type: String, default: '' },
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
+    /** Text the description starts with (the command palette's "Create task" from a search). */
+    initialDescription: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
     /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
@@ -369,7 +371,8 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
-      description: '',
+      // Mounted already open (a page opened with `?new=1`): the open watcher does not run, so start from the prop here.
+      description: this.open ? this.initialDescription.slice(0, 50_000) : '',
       // The workspace the choices were offered for when the dialog opened (No project is made there, never in one
       // another tab switched to meanwhile).
       openedWorkspaceId: '',
@@ -558,7 +561,7 @@ export default {
       this.destinationStale = false
       this.destination = this.projectId
       this.defaultsApplied = false
-      this.description = ''
+      this.description = this.initialDescription.slice(0, 50_000)
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
