@@ -128,36 +128,47 @@ export async function createLabel(
   actorUserId: string | null,
   input: { name: string; color?: string }
 ): Promise<TaskLabelDto> {
-  const name = nameOrFail(input.name)
-  const color = input.color ? colorOrFail(input.color) : defaultLabelColor(name)
   try {
-    const row = await db.transaction(async (tx) => {
-      await lockTaskSpaces(tx, [projectSpace(projectId)])
-      if (await nameInUse(tx, projectId, name)) nameTaken()
-      const [total] = await tx.select({ value: count() }).from(taskLabel).where(eq(taskLabel.projectId, projectId))
-      if (Number(total?.value ?? 0) >= LABELS_PER_PROJECT) {
-        fail(409, LabelErrorCode.LABEL_LIMIT, `A project can have up to ${LABELS_PER_PROJECT} labels`)
-      }
-      const now = new Date()
-      const [inserted] = await tx
-        .insert(taskLabel)
-        .values({
-          id: randomUUID(),
-          projectId,
-          name,
-          color,
-          createdByUserId: actorUserId,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-      return inserted!
-    })
+    const row = await db.transaction((tx) => createLabelIn(tx, projectId, actorUserId, input))
     return toDto(row, 0)
   } catch (error) {
     if (isUniqueViolation(error, 'task_label_project_name_idx')) nameTaken()
     throw error
   }
+}
+
+/**
+ * `createLabel` inside the caller's transaction (GitHub label mapping, 08B): takes the project's task lock, so call it
+ * where that lock may be taken (after repository, installation and issue locks).
+ */
+export async function createLabelIn(
+  tx: Tx,
+  projectId: string,
+  actorUserId: string | null,
+  input: { name: string; color?: string }
+): Promise<TaskLabelRow> {
+  const name = nameOrFail(input.name)
+  const color = input.color ? colorOrFail(input.color) : defaultLabelColor(name)
+  await lockTaskSpaces(tx, [projectSpace(projectId)])
+  if (await nameInUse(tx, projectId, name)) nameTaken()
+  const [total] = await tx.select({ value: count() }).from(taskLabel).where(eq(taskLabel.projectId, projectId))
+  if (Number(total?.value ?? 0) >= LABELS_PER_PROJECT) {
+    fail(409, LabelErrorCode.LABEL_LIMIT, `A project can have up to ${LABELS_PER_PROJECT} labels`)
+  }
+  const now = new Date()
+  const [inserted] = await tx
+    .insert(taskLabel)
+    .values({
+      id: randomUUID(),
+      projectId,
+      name,
+      color,
+      createdByUserId: actorUserId,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+  return inserted!
 }
 
 /** Renames and / or recolours a label (project admins; the route checks). Task activity is not written. */

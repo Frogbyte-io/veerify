@@ -785,6 +785,13 @@
       "when": 1796860768545,
       "tag": "0111_tiny_edwin_jarvis",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1796897367116,
+      "tag": "0112_fat_rhino",
+      "breakpoints": true
     }
   ]
 }

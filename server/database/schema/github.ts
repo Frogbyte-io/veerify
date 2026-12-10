@@ -14,7 +14,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { feedback, project } from './feedback'
-import { task, taskComment } from './tasks'
+import { task, taskComment, taskLabel } from './tasks'
 
 /**
  * The Veerify GitHub App (Stage 06, `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code lives in
@@ -193,6 +193,8 @@ export interface GithubIssueState {
   state: string
   stateReason: string | null
   labels: string[]
+  /** GitHub label ids (Stage 08B), so equal `updated_at` deliveries compare labels by id too. Absent on older rows. */
+  labelIds?: number[]
   assigneeIds: number[]
 }
 
@@ -243,6 +245,14 @@ export const taskGithubIssue = pgTable(
     snapStateReason: text('snap_state_reason'),
     /** GitHub user ids. */
     snapAssigneeIds: bigint('snap_assignee_ids', { mode: 'number' })
+      .array()
+      .notNull()
+      .default(sql`'{}'::bigint[]`),
+    /**
+     * GitHub label ids of mapped labels (`github_label_mapping`) both sides agreed on last (Stage 08B). Only ids mapped
+     * now take part in a merge; mapping or unmapping a label removes its id here, so the next merge ends in the union.
+     */
+    snapLabels: bigint('snap_labels', { mode: 'number' })
       .array()
       .notNull()
       .default(sql`'{}'::bigint[]`),
@@ -326,6 +336,50 @@ export const taskGithubIssue = pgTable(
 )
 
 export type TaskGithubIssueRow = typeof taskGithubIssue.$inferSelect
+
+/**
+ * A GitHub label of a connected repository mapped to a Tasks label of the connection's project (Stage 08B,
+ * `stage-08-labels.md`). One to one per connection. GitHub's id and node id survive renames; the name is what GitHub
+ * last told us (the `label` webhook and every listing refresh it). Deleting either side drops the mapping only.
+ */
+export const githubLabelMapping = pgTable(
+  'github_label_mapping',
+  {
+    id: text('id').primaryKey(),
+    connectionId: text('connection_id')
+      .notNull()
+      .references(() => githubRepoConnection.id, { onDelete: 'cascade' }),
+    /** The connection's repository, copied for the `label` webhook. */
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    githubLabelId: bigint('github_label_id', { mode: 'number' }).notNull(),
+    githubLabelNodeId: text('github_label_node_id').notNull(),
+    githubLabelName: text('github_label_name').notNull(),
+    taskLabelId: text('task_label_id')
+      .notNull()
+      .references(() => taskLabel.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    connectionLabelIdx: uniqueIndex('github_label_mapping_connection_label_idx').on(
+      table.connectionId,
+      table.githubLabelId
+    ),
+    connectionTaskLabelIdx: uniqueIndex('github_label_mapping_connection_task_label_idx').on(
+      table.connectionId,
+      table.taskLabelId
+    ),
+    repoLabelIdx: index('github_label_mapping_repo_label_idx').on(table.repoId, table.githubLabelId),
+    taskLabelIdx: index('github_label_mapping_task_label_idx').on(table.taskLabelId),
+  })
+)
+
+export type GithubLabelMappingRow = typeof githubLabelMapping.$inferSelect
 
 /** A task comment synced with an issue comment. `snap_body` is the GitHub-side text both sides agreed on last. */
 export const taskGithubComment = pgTable(

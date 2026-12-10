@@ -28,6 +28,13 @@ export interface FakeIssue {
   user: { id: number; login: string }
 }
 
+export interface FakeLabel {
+  id: number
+  node_id: string
+  name: string
+  color: string
+}
+
 export interface FakeComment {
   id: number
   issueNumber: number
@@ -97,6 +104,54 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   }
 
   const tick = () => new Date((clock += 1000)).toISOString()
+
+  /** Labels with GitHub's ids (Stage 08B): stable per repository and name until renamed or deleted. */
+  const labelMeta = new Map<string, FakeLabel>()
+  const labelKey = (repo: FakeRepo, name: string) => `${repo.id}:${name.toLowerCase()}`
+  function labelRef(repo: FakeRepo, name: string, color = 'ededed'): FakeLabel {
+    const key = labelKey(repo, name)
+    let found = labelMeta.get(key)
+    if (!found) {
+      const id = nextId++
+      found = { id, node_id: `LA_fake_${id}`, name, color }
+      labelMeta.set(key, found)
+    }
+    if (![...repo.labels].some((label) => label.toLowerCase() === name.toLowerCase())) repo.labels.add(name)
+    return found
+  }
+  function labelByNodeId(repo: FakeRepo, nodeId: string): FakeLabel | null {
+    for (const [key, label] of labelMeta) if (key.startsWith(`${repo.id}:`) && label.node_id === nodeId) return label
+    return null
+  }
+  /** Renames a repository label, as on GitHub: same id, issues keep it under the new name. */
+  function renameLabel(repo: FakeRepo, from: string, to: string): FakeLabel {
+    const label = labelRef(repo, from)
+    labelMeta.delete(labelKey(repo, from))
+    repo.labels.delete([...repo.labels].find((name) => name.toLowerCase() === from.toLowerCase())!)
+    label.name = to
+    labelMeta.set(labelKey(repo, to), label)
+    repo.labels.add(to)
+    for (const issue of repo.issues.values()) {
+      for (const item of issue.labels) if (item.name.toLowerCase() === from.toLowerCase()) item.name = to
+    }
+    return label
+  }
+  /** Deletes a repository label: gone from every issue, its node id no longer resolves. */
+  function deleteLabel(repo: FakeRepo, name: string): FakeLabel {
+    const label = labelRef(repo, name)
+    labelMeta.delete(labelKey(repo, name))
+    repo.labels.delete([...repo.labels].find((item) => item.toLowerCase() === name.toLowerCase())!)
+    for (const issue of repo.issues.values()) {
+      issue.labels = issue.labels.filter((item) => item.name.toLowerCase() !== name.toLowerCase())
+    }
+    return label
+  }
+  function repoOfIssueNode(nodeId: string): { repo: FakeRepo; issue: FakeIssue } | null {
+    for (const repo of repos.values()) {
+      for (const issue of repo.issues.values()) if (issue.node_id === nodeId) return { repo, issue }
+    }
+    return null
+  }
 
   function addRepo(input: { id: number; full_name: string; visibility?: FakeRepo['visibility'] }) {
     const repo: FakeRepo = {
@@ -186,7 +241,12 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   }
 
   function issueOut(issue: FakeIssue) {
-    return { ...issue, labels: issue.labels.map((label) => ({ name: label.name })), assignees: [...issue.assignees] }
+    const repo = [...repos.values()].find((item) => item.issues.get(issue.number) === issue)
+    return {
+      ...issue,
+      labels: issue.labels.map((label) => (repo ? { ...labelRef(repo, label.name) } : { name: label.name })),
+      assignees: [...issue.assignees],
+    }
   }
 
   function handle(call: FakeCall, init: RequestInit, actor: { id: number; login: string; avatar_url: string | null }) {
@@ -205,6 +265,41 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       return json(201, {
         token: `ghs_inst_${mint[1]}_${minted++}`,
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+    }
+    if (
+      method === 'POST' &&
+      path === '/graphql' &&
+      /(add|remove)LabelsToLabelable|removeLabelsFromLabelable/.test(call.body?.query ?? '')
+    ) {
+      // Stage 08B: labels added / removed by node id. An unknown label node is GitHub's NOT_FOUND.
+      const adding = /addLabelsToLabelable/.test(call.body.query)
+      const field = adding ? 'addLabelsToLabelable' : 'removeLabelsFromLabelable'
+      const found = repoOfIssueNode(call.body?.variables?.labelableId ?? '')
+      if (!found) return json(200, { data: { [field]: null }, errors: [{ type: 'NOT_FOUND' }] })
+      const labels = (call.body?.variables?.labelIds ?? []).map((id: string) => labelByNodeId(found.repo, id))
+      if (labels.some((label: FakeLabel | null) => !label)) {
+        return json(200, { data: { [field]: null }, errors: [{ type: 'NOT_FOUND' }] })
+      }
+      for (const label of labels as FakeLabel[]) {
+        const has = found.issue.labels.some((item) => item.name.toLowerCase() === label.name.toLowerCase())
+        if (adding && !has) found.issue.labels.push({ name: label.name })
+        if (!adding)
+          found.issue.labels = found.issue.labels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase())
+      }
+      found.issue.updated_at = tick()
+      const out = issueOut(found.issue)
+      return json(200, {
+        data: {
+          [field]: {
+            labelable: {
+              updatedAt: found.issue.updated_at,
+              labels: {
+                nodes: out.labels.map((label: any) => ({ databaseId: label.id, id: label.node_id, name: label.name })),
+              },
+            },
+          },
+        },
       })
     }
     if (method === 'POST' && path === '/graphql') {
@@ -364,6 +459,12 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         .map(issueOut)
       return get(list.slice((page - 1) * perPage, page * perPage))
     }
+    if (rest === '/labels' && method === 'GET') {
+      const page = Number(call.query.get('page') || 1)
+      const perPage = Number(call.query.get('per_page') || 30)
+      const all = [...repo.labels].map((name) => ({ ...labelRef(repo, name), description: null }))
+      return get(all.slice((page - 1) * perPage, page * perPage))
+    }
     const labelPath = /^\/labels\/(.+)$/.exec(rest)
     if (labelPath && method === 'GET') {
       const name = decodeURIComponent(labelPath[1]!)
@@ -375,8 +476,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       if ([...repo.labels].some((label) => label.toLowerCase() === String(call.body.name).toLowerCase())) {
         return json(422, { message: 'Validation Failed' })
       }
-      repo.labels.add(call.body.name)
-      return json(201, { name: call.body.name })
+      const created = labelRef(repo, call.body.name, call.body.color ?? 'ededed')
+      return json(201, { ...created })
     }
     const commentPath = /^\/issues\/comments\/(\d+)$/.exec(rest)
     if (commentPath) {
@@ -517,6 +618,9 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     beforeAnswer,
     afterApplied,
     hiddenFromListing,
+    labelRef,
+    renameLabel,
+    deleteLabel,
     options: options2,
     tick,
     bot: BOT,

@@ -22061,6 +22061,228 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/github/connections/{connectionId}/label-mappings/{githubLabelId}": {
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Map a GitHub label to a Tasks label",
+      "description": "Maps one GitHub label of the connected repository: `target` is `none` (unmap), `create` (a Tasks label with GitHub's name and colour, or the project's label of that name when one exists) or `{ labelId }` (an existing label of the project). One to one per connection. Mapped labels then sync both ways on linked issues; existing linked issues are read again and end with the union (nothing is removed on either side). The label is read from GitHub again; names and colours are never taken from the request. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setTaskGithubLabelMapping",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "githubLabelId",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "create"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "labelId"
+                      ],
+                      "properties": {
+                        "labelId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "mapping { labelId, labelName, labelColor } or null"
+        },
+        "400": {
+          "description": "Validation failed, a reserved label (`LABEL_RESERVED`), or a label of another project (`UNKNOWN_LABEL`)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, connection or GitHub label not found"
+        },
+        "409": {
+          "description": "The Tasks label is mapped to another GitHub label here (`LABEL_MAPPED`), the project is full (`LABEL_LIMIT`), or the GitHub account is gone"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/connections/{connectionId}/label-mappings/map-all": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Map all GitHub labels by name",
+      "description": "Maps every unmapped GitHub label of the connected repository that is not reserved (`type:*`, `priority:*`, routing labels) to the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped and counted: labels whose Tasks label is already mapped to another GitHub label here, and labels the project has no room for (200 labels). Existing linked issues are read again and end with the union. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "mapAllTaskGithubLabels",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ mapped, created, skipped }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The GitHub account was disconnected or suspended"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/connections/{connectionId}/labels": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "GitHub labels of a connected repository and their mapping",
+      "description": "The repository's labels as GitHub lists them now (up to 200), each with the Tasks label it is mapped to and, for labels that cannot be mapped, why: `type` / `priority` (they set the task type and priority) or `routing` / `routing_other` (the routing label of this connection or of another project). Only mapped labels sync between issues and tasks, both ways. Stored GitHub names are refreshed, and mappings of labels GitHub no longer has are dropped. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskGithubConnectionLabels",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "labels[] ({ githubLabelId, name, color, description, reserved, mapping { labelId, labelName, labelColor } | null }), complete (false past 200 labels)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/github/issues": {
     "get": {
       "tags": [

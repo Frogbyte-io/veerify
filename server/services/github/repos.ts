@@ -8,6 +8,7 @@ import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
   feedbackGithubIssue,
+  githubLabelMapping,
   githubRepoConnection,
   taskGithubComment,
   taskGithubIssue,
@@ -27,6 +28,7 @@ import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-
 import { lockFeedbackGithubProject } from './feedback-lock'
 import { installationToken } from './tokens'
 import { enqueueSyncOp } from './outbox'
+import { normalizeLabel } from './routing'
 
 const logger = createConsola().withTag('veerify').withTag('github')
 
@@ -481,8 +483,20 @@ export function parseLabelFilter(value: unknown): string | null {
   return label
 }
 
+/** A routing label may not take a name mapped to a Tasks label in the connection (409 `LABEL_MAPPED`, Stage 08B). */
+async function assertNotMappedName(tx: Tx, connectionId: string, labelFilter: string) {
+  const key = normalizeLabel(labelFilter)
+  const rows = await tx
+    .select({ name: githubLabelMapping.githubLabelName })
+    .from(githubLabelMapping)
+    .where(eq(githubLabelMapping.connectionId, connectionId))
+  if (rows.some((row) => normalizeLabel(row.name) === key)) {
+    fail(409, 'LABEL_MAPPED', 'This label is mapped to a Tasks label. Unmap it first.')
+  }
+}
+
 /** Loads a connection of the project, then runs `write` with its installation and the project admin locked. */
-async function withLockedConnection<T>(
+export async function withLockedConnection<T>(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
@@ -539,6 +553,7 @@ export async function updateConnection(
   }
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
+    if (changes.labelFilter) await assertNotMappedName(tx, connection.id, changes.labelFilter)
     if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
       // A connection that cannot take issues must not displace a default that can.
       fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
