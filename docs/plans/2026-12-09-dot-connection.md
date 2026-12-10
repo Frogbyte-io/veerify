@@ -452,8 +452,8 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   transaction after it, so a refused creation leaves nothing behind.
 - Subscribe re-checks project access after the renewal waits: each candidate project's memberships are share-locked
   in id order and the role re-resolved; a filtered subscription also needs its tool on.
-- Migrations: all of this branch's schema is one generated migration (now 0112, after main's 0111), which adds
-  `ingested_at` and `ingested_backfill` (default true) together; the next one (now 0113) makes the default false for new rows. A message
+- Migrations: all of this branch's schema is one generated migration (0112, after main's 0111), which adds
+  `ingested_at` and `ingested_backfill` (default true) together; 0113 makes the default false for new rows. A message
   stored between the two (seconds during the deploy) counts as backfilled.
 
 ### Security review, round 8 (behaviour that changed)
@@ -468,9 +468,10 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Not changed here (main's own task code, reported to its owners): the dashboard/API task creation route locks a
   linked conversation before the project (deadlock risk with a project deletion), and appending to a description can
   exceed the 50,000-character limit.
-- Migrations: 0112/0113 (regenerated on each merge of main) are written for databases at main's 0111. A database that ran this branch's earlier,
-  pre-merge migrations (agent and local test databases only; never released) must be recreated, since Drizzle would
-  skip main's newer migrations there and 0112 would fail on existing tables.
+- Migrations: 0112/0113 are written for databases at main's 0111 (they are regenerated whenever main gains
+  migrations). A database that ran this branch's earlier, pre-merge migrations (agent and local test databases only;
+  never released) must be recreated, since Drizzle would skip main's 0110/0111 there and 0112 would fail on existing
+  tables.
 
 ### Security review, round 9 (behaviour that changed)
 
