@@ -11,7 +11,7 @@
     <div
       v-if="offset !== 0"
       :class="[
-        'absolute inset-0 flex items-center px-5 text-sm font-medium transition-colors duration-100',
+        'absolute inset-0 flex items-center px-5 text-sm font-medium motion-safe:transition-colors motion-safe:duration-100',
         offset > 0 ? 'justify-start' : 'justify-end',
         !armed
           ? 'bg-muted text-muted-foreground'
