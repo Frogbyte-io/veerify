@@ -90,8 +90,8 @@ async function writeBack(
   read: GithubIssuePayload,
   confirmed: ConfirmedChange[],
   connectionId: string,
-  /** A failure that may have reached GitHub (no answer): the marker stays, so the echo still reads as agreed. */
-  options: { keepInFlight?: boolean } = {}
+  /** What this op sent (or started to send), and whether a failure may have reached GitHub without an answer. */
+  sent: { add: number[]; remove: number[]; uncertain: boolean }
 ) {
   const { link } = sync
   await db.transaction(async (tx) => {
@@ -104,35 +104,57 @@ async function writeBack(
       await tx.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.id, link.id))
       return
     }
-    if (!confirmed.length && options.keepInFlight) return
+    // Nothing applied since the op's own read: its answers are the newest state, and the snapshot takes what they
+    // confirm. Otherwise the issue changed meanwhile (an echo, someone else's edit): the snapshot is left alone and the
+    // marker decides when that state is read (`labelBaseWithPushInFlight`).
     const basedOn =
       current.remoteUpdatedAt?.getTime() === Date.parse(read.updated_at) &&
       (current.remoteState === null || sameIssueState(current.remoteState, issueStateOf(read)))
+    const marker = current.labelsInFlight ?? { add: [], remove: [] }
+    const keep = { add: new Set<number>(), remove: new Set<number>() }
+    const stillMarked = (change: 'add' | 'remove', id: number) => (marker[change] ?? []).includes(id)
+    const answeredIds = {
+      add: new Set(confirmed.filter((item) => item.change === 'add').flatMap((item) => item.ids)),
+      remove: new Set(confirmed.filter((item) => item.change === 'remove').flatMap((item) => item.ids)),
+    }
+    // Sent without an answer: it may have been applied, so the marker keeps it for its echo. Never sent, or refused:
+    // it goes from the marker.
+    for (const change of ['add', 'remove'] as const) {
+      for (const id of sent[change]) {
+        if (sent.uncertain && !answeredIds[change].has(id) && stillMarked(change, id)) keep[change].add(id)
+      }
+    }
     const map = await connectionLabelMap(tx, connectionId)
     const snapshot = new Set(current.snapLabels)
     for (const { change, ids, answer } of confirmed) {
-      const at = answer.updatedAt ? Date.parse(answer.updatedAt) : null
-      // GitHub state as new as this answer was applied already (its echo, or a later change in the same second): it
-      // decided these labels, and the answer is not applied over it.
-      if (at !== null && current.remoteUpdatedAt && current.remoteUpdatedAt.getTime() >= at) continue
       const shown = new Set(
         answer.labels.map((label) => map.byNodeId.get(label.id)?.githubLabelId).filter((id): id is number => !!id)
       )
       for (const id of ids) {
-        if (change === 'add' && shown.has(id)) snapshot.add(id)
-        // A label missing from a cut-short list may still be there: only a complete list proves a removal.
-        if (change === 'remove' && answer.complete && !shown.has(id)) snapshot.delete(id)
+        // A removal is proven only by a complete label list (GitHub lists at most 100 here).
+        const done = change === 'add' ? shown.has(id) : answer.complete && !shown.has(id)
+        if (basedOn && done) {
+          if (change === 'add') snapshot.add(id)
+          else snapshot.delete(id)
+        } else if (stillMarked(change, id)) {
+          // Not settled by this answer: the next read settles it, with the marker telling our own write apart.
+          keep[change].add(id)
+        }
       }
     }
+    const remaining =
+      keep.add.size || keep.remove.size
+        ? { add: sortedIds(keep.add), remove: sortedIds(keep.remove), ...(marker.at ? { at: marker.at } : {}) }
+        : null
     await tx
       .update(taskGithubIssue)
       .set({
         snapLabels: sortedIds(snapshot),
-        ...(options.keepInFlight ? {} : { labelsInFlight: null }),
+        labelsInFlight: remaining,
         ...(confirmed.length ? { syncError: null, syncErrorAt: null, syncedAt: new Date() } : {}),
       })
       .where(eq(taskGithubIssue.id, link.id))
-    if (confirmed.length && !basedOn) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+    if (!basedOn || remaining) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
   })
 }
 
@@ -233,12 +255,17 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     const sending = { add: add.filter(keep), remove: remove.filter(keep) }
     await tx
       .update(taskGithubIssue)
-      .set({ labelsInFlight: sending.add.length || sending.remove.length ? sending : null })
+      .set({
+        labelsInFlight:
+          sending.add.length || sending.remove.length ? { ...sending, at: new Date().toISOString() } : null,
+      })
       .where(eq(taskGithubIssue.id, link.id))
     return sending
   })
   if (!marked.add.length && !marked.remove.length) return DONE
   const answered: ConfirmedChange[] = []
+  /** What was handed to GitHub (an answer may be missing). */
+  const attempted = { add: [] as number[], remove: [] as number[] }
   /** One mutation, for the labels still mapped as the merge saw them, read right before it is sent. */
   const send = async (ctx: CallContext, change: 'add' | 'remove', ids: number[]) => {
     // A retry with the installation token (`withWriteAuth`) never sends again what GitHub already answered.
@@ -248,6 +275,7 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     const current = await connectionLabelMap(db, connectionId)
     const still = ids.filter((id) => !done.has(id)).filter(unchanged(current))
     if (!still.length) return
+    attempted[change].push(...still)
     const answer = await changeIssueLabels(
       { ...ctx, beforeWrite: undefined },
       change,
@@ -268,7 +296,8 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     const uncertain =
       !(error instanceof GithubApiError) || error.status === 0 || error.status >= 500 || error.status === 408
     await writeBack(op, sync, issue, answered, connectionId, {
-      keepInFlight: uncertain && !(error instanceof LabelNodeNotFoundError),
+      ...attempted,
+      uncertain: uncertain && !(error instanceof LabelNodeNotFoundError),
     })
     if (issueGone(error)) {
       // The issue went away since the op read it: the read decides what happened to it; this op looks again later.
@@ -281,6 +310,6 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     if (await dropDeletedMappings(config, sync, connectionId, map)) return deferFor(1_000, 'A mapped label is gone')
     return { kind: 'refused', message: 'GitHub could not find a mapped label' }
   }
-  await writeBack(op, sync, issue, answered, connectionId)
+  await writeBack(op, sync, issue, answered, connectionId, { ...attempted, uncertain: false })
   return DONE
 }

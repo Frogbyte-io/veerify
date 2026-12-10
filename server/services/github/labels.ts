@@ -192,7 +192,7 @@ export async function afterMappingChange(
   connection: { projectId: string; repoId: number },
   ids: number[],
   /** False when the label is gone from GitHub (deleted): nothing to merge, so no read. */
-  options: { read?: boolean } = {}
+  options: { read?: boolean; readDelayMs?: number } = {}
 ) {
   if (!ids.length) return
   const links = await tx
@@ -227,7 +227,9 @@ export async function afterMappingChange(
       )
     )
   if (options.read === false) return
-  for (const link of live) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+  for (const link of live) {
+    await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId, delayMs: options.readDelayMs })
+  }
 }
 
 /** A Postgres array literal of ids, sent as one parameter (drizzle spreads JS arrays into lists). */
@@ -444,10 +446,23 @@ export async function setLabelMapping(
       taskLabelId = own.id
     }
     await writeMapping(tx, locked, label!, taskLabelId, userId)
-    if (before?.taskLabelId !== taskLabelId) await afterMappingChange(tx, locked, [githubLabelId])
+    // The reads wait a moment: the label is checked on GitHub once more right after this commits.
+    if (before?.taskLabelId !== taskLabelId) {
+      await afterMappingChange(tx, locked, [githubLabelId], { readDelayMs: MAPPING_CHECK_MS })
+    }
     return { taskLabelId }
   })
-  if (result.taskLabelId && (await unmapIfReservedNow(config, proj, connection, [githubLabelId])).size) {
+  const check = result.taskLabelId
+    ? await unmapIfReservedNow(config, proj, connection, [githubLabelId])
+    : { dropped: new Set<number>(), checked: true }
+  if (check.dropped.size) {
+    if (!check.checked) {
+      throw createError({
+        statusCode: 502,
+        statusMessage: 'Bad Gateway',
+        data: createErrorResponse(ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.'),
+      })
+    }
     fail(400, LabelMappingErrorCode.LABEL_RESERVED, 'GitHub renamed this label into a reserved one meanwhile')
   }
   return result
@@ -498,17 +513,20 @@ async function assertNotInFlight(tx: Tx, connection: { projectId: string; repoId
  * name) is unmapped again. Returns the GitHub label ids that were. A GitHub that cannot answer leaves them (the next
  * listing or delivery checks again).
  */
+/** Mapping writes delay the reads they queue by this long: the post-commit check runs first. */
+const MAPPING_CHECK_MS = 15_000
+
 async function unmapIfReservedNow(
   config: GithubAppConfig,
   proj: { id: string; organizationId: string },
   connection: GithubRepoConnectionRow,
   ids: number[]
-): Promise<Set<number>> {
+): Promise<{ dropped: Set<number>; checked: boolean }> {
   const dropped = new Set<number>()
-  if (!ids.length) return dropped
+  if (!ids.length) return { dropped, checked: true }
   const rows = (await mappingsOfRows(db, connection.id)).filter((row) => ids.includes(row.githubLabelId))
-  if (!rows.length) return dropped
-  let nodes: ({ id: string; name: string } | null)[]
+  if (!rows.length) return { dropped, checked: true }
+  let nodes: ({ id: string; name: string } | null)[] | null
   try {
     const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
     nodes = await labelNodes(
@@ -518,13 +536,15 @@ async function unmapIfReservedNow(
       rows.map((row) => row.githubLabelNodeId)
     )
   } catch {
-    return dropped
+    // GitHub could not confirm: the new mappings are not kept (fail closed); the caller answers 502.
+    nodes = null
   }
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, proj.organizationId, [connection.repoId])
     await lockTaskSpaces(tx, [projectSpace(connection.projectId)])
     const routing = await routingLabels(tx, connection, proj.organizationId)
     const reserved = rows.filter((row, index) => {
+      if (!nodes) return true
       const node = nodes[index]
       return node && reservedReason(node.name, routing)
     })
@@ -537,7 +557,7 @@ async function unmapIfReservedNow(
     }
     if (dropped.size) await afterMappingChange(tx, connection, [...dropped], { read: false })
   })
-  return dropped
+  return { dropped, checked: nodes !== null }
 }
 
 function reservedMessage(reason: ReservedReason): string {
@@ -605,10 +625,18 @@ export async function mapAllByName(
       mappedIds.push(label.id)
       result.mapped++
     }
-    await afterMappingChange(tx, locked, changed)
+    await afterMappingChange(tx, locked, changed, { readDelayMs: MAPPING_CHECK_MS })
     return result
   })
-  const reserved = await unmapIfReservedNow(config, proj, connection, mappedIds)
+  const { dropped: reserved, checked } = await unmapIfReservedNow(config, proj, connection, mappedIds)
+  if (!checked && reserved.size) {
+    // GitHub could not confirm the labels just mapped: they are not kept.
+    throw createError({
+      statusCode: 502,
+      statusMessage: 'Bad Gateway',
+      data: createErrorResponse(ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.'),
+    })
+  }
   if (reserved.size) {
     result.mapped -= reserved.size
     for (const label of listing.labels.filter((item) => reserved.has(item.id))) {

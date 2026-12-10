@@ -249,6 +249,21 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     expect(rows).toEqual([])
   })
 
+  it('a mapping GitHub cannot confirm right after the write is not kept', async () => {
+    github.afterApplied(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/labels`,
+      () => {
+        // The check right after the write cannot reach GitHub.
+        github.failNext((call) => call.path === '/graphql', 502)
+      }
+    )
+    await expect(
+      setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('docs'), 'create')
+    ).rejects.toMatchObject({ statusCode: 502 })
+    const rows = await db.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+    expect(rows).toEqual([])
+  })
+
   it('GitHub down: 502 and nothing changes', async () => {
     github.failNext((call) => call.path.endsWith('/labels'), 502)
     await expect(

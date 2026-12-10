@@ -515,6 +515,37 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(labelMutations().filter((call) => call.as === 'installation')).toHaveLength(1)
     })
 
+    it('a remove that was never sent leaves no marker behind', async () => {
+      const { taskId } = await linkedTask('Swap', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      // The add times out before reaching GitHub; the remove after it is never sent.
+      github.failNext(
+        (call) => call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable'),
+        0
+      )
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.labelsInFlight?.remove ?? []).toEqual([])
+    })
+
+    it('a removal a cut-short answer cannot prove stays open, so a re-add in Veerify is not undone', async () => {
+      const { taskId, issue } = await linkedTask('Cut short', ['bug'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      await runWorker()
+      github.options.labelAnswerCap = 0
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.bug] })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
+      github.options.labelAnswerCap = Infinity
+      expect(issue.labels).toEqual([])
+      // Added back in Veerify before any read settled the removal: it goes back to GitHub, and stays on the task.
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 30 * 60_000), budgetMs: 5_000 })
+      expect(await labelNamesOf(taskId)).toEqual(['bug'])
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id

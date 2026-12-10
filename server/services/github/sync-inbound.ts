@@ -1020,9 +1020,33 @@ function baseWithPushInFlight(link: TaskGithubIssueRow, remote: IssueFields): Is
  * The label merge base (08B): the mapped snapshot, with labels an `issue_labels` push is adding or removing right now
  * counted as agreed where GitHub already shows the result, so its echo is never a change on GitHub.
  */
+/**
+ * How long a label push's marker counts (08B): past the longest retry wait, a marker no push renewed is stale (a write
+ * that never reached GitHub), and a later change on GitHub is never mistaken for its echo.
+ */
+const LABEL_MARKER_MS = 30 * 60_000
+
+function liveLabelMarker(link: TaskGithubIssueRow): { add: number[]; remove: number[] } | null {
+  const marker = link.labelsInFlight
+  if (!marker) return null
+  if (marker.at && Date.now() - Date.parse(marker.at) > LABEL_MARKER_MS) return null
+  return { add: marker.add ?? [], remove: marker.remove ?? [] }
+}
+
+/** What is left of a label push's marker once GitHub shows `remote`: the changes not visible there yet. */
+function unsettledLabelMarker(link: TaskGithubIssueRow, remote: number[]) {
+  const marker = liveLabelMarker(link)
+  if (!marker) return null
+  const add = marker.add.filter((id) => !remote.includes(id))
+  const remove = marker.remove.filter((id) => remote.includes(id))
+  return add.length || remove.length
+    ? { add, remove, ...(link.labelsInFlight?.at ? { at: link.labelsInFlight.at } : {}) }
+    : null
+}
+
 function labelBaseWithPushInFlight(link: TaskGithubIssueRow, remote: number[], map: LabelMap): number[] {
   const base = new Set(mappedSnapshot(link.snapLabels, map))
-  const inFlight = link.labelsInFlight
+  const inFlight = liveLabelMarker(link)
   for (const id of inFlight?.add ?? []) if (remote.includes(id) && map.byGithubId.has(id)) base.add(id)
   for (const id of inFlight?.remove ?? []) if (!remote.includes(id)) base.delete(id)
   return sortedIds(base)
@@ -1180,6 +1204,8 @@ async function applyIssueState(
   let labelSnapshot: number[] = []
   let labelPush = false
   let labelsChanged = false
+  // The marker's changes GitHub now shows are settled (this is their echo, or someone made the same change).
+  const labelMarker = link.labelsInFlight ? unsettledLabelMarker(link, mappedIssueLabelIds(issue, labelMap)) : null
   if (labelMap.rows.length) {
     const remoteLabels = mappedIssueLabelIds(issue, labelMap)
     const localLabels = await mappedTaskLabelIds(tx, existing.id, labelMap)
@@ -1221,6 +1247,7 @@ async function applyIssueState(
     .update(taskGithubIssue)
     .set({
       snapLabels: labelSnapshot,
+      labelsInFlight: labelMarker,
       snapTitle: result.snapshot.title,
       snapBody: result.snapshot.description,
       snapOpen: result.snapshot.open,

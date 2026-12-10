@@ -105,6 +105,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     exclusiveSince: false,
     /** Label names the label listing leaves out (as a deletion between pages shifts a live label out of view). */
     labelsHiddenFromListing: new Set<string>(),
+    /** At most this many labels in a label mutation's answer (GitHub lists at most 100), with the true `totalCount`. */
+    labelAnswerCap: Infinity,
   }
 
   const tick = () => new Date((clock += 1000)).toISOString()
@@ -332,7 +334,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
             labelable: {
               updatedAt: target.issue.updated_at,
               labels: {
-                nodes: target.issue.labels.map((label) => ({
+                totalCount: target.issue.labels.length,
+                nodes: target.issue.labels.slice(0, options2.labelAnswerCap).map((label) => ({
                   id: labelOf(repo, label.name).node_id,
                   name: label.name,
                 })),
