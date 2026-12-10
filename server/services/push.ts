@@ -4,6 +4,7 @@ import { db } from '~/server/database/drizzle'
 import { pushSubscription } from '~/server/database/schema/notifications'
 import { user } from '~/server/database/schema/auth'
 import { createLogger } from '~/server/utils/logger'
+import { prefersNotificationChannel, type NotificationType } from '~/server/utils/notifications'
 
 /**
  * Web Push delivery for the installable dashboard (PWA). Every in-app notification is mirrored to the
@@ -87,13 +88,16 @@ export function isGoneStatus(statusCode: number | undefined): boolean {
   return statusCode === 404 || statusCode === 410
 }
 
-/** Does this user's settings blob permit push? Unset defaults to on, like the other preferences. */
+/**
+ * Does this user's settings blob permit push of this notification type? The `pushNotifications` master switch and,
+ * for types with a row in Settings → Notifications, that row's Push choice. Unset defaults to on.
+ */
 export function prefersPush(
-  settings: { notificationPreferences?: Record<string, boolean | undefined> | null } | null | undefined
+  settings: { notificationPreferences?: Record<string, unknown> | null } | null | undefined,
+  type?: string
 ) {
-  const prefs = settings?.notificationPreferences
-  if (!prefs) return true
-  return prefs.pushNotifications !== false
+  if (!type) return settings?.notificationPreferences?.pushNotifications !== false
+  return prefersNotificationChannel(settings, type as NotificationType, 'push')
 }
 
 type SubscriptionRow = typeof pushSubscription.$inferSelect
@@ -144,7 +148,7 @@ export async function sendPushToUser(
       )
 
     if (rows.length === 0) return { sent: 0, total: 0 }
-    if (!options.force && !prefersPush(rows[0]!.settings)) return { sent: 0, total: rows.length }
+    if (!options.force && !prefersPush(rows[0]!.settings, payload.type)) return { sent: 0, total: rows.length }
 
     const body = buildPushPayload(payload)
     const urgency = payload.type && HIGH_URGENCY_TYPES.has(payload.type) ? 'high' : 'normal'
