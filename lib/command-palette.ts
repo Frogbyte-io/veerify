@@ -25,7 +25,8 @@ export interface PageCommand {
 
 /** Runs a create action in place; it always opens the page's own dialog. */
 export interface PageHandler {
-  run: () => void | Promise<void>
+  /** `text`: what was typed, for actions that start from it (New task from a search). */
+  run: (text?: string) => void | Promise<void>
   /** Shown next to the action while this page handles it (the page's own shortcut for it). */
   shortcut?: string[]
 }

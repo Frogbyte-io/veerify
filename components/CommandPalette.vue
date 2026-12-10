@@ -14,9 +14,10 @@
           class="pr-8"
           aria-label="Search or run a command"
           data-testid="command-palette-input"
+          @input="onSearchInput($event.target.value)"
         />
         <CommandList class="max-h-[min(60vh,440px)]">
-          <CommandEmpty>No matching actions.</CommandEmpty>
+          <CommandEmpty v-if="!search.query">No matching actions.</CommandEmpty>
           <CommandGroup
             v-for="section in sections"
             :key="section.id"
@@ -40,6 +41,58 @@
               </CommandShortcut>
             </CommandItem>
           </CommandGroup>
+          <!-- Record search (#125 phase 2). Each result carries the query it was found for, so the input's filter
+               keeps it. -->
+          <div v-if="search.query" data-testid="command-search">
+            <p
+              v-if="search.loading"
+              class="px-3 py-2 text-xs text-muted-foreground"
+              data-testid="command-search-loading"
+            >
+              Searching…
+            </p>
+            <CommandGroup
+              v-for="group in searchGroups"
+              :key="`${group.id}:${search.foundFor}`"
+              :heading="group.label"
+              :data-testid="`command-search-group-${group.id}`"
+            >
+              <CommandItem
+                v-for="item in group.items"
+                :key="item.id"
+                :value="item.id"
+                :data-testid="`command-search-item-${item.id}`"
+                @select="openResult(item)"
+              >
+                <Icon :name="item.icon" class="size-4 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate">{{ item.title }}</span>
+                  <span v-if="item.detail" class="block truncate text-xs text-muted-foreground">{{ item.detail }}</span>
+                </span>
+                <span class="hidden"> {{ search.foundFor }}</span>
+              </CommandItem>
+            </CommandGroup>
+            <CommandGroup v-if="offerCreateTask" :key="`create:${search.foundFor}`" heading="Tasks">
+              <CommandItem
+                value="search:create-task"
+                data-testid="command-search-create-task"
+                @select="createTaskFromSearch"
+              >
+                <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
+                <span class="truncate">Create task “{{ search.foundFor }}”</span>
+              </CommandItem>
+            </CommandGroup>
+            <p
+              v-if="nothingFound"
+              class="py-6 text-center text-sm text-muted-foreground"
+              data-testid="command-search-empty"
+            >
+              Nothing found for “{{ search.foundFor }}”.
+            </p>
+            <p v-if="search.failed.length" class="px-3 py-2 text-xs text-muted-foreground" role="status">
+              Could not search {{ failedText }}.
+            </p>
+          </div>
         </CommandList>
       </Command>
     </DialogContent>
@@ -52,6 +105,7 @@ import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
 import { apiErrorStatus } from '~/lib/api-error'
 import { getCommandSections } from '~/lib/command-actions'
 import { closeCommandPalette, commandPalette, isCommandPaletteShortcut } from '~/lib/command-palette'
+import { SEARCH_DEBOUNCE_MS, SEARCH_GROUPS, searchableQuery, searchRecords, searchScope } from '~/lib/command-search'
 import { navVisibilityContext } from '~/lib/mobile-shell'
 import { isAllProjects } from '~/lib/project-scope'
 import { pathAfterProjectSwitch, switchActiveProject } from '~/lib/project-switch'
@@ -73,11 +127,34 @@ export default {
       switching: false,
       altLabel: 'Alt',
       kbdClass: 'rounded border border-b-2 bg-background px-1 font-mono text-[10px] leading-4 text-muted-foreground',
+      // Record search: `query` as typed (searchable), `foundFor` the query `results` answer.
+      search: { query: '', foundFor: '', loading: false, results: [], failed: [], request: 0, timer: null },
     }
   },
   computed: {
     open() {
       return commandPalette.open
+    },
+    searchGroups() {
+      if (this.search.foundFor !== this.search.query) return []
+      return SEARCH_GROUPS.map((group) => ({
+        ...group,
+        items: this.search.results.filter((item) => item.kind === group.id),
+      })).filter((group) => group.items.length)
+    },
+    searchDone() {
+      return Boolean(this.search.query) && !this.search.loading && this.search.foundFor === this.search.query
+    },
+    /** Nothing matched: offer a new task starting from what was typed (where Tasks is on somewhere). */
+    offerCreateTask() {
+      return this.searchDone && !this.search.results.length && tasksPresence.anywhere
+    },
+    nothingFound() {
+      return this.searchDone && !this.search.results.length && !this.offerCreateTask
+    },
+    failedText() {
+      const labels = Object.fromEntries(SEARCH_GROUPS.map((group) => [group.id, group.label.toLowerCase()]))
+      return this.search.failed.map((kind) => labels[kind]).join(', ')
     },
     sections() {
       const context = activeProjectStore.context
@@ -93,7 +170,10 @@ export default {
   },
   watch: {
     open(value) {
-      if (!value) return
+      if (!value) {
+        this.resetSearch()
+        return
+      }
       // Refresh the tool switches if they are stale (a cached answer costs nothing).
       loadActiveProject().catch(() => {})
       // Reopened while still closing, the dialog keeps its content and skips the input's autofocus.
@@ -144,6 +224,57 @@ export default {
       } else {
         Promise.resolve(run.run()).catch(() => {})
       }
+    },
+    onSearchInput(raw) {
+      const query = searchableQuery(String(raw ?? '')) || ''
+      clearTimeout(this.search.timer)
+      if (query === this.search.query) return
+      this.search.query = query
+      this.search.results = []
+      this.search.failed = []
+      this.search.foundFor = ''
+      this.search.request++
+      if (!query) {
+        this.search.loading = false
+        return
+      }
+      this.search.loading = true
+      const request = this.search.request
+      this.search.timer = setTimeout(async () => {
+        const scope = searchScope(activeProjectStore.context, tasksPresence.anywhere)
+        const found = await searchRecords((url, options) => $fetch(url, options), query, scope)
+        // A newer keystroke (or closing) since: this answer is not shown.
+        if (request !== this.search.request) return
+        this.search.results = found.results
+        this.search.failed = found.failed
+        this.search.foundFor = query
+        this.search.loading = false
+      }, SEARCH_DEBOUNCE_MS)
+    },
+    resetSearch() {
+      clearTimeout(this.search.timer)
+      this.search.request++
+      this.search.query = ''
+      this.search.foundFor = ''
+      this.search.loading = false
+      this.search.results = []
+      this.search.failed = []
+    },
+    openResult(item) {
+      this.setOpen(false)
+      navigateTo(item.to)
+    },
+    createTaskFromSearch() {
+      const text = this.search.foundFor
+      const handler = commandPalette.page.handlers?.['tasks.new']
+      // The Tasks page opens its own New task dialog with the text; elsewhere the page is opened with it.
+      if (handler && this.$route.path === '/tasks') {
+        this.pendingDialogRun = () => handler.run(text)
+        this.setOpen(false)
+        return
+      }
+      this.setOpen(false)
+      navigateTo({ path: '/tasks', query: { new: '1', text } })
     },
     onCloseAutoFocus(event) {
       // Reopened before the last close finished: its focus return would leave the open palette.
