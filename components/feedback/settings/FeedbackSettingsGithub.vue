@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <FeedbackSettingsGithubApp :project="project" @loaded="onAppLoaded" @failed="appFailed = true" />
+    <FeedbackSettingsGithubApp ref="app" :project="project" @loaded="onAppLoaded" @failed="appFailed = true" />
     <SettingsSection
       v-if="showLegacy"
       title="Old GitHub integration"
@@ -275,6 +275,8 @@ export default {
         if (this.migration.status === 'migrated') {
           toast.success('Moved to the GitHub app')
           this.refreshIntegration?.()
+          // The move may have turned on "GitHub issue only": the app section shows what was saved.
+          this.$refs.app?.load()
         } else toast.error('Not moved yet: see the note')
       } catch (err) {
         toast.error(err?.data?.error?.message || 'Could not move to the GitHub app')
