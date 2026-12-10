@@ -57,7 +57,7 @@ import { cn } from '~/lib/utils'
 import FeedbackSettingsDefaults from '~/components/feedback/settings/FeedbackSettingsDefaults.vue'
 import FeedbackSettingsCategories from '~/components/feedback/settings/FeedbackSettingsCategories.vue'
 import FeedbackSettingsStatuses from '~/components/feedback/settings/FeedbackSettingsStatuses.vue'
-import FeedbackSettingsGithub from '~/components/feedback/settings/FeedbackSettingsGithub.vue'
+import FeedbackSettingsGithubApp from '~/components/feedback/settings/FeedbackSettingsGithubApp.vue'
 import FeedbackSettingsAppKeys from '~/components/feedback/settings/FeedbackSettingsAppKeys.vue'
 import { apiErrorMessage } from '~/lib/api-error'
 
@@ -93,7 +93,7 @@ const SECTIONS = [
     component: 'FeedbackSettingsStatuses',
     adminOnly: true,
   },
-  { id: 'github', label: 'GitHub', icon: 'lucide:github', component: 'FeedbackSettingsGithub', adminOnly: true },
+  { id: 'github', label: 'GitHub', icon: 'lucide:github', component: 'FeedbackSettingsGithubApp', adminOnly: true },
   // Key management endpoints are project-admin only, so members do not see this tab at all.
   {
     id: 'app-keys',
@@ -114,13 +114,12 @@ function createResources() {
     categories: createResourceState(),
     statuses: createResourceState(),
     feedbackDefault: createResourceState(),
-    githubIntegration: createResourceState(),
   }
 }
 
 /**
  * Feedback tool settings for the active project (`/feedback/settings`): manage list, categories,
- * statuses, the GitHub integration and app keys (admins). The section lives in `?tab=` (SettingsTabs) so it
+ * statuses, GitHub (the GitHub app) and app keys (admins). The section lives in `?tab=` (SettingsTabs) so it
  * can be linked. Members see the admin-only sections read-only with a lock line.
  */
 export default {
@@ -130,7 +129,7 @@ export default {
     FeedbackSettingsDefaults,
     FeedbackSettingsCategories,
     FeedbackSettingsStatuses,
-    FeedbackSettingsGithub,
+    FeedbackSettingsGithubApp,
     FeedbackSettingsAppKeys,
   },
 
@@ -204,13 +203,8 @@ export default {
             refresh: () => this.ensureStatusesLoaded({ force: true }),
           }
         case 'app-keys':
-          return base
         case 'github':
-          return {
-            ...base,
-            integrationResourceState: this.resources.githubIntegration,
-            refreshIntegration: () => this.ensureGithubIntegrationLoaded({ force: true }),
-          }
+          return base
         default:
           return {
             ...base,
@@ -235,9 +229,8 @@ export default {
         case 'statuses':
           return this.ensureStatusesLoaded()
         case 'app-keys':
-          return null
         case 'github':
-          return this.ensureGithubIntegrationLoaded()
+          return null
         default:
           return Promise.all([
             this.ensureCategoriesLoaded(),
@@ -334,17 +327,6 @@ export default {
           }
         },
         { force: options.force === true, fallbackError: 'Failed to load feedback' }
-      )
-    },
-
-    ensureGithubIntegrationLoaded(options = {}) {
-      return this.ensureResource(
-        'githubIntegration',
-        async () => {
-          const response = await $fetch(`/api/projects/${this.projectData.slug}/github`)
-          return response?.data || null
-        },
-        { force: options.force === true, fallbackError: 'Failed to load GitHub integration settings' }
       )
     },
 

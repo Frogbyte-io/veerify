@@ -349,6 +349,11 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 ### Legacy migration (07C) and removal (07D)
 
+> **Removed in 07D (#186), 2026-12-10.** The product has no customers yet, so nothing was migrated: 07D deleted the
+> old integration (`github_integration`, `github_issue_link`, its routes, webhook, UI and `GITHUB_CLIENT_*`) together
+> with the move described here (`legacy-migration.ts`, the report, the "Move" button and `yarn github:legacy-migrate`).
+> The section is kept as history.
+
 - **`migrateLegacyGithubIntegration(projectId)`** (service, idempotent, one transaction per project after the GitHub
   reads):
   1. find `owner/repo` among the repositories of the project's workspace installations (`GET /installation/repositories`,
@@ -557,6 +562,8 @@ decides that the sections above left open:
   started since.
 
 ## 07C2 decision: the old integration is read-only (user decision, 2026-12-10)
+
+> **Removed in 07D (#186):** the read-only old integration is gone; see "Legacy migration (07C) and removal (07D)".
 
 The review rounds above kept finding races between the old integration creating issues and the App filing the same
 posts. Decided instead: from 07C2 the old per-project integration **creates nothing and cannot be changed**; it only

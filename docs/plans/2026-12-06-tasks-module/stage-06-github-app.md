@@ -477,6 +477,9 @@ provider_id = 'github'` (migration `0093`), so racing OAuth callbacks cannot lin
 
 # Stage 07 — what it inherits from Stage 06 (user decision 2026-12-08)
 
+> **Removed in 07D (#186), 2026-12-10:** the old integration and `GITHUB_CLIENT_*` are gone; with no customers yet,
+> step 2 (migrating the old settings) was dropped with it.
+
 The old feedback GitHub integration stays until Stage 07 has replaced it:
 
 1. **Auto-create a GitHub issue from feedback on the App:** a per-project setting next to the 06B repository

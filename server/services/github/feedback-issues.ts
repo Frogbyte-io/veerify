@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
-import { feedback, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
+import { feedback, project, projectMember } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -110,7 +110,7 @@ export interface FeedbackGithubConnectionDto {
 }
 
 export interface FeedbackGithubView extends FeedbackGithubSettings {
-  /** The GitHub App is set up on this server (otherwise only the old integration can be used). */
+  /** The GitHub App is set up on this server (otherwise feedback cannot be filed on GitHub). */
   appConfigured: boolean
   tasksEnabled: boolean
   /** The chosen connection, or null (none chosen, or it was disconnected). */
@@ -450,11 +450,6 @@ export async function fileFeedbackOnGithub(
     return { kind: 'task', taskId: viaTask.taskId, key: formatTaskKey(settingsRow.key, viaTask.number) }
   }
   if (viaTask) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
-  const [legacy] = await tx
-    .select({ id: githubIssueLink.id })
-    .from(githubIssueLink)
-    .where(eq(githubIssueLink.feedbackId, post.id))
-  if (legacy) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
 
   if (settings.mode === 'issue_only') {
     const id = randomUUID()
@@ -881,7 +876,7 @@ export interface FeedbackGithubIssueRef {
 
 /**
  * The GitHub issue each post shows (feedback list and CSV): its "issue only" link, else the issue of its first linked
- * task that has one; the old integration's link is the caller's fallback until 07D. Posts without one are left out.
+ * task that has one. Posts without one are left out.
  */
 export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, FeedbackGithubIssueRef>> {
   const found = new Map<string, FeedbackGithubIssueRef>()

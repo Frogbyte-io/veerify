@@ -61,7 +61,7 @@ import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getAnonSession } from '~/server/utils/anonymous-session'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
-import { feedback, feedbackCategory, githubIssueLink, product, project, vote } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, product, project, vote } from '~/server/database/schema/feedback'
 import { githubIssuesOfFeedback, pendingGithubIssuesOfFeedback } from '~/server/services/github/feedback-issues'
 import { resolveFeedbackListScope } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
@@ -148,17 +148,11 @@ export default defineEventHandler(async (event) => {
         name: product.name,
         slug: product.slug,
       },
-      githubIssue: {
-        issueNumber: githubIssueLink.issueNumber,
-        issueUrl: githubIssueLink.issueUrl,
-        issueState: githubIssueLink.issueState,
-      },
     })
     .from(feedback)
     .leftJoin(feedbackCategory, eq(feedback.categoryId, feedbackCategory.id))
     .leftJoin(project, eq(feedback.projectId, project.id))
     .leftJoin(product, eq(feedback.productId, product.id))
-    .leftJoin(githubIssueLink, eq(githubIssueLink.feedbackId, feedback.id))
     .where(whereClause)
     .orderBy(desc(feedback.isPinned), orderFn(sortColumn))
     .limit(query.limit)
@@ -183,8 +177,8 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2). Only
-  // project members see them, so only their posts are looked up.
+  // The App's links (an "issue only" link, else a linked task's issue; 07C2). Only project members see them, so only
+  // their posts are looked up.
   const memberFeedbackIds = items
     .filter((item) => memberProjectIds.has(item.feedback.projectId))
     .map((item) => item.feedback.id)
@@ -222,16 +216,7 @@ export default defineEventHandler(async (event) => {
       category: item.category,
       project: item.project,
       // GitHub details only for project members: the repository may be private (07C2).
-      githubIssue: isMember
-        ? (appIssues.get(item.feedback.id) ??
-          (item.githubIssue?.issueNumber && item.githubIssue.issueUrl
-            ? {
-                issueNumber: item.githubIssue.issueNumber,
-                issueUrl: item.githubIssue.issueUrl,
-                issueState: item.githubIssue.issueState,
-              }
-            : null))
-        : null,
+      githubIssue: isMember ? (appIssues.get(item.feedback.id) ?? null) : null,
       // An App issue on its way (07C2): `{ error }`, null error while it is being created.
       githubPending:
         isMember && appPending.has(item.feedback.id) ? { error: appPending.get(item.feedback.id) ?? null } : null,

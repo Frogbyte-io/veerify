@@ -190,16 +190,9 @@ APP_DEPLOYMENT_MODE=self-hosted
 `GITHUB_APP_*` variables as described in [docs/github-app.md](docs/github-app.md); without them the GitHub sign-in
 button is shown disabled.
 
-The feedback GitHub integration (Feedback settings → GitHub: a repository per project, issues created from feedback)
-still uses a separate GitHub OAuth app until Stage 07 moves it onto the App:
-
-```env
-GITHUB_CLIENT_ID=your-github-oauth-app-client-id
-GITHUB_CLIENT_SECRET=your-github-oauth-app-client-secret
-```
-
-Its callback URL is `https://<your-dashboard-host>/api/auth/callback/github/integration` (a path below
-`/api/auth/callback/github` is accepted by GitHub when that is the registered callback).
+Feedback is filed on GitHub through the same App (Feedback settings → GitHub). The older per-project GitHub OAuth
+integration and its `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` were removed in Stage 07D: drop those variables and
+delete the old OAuth app on GitHub.
 
 To enable product logo/banner uploads, configure storage:
 

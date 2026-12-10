@@ -43,33 +43,7 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       if (url.includes(`/api/projects/${projectSlug}/categories`)) requestCounts.categories += 1
       if (url.includes(`/api/projects/${projectSlug}/statuses`)) requestCounts.statuses += 1
       if (url.includes('/api/feedback?') && url.includes(`projectIds=${projectId}`)) requestCounts.feedback += 1
-    })
-
-    await page.route(`**/api/projects/${projectSlug}/github`, async (route) => {
-      if (route.request().method() !== 'GET') {
-        await route.continue()
-        return
-      }
-
-      requestCounts.github += 1
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          success: true,
-          data: {
-            id: 'fake-github-integration',
-            owner: 'octo',
-            repo: 'example',
-            repoFullName: 'octo/example',
-            syncEnabled: true,
-            autoCreateIssues: false,
-            autoSyncStatus: true,
-            hasAccessToken: true,
-            updatedAt: new Date().toISOString(),
-          },
-        }),
-      })
+      if (new URL(url).pathname === `/api/projects/${projectSlug}/feedback-github`) requestCounts.github += 1
     })
 
     await page.goto('/feedback', { waitUntil: 'domcontentloaded', timeout: 180_000 })
@@ -125,15 +99,16 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       .allTextContents()
     expect(categoryFilterOptions).toContain('Shared Cache Category')
 
-    // The old integration shows read-only (07C2) under the GitHub app section.
+    // The GitHub section shows the GitHub app settings (07C2).
     await githubTab.click()
-    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText('octo/example')
+    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
 
-    // Revisiting the GitHub section reuses the cached integration.
+    // Revisiting the GitHub section keeps it mounted: no new request.
+    await expect.poll(() => requestCounts.github, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
     const githubRequestsAfterOpen = requestCounts.github
     await manageTab.click()
     await githubTab.click()
-    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText('octo/example')
+    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
     expect(requestCounts.github).toBe(githubRequestsAfterOpen)
 
     // The section lives in the URL and survives a reload.
@@ -156,7 +131,6 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       await deleteProjectViaApi(page.request, otherSlug).catch(() => {})
     }
   } finally {
-    await page.unroute(`**/api/projects/${projectSlug}/github`).catch(() => {})
     await deleteProjectViaApi(page.request, projectSlug).catch(() => {})
   }
 })

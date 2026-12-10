@@ -1,8 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
-import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { eq, inArray } from 'drizzle-orm'
-import { feedback, githubIntegration, product, project } from '../../server/database/schema/feedback'
+import { feedback, product, project } from '../../server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   githubInstallation,
@@ -216,94 +216,4 @@ test('"Task + GitHub issue": the list action makes a Backlog task whose issue th
       async () => (await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, id)))[0]?.status
     )
     .toBe('in_progress')
-})
-
-test('an app section that fails to reload after a move drops its guidance until Try again loads it', async ({
-  page,
-}) => {
-  test.slow()
-  await setup(page)
-  const [owner, name] = repo.full_name.split('/')
-  const legacyId = randomUUID()
-  await db.insert(githubIntegration).values({
-    id: legacyId,
-    projectId,
-    owner: owner!,
-    repo: name!,
-    accessToken: 'e2e-old-token',
-    syncEnabled: true,
-  })
-  const settingsUrl = `**/api/projects/${SLUG}/feedback-github`
-  const migrateUrl = `**/api/projects/${SLUG}/feedback-github/migrate`
-  const legacyUrl = `**/api/projects/${SLUG}/github`
-  const heldLegacy: Route[] = []
-  try {
-    await page.goto('/feedback/settings?tab=github', { waitUntil: 'domcontentloaded' })
-    const section = page.getByTestId('feedback-github-app')
-    const legacy = page.getByTestId('feedback-github-legacy')
-    // Loaded: the move and the App guidance show.
-    await expect(page.getByTestId('feedback-github-migrate')).toBeVisible({ timeout: 90_000 })
-    await expect(legacy).toContainText('GitHub app above')
-
-    // The move answers "moved", the old section's refresh is still on its way (held, so the section stays), and the
-    // App section's reload fails.
-    await page.route(legacyUrl, (route) => {
-      if (route.request().method() === 'GET') heldLegacy.push(route)
-      else return route.continue()
-    })
-    await page.route(migrateUrl, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: { status: 'migrated', linked: 0, missing: 0 } }),
-      })
-    )
-    await page.route(settingsUrl, (route) =>
-      route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
-    )
-    await page.getByTestId('feedback-github-migrate').click()
-    await expect(section.getByRole('button', { name: 'Try again' })).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText(repo.full_name)
-    // What the App section said before may be stale: no move and no App guidance until it loads again.
-    await expect(page.getByTestId('feedback-github-migrate')).toHaveCount(0)
-    await expect(page.getByTestId('feedback-github-legacy-setup-app')).toHaveCount(0)
-    await expect(legacy).not.toContainText('GitHub app above')
-    await shot(page, '07c2-feedback-app-failed')
-
-    await page.unroute(settingsUrl)
-    await section.getByRole('button', { name: 'Try again' }).click()
-    await expect(section.getByTestId('feedback-github-mode')).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByTestId('feedback-github-migrate')).toBeVisible()
-    await expect(legacy).toContainText('GitHub app above')
-  } finally {
-    await page.unroute(legacyUrl).catch(() => {})
-    for (const route of heldLegacy) await route.continue().catch(() => {})
-    await page.unroute(settingsUrl).catch(() => {})
-    await page.unroute(migrateUrl).catch(() => {})
-    await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
-  }
-})
-
-test('moving the old integration shows the app settings it turned on without a reload', async ({ page }) => {
-  test.slow()
-  await setup(page)
-  const off = await page.request.put(`/api/projects/${SLUG}/feedback-github`, { data: { mode: 'off' } })
-  expect(off.ok(), await off.text()).toBeTruthy()
-  const [owner, name] = repo.full_name.split('/')
-  await db.insert(githubIntegration).values({
-    id: randomUUID(),
-    projectId,
-    owner: owner!,
-    repo: name!,
-    accessToken: 'e2e-old-token',
-    autoCreateIssues: true,
-    syncEnabled: true,
-  })
-  await page.goto('/feedback/settings?tab=github', { waitUntil: 'domcontentloaded' })
-  const section = page.getByTestId('feedback-github-app')
-  await expect(section.getByTestId('feedback-github-mode')).toHaveValue('off', { timeout: 90_000 })
-  await page.getByTestId('feedback-github-migrate').click()
-  await expect(section.getByTestId('feedback-github-mode')).toHaveValue('issue_only', { timeout: 30_000 })
-  await expect(page.getByTestId('feedback-github-legacy')).toBeHidden()
-  await shot(page, '07c2-feedback-moved')
 })

@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { db } from '../../server/database/drizzle'
 import { account, user } from '../../server/database/schema/auth'
-import { feedback, githubIntegration, project } from '../../server/database/schema/feedback'
+import { feedback, project } from '../../server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -690,25 +690,6 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
           .update(githubRepoConnection)
           .set({ syncDirection: 'both' })
           .where(eq(githubRepoConnection.id, conn.two))
-      }
-    })
-
-    it('the old integration never gets its token back, and a late report never reopens a move', async () => {
-      const legacyId = randomUUID()
-      await db.insert(githubIntegration).values({
-        id: legacyId,
-        projectId: fx.other.id,
-        owner: 'acme',
-        repo: 'moved',
-        settings: { appMigration: { status: 'migrated', at: new Date().toISOString(), linked: 0, missing: 0 } },
-      })
-      try {
-        const { persistGithubIntegrationAccessToken } = await import('../../server/utils/github-integration')
-        expect(await persistGithubIntegrationAccessToken(fx.other.id, 'late-oauth-token')).toBe(false)
-        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, legacyId))
-        expect(row!.accessToken).toBeNull()
-      } finally {
-        await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
       }
     })
   })

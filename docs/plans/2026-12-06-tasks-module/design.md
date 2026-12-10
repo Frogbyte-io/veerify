@@ -58,7 +58,7 @@ Sprints, subtasks, PR opened → task moves to Review, configurable task statuse
   - `server/services/realtime` for live board updates;
   - `notification` for alerts;
   - better-auth GitHub accounts for user ↔ GitHub login mapping.
-- The current GitHub integration (`githubIntegration`, `githubIssueLink`, OAuth connect, `issues.closed` webhook) has no users yet and is replaced, not migrated. (Changed 2026-12-08, user decision: it stays, with its OAuth app and `GITHUB_CLIENT_*`, until Stage 07 creates issues from feedback on the App and migrates its settings; see `stage-06-github-app.md`.)
+- The current GitHub integration (`githubIntegration`, `githubIssueLink`, OAuth connect, `issues.closed` webhook) has no users yet and is replaced, not migrated. (Changed 2026-12-08, user decision: it stays, with its OAuth app and `GITHUB_CLIENT_*`, until Stage 07 creates issues from feedback on the App and migrates its settings; see `stage-06-github-app.md`.) (Removed in 07D, #186, without a migration: no customers yet.)
 - Work branches from `main`.
 
 ## Approaches considered

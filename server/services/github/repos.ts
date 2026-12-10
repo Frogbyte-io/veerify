@@ -384,16 +384,6 @@ interface ConnectInput {
    * skips Tasks-off projects, so no task is imported there.
    */
   allowTasksOff?: boolean
-  /**
-   * The legacy migration (07C2): no person connects it, so no admin check (the project row is still locked); nobody is
-   * recorded as its creator.
-   */
-  system?: boolean
-  /**
-   * Runs first in the connecting transaction, before any lock (the legacy move takes the project's feedback → GitHub
-   * lock here and refuses when the move finished meanwhile: then nothing is inserted).
-   */
-  first?: (tx: Tx) => Promise<void>
 }
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
@@ -420,14 +410,11 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
-    await input.first?.(tx)
     // The workspace repository's lock first (`repo-lock.ts`), then the installation row, as every sync path.
     await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
-    if (input.system)
-      await tx.select({ id: project.id }).from(project).where(eq(project.id, input.project.id)).for('share')
-    else await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
+    await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
     const [existing] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
@@ -462,7 +449,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
         ...(visibility !== 'public' && input.confirmPrivate
           ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
           : {}),
-        createdByUserId: input.system ? null : input.userId,
+        createdByUserId: input.userId,
       })
       .returning()
     return toDto(row, true)
