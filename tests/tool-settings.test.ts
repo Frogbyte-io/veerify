@@ -75,6 +75,8 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   ['delete', '/api/projects/{slug}/statuses/{statusId}'],
   ['get', '/api/projects/{slug}/feedback-github'],
   ['put', '/api/projects/{slug}/feedback-github'],
+  ['get', '/api/projects/{slug}/feedback-github/repositories'],
+  ['post', '/api/projects/{slug}/feedback-github/connect'],
   // Inbox settings → Website forms
   ['get', '/api/support/projects/{projectId}/forms'],
   ['post', '/api/support/projects/{projectId}/forms'],
