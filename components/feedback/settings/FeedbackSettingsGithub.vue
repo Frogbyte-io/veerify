@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <FeedbackSettingsGithubApp :project="project" @loaded="appView = $event" />
+    <FeedbackSettingsGithubApp :project="project" @loaded="onAppLoaded" @failed="appFailed = true" />
     <SettingsSection
       v-if="showLegacy"
       title="Old GitHub integration"
@@ -143,6 +143,8 @@ export default {
     return {
       /** The App section's view (07C2): decides whether this old section shows and offers the move. */
       appView: null,
+      /** The App section could not load: an existing old integration still shows, so it can be used and changed. */
+      appFailed: false,
       isMigrating: false,
       migration: null,
       isSaving: false,
@@ -156,13 +158,14 @@ export default {
     }
   },
   computed: {
+    /** An old integration that has not moved to the App (a moved one keeps its row, but no longer does anything). */
     hasLegacy() {
       const current = this.integration
-      return Boolean(current && (current.repoFullName || current.hasAccessToken))
+      return Boolean(current && !current.movedToApp && (current.repoFullName || current.hasAccessToken))
     },
     /** Shown while the App is not set up, or while an old integration still exists (07C2). */
     showLegacy() {
-      if (!this.appView) return false
+      if (!this.appView) return this.appFailed && this.hasLegacy
       return !this.appView.appConfigured || this.hasLegacy
     },
     migrated() {
@@ -176,9 +179,11 @@ export default {
         one_way_repository: 'The repository syncs GitHub → Veerify only on the app; make it two-way first.',
       }
       if (this.migration?.status === 'migrated') {
-        return `Moved: ${this.migration.linked} linked issues${this.migration.missing ? `, ${this.migration.missing} no longer on GitHub` : ''}.`
+        return `Moved: ${this.migration.linked} linked issues${this.migration.missing ? `, ${this.migration.missing} links not moved (issue gone, in another repository, a pull request or linked elsewhere)` : ''}.`
       }
       if (this.migration?.reason) return reasons[this.migration.reason] || 'Not moved yet.'
+      // Not moved without a reason: the old integration changed while it was moving.
+      if (this.migration) return 'Not moved yet. Try again.'
       return 'Files feedback as “GitHub issue only” on the app, keeps your auto-create choice and existing links, and stops this integration.'
     },
     integration() {
@@ -258,6 +263,10 @@ export default {
     this.$router.replace({ query, hash: '#github' })
   },
   methods: {
+    onAppLoaded(view) {
+      this.appView = view
+      this.appFailed = false
+    },
     async migrate() {
       this.isMigrating = true
       try {

@@ -5,7 +5,7 @@
  *     tags: [Projects]
  *     summary: Get GitHub integration
  *     description: >
- *       Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getProjectGithubIntegration
  *     security:
  *       - cookieAuth: []
@@ -25,7 +25,7 @@
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubIntegration } from '~/server/database/schema/feedback'
-import { hasGithubIntegrationAccessToken } from '~/server/utils/github-integration'
+import { hasGithubIntegrationAccessToken, movedToApp } from '~/server/utils/github-integration'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireProjectCategoryAccess } from '~/server/utils/project-categories'
 
@@ -56,6 +56,7 @@ export default defineEventHandler(async (event) => {
       persistedAccessToken: integration.accessToken,
       oauthToken,
     }),
+    movedToApp: movedToApp(integration.settings),
     updatedAt: integration.updatedAt,
   })
 })

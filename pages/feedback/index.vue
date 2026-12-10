@@ -560,9 +560,10 @@
                       </Button>
                       <span
                         v-else-if="item.githubPending"
-                        class="text-muted-foreground text-xs"
+                        :class="['text-xs', item.githubPending.error ? 'text-destructive' : 'text-muted-foreground']"
+                        :title="item.githubPending.error || undefined"
                         :data-testid="`feedback-table-issue-pending-${item.id}`"
-                        >Creating on GitHub…</span
+                        >{{ item.githubPending.error ? 'GitHub issue failed' : 'Creating on GitHub…' }}</span
                       >
                       <span v-else class="text-muted-foreground text-xs">-</span>
                     </td>
@@ -867,6 +868,8 @@ export default {
       // Feedback on the GitHub App per project (07C2): `{ mode, connection, appConfigured }`.
       githubApps: {},
       githubApp: null,
+      githubPendingTimer: null,
+      githubPendingChecks: 0,
       feedbackRequestId: 0,
       kanbanNotice: '',
 
@@ -1080,6 +1083,7 @@ export default {
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.initProjectContext)
     }
     if (this.searchTimer) clearTimeout(this.searchTimer)
+    if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
   },
 
   methods: {
@@ -1430,7 +1434,8 @@ export default {
     /** The project's feedback → GitHub on the App when it files posts (07C2); it takes over from the old integration. */
     githubAppFor(item) {
       const app = this.isAll ? this.githubApps[item?.project?.id] : this.githubApp
-      return app && app.appConfigured && app.mode !== 'off' && app.connection ? app : null
+      // A repository that cannot take issues now (the server would refuse with 409) does not count.
+      return app && app.appConfigured && app.mode !== 'off' && app.connection && !app.connection.problem ? app : null
     },
 
     githubActionLabel(item) {
@@ -1500,7 +1505,7 @@ export default {
         const response = await $fetch(`/api/feedback/${item.id}/github-issue`, { method: 'POST' })
         item.githubPending = { error: null }
         // The issue shows once the worker created it.
-        setTimeout(() => this.loadFeedback?.(), 5_000)
+        this.watchGithubPending()
         toast.success(
           response?.data?.kind === 'task'
             ? `Created ${response.data.key}; its GitHub issue follows`
@@ -1511,6 +1516,25 @@ export default {
       } finally {
         this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter((id) => id !== item.id)
       }
+    },
+
+    /** Reloads the list every 5 s, for up to a minute, while a post's GitHub issue is still on its way. */
+    watchGithubPending() {
+      if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
+      this.githubPendingChecks = 0
+      this.checkGithubPendingLater()
+    },
+
+    checkGithubPendingLater() {
+      if (this.githubPendingChecks >= 12) return
+      this.githubPendingTimer = setTimeout(async () => {
+        this.githubPendingTimer = null
+        this.githubPendingChecks++
+        await this.loadFeedback().catch(() => {})
+        if (this.feedbackItems.some((item) => item.githubPending && !item.githubPending.error)) {
+          this.checkGithubPendingLater()
+        }
+      }, 5_000)
     },
 
     updateStatusCounts() {

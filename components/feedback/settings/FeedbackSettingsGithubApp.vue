@@ -134,6 +134,28 @@
           <div v-if="pickerLoading" class="space-y-2">
             <Skeleton v-for="n in 3" :key="n" class="h-9 w-full" />
           </div>
+          <div v-else-if="sharing" class="space-y-3" data-testid="feedback-github-share">
+            <p class="text-sm">
+              <span class="font-medium">{{ sharing.fullName }}</span> is
+              {{ sharing.visibility === 'internal' ? 'internal' : 'private' }}. With “Task + GitHub issue”, its issue
+              titles, bodies and comments will be visible to everyone who can open this project, including people who
+              cannot see the repository on GitHub.
+            </p>
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" size="sm" :disabled="connecting !== null" @click="sharing = null"
+                >Cancel</Button
+              >
+              <Button
+                size="sm"
+                :disabled="connecting !== null"
+                data-testid="feedback-github-share-confirm"
+                @click="connect(sharing, true)"
+              >
+                <Icon v-if="connecting !== null" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                Connect and share
+              </Button>
+            </div>
+          </div>
           <div v-else-if="pickerError" class="py-4 text-center">
             <p class="mb-2 text-sm text-destructive">{{ pickerError }}</p>
             <Button variant="outline" size="sm" @click="loadRepositories">Retry</Button>
@@ -198,7 +220,7 @@ export default {
   props: {
     project: { type: Object, required: true },
   },
-  emits: ['loaded'],
+  emits: ['loaded', 'failed'],
   data() {
     return {
       isLoading: true,
@@ -211,6 +233,8 @@ export default {
       pickerError: null,
       repositories: [],
       connecting: null,
+      /** A private or internal repository waiting for the admin's sharing confirmation ("Task + GitHub issue"). */
+      sharing: null,
       selectClass: SELECT_CLASS,
     }
   },
@@ -266,6 +290,7 @@ export default {
         this.apply(response.data)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the GitHub settings')
+        this.$emit('failed')
       } finally {
         this.isLoading = false
       }
@@ -284,6 +309,7 @@ export default {
       }
     },
     openPicker() {
+      this.sharing = null
       this.pickerOpen = true
       this.loadRepositories()
     },
@@ -299,16 +325,29 @@ export default {
         this.pickerLoading = false
       }
     },
-    async connect(repo) {
+    /**
+     * Connects a repository. For "Task + GitHub issue" a private or internal one first needs the admin's confirmation
+     * that its issues are shared with the project (as in Tasks settings); "GitHub issue only" needs none.
+     */
+    async connect(repo, confirmedSharing = false) {
+      const needsSharing = this.form.mode === 'task_and_issue' && repo.visibility !== 'public'
+      if (needsSharing && !confirmedSharing) {
+        this.sharing = repo
+        return
+      }
       this.connecting = repo.repoId
       try {
-        const response = await $fetch(`${this.api}/connect`, { method: 'POST', body: { repoId: repo.repoId } })
+        const response = await $fetch(`${this.api}/connect`, {
+          method: 'POST',
+          body: { repoId: repo.repoId, ...(needsSharing ? { confirmPrivate: true } : {}) },
+        })
         const draft = { ...this.form }
         const fresh = await $fetch(this.api)
         this.view = fresh.data
         // Keep what is being edited, and pick the new repository.
         this.form = { ...draft, connectionId: response.data.id }
         this.pickerOpen = false
+        this.sharing = null
         toast.success(`Connected ${repo.fullName}`)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not connect the repository'))

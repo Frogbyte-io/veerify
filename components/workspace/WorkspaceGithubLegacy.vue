@@ -29,6 +29,7 @@ const REASONS = {
   no_installation: 'no GitHub account connected',
   repo_not_reachable: 'the app cannot reach the repository',
   github_unavailable: 'GitHub was not reachable',
+  one_way_repository: 'the repository syncs GitHub → Veerify only',
 }
 
 /** Workspace settings → GitHub: where each project's move from the old integration stands (Stage 07C2). */
@@ -57,10 +58,12 @@ export default {
     },
     statusText(row) {
       if (row.status === 'migrated') {
-        return row.missing ? `Moved (${row.missing} issues gone on GitHub)` : 'Moved'
+        // Links not moved: the issue is gone, was in another repository, is a pull request, or is linked elsewhere.
+        return row.missing ? `Moved (${row.missing} links not moved)` : 'Moved'
       }
       if (row.status === 'not_tried') return 'Not moved yet'
-      return `Not moved: ${REASONS[row.reason] || row.reason}`
+      // No reason: the old integration changed while it was moving; the next run tries again.
+      return `Not moved: ${REASONS[row.reason] || 'not finished yet'}`
     },
   },
 }
