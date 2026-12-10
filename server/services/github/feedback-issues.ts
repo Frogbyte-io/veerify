@@ -94,10 +94,12 @@ export function feedbackConnectionProblem(
 ): FeedbackConnectionProblem | null {
   if (connection.accessLostAt) return 'access_lost'
   if (installation.suspendedAt) return 'suspended'
+  // One-way first: it rules the repository out for either mode, while `not_shared` only matters for a task (the form
+  // hides `not_shared` in "issue only" mode, so a one-way private repository must not report it).
+  if (!writesToGithub(connection)) return 'one_way'
   // "Issue only" shows nothing of the repository in the project (only its issues' open / closed state), so a private
   // repository needs no sharing confirmation for it; a task does.
   if (mode === 'task_and_issue' && !connectionSharesContent(connection)) return 'not_shared'
-  if (!writesToGithub(connection)) return 'one_way'
   return null
 }
 
