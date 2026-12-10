@@ -1,0 +1,458 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { createError } from 'h3'
+import { db } from '~/server/database/drizzle'
+import {
+  githubInstallation,
+  githubLabelMapping,
+  githubRepoConnection,
+  taskGithubIssue,
+  type GithubLabelMappingRow,
+  type GithubRepoConnectionRow,
+} from '~/server/database/schema/github'
+import { task, taskLabel } from '~/server/database/schema/tasks'
+import { labelNameKey, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { createLabelLocked } from '~/server/services/tasks/labels'
+import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
+import { installationAuth } from './actor-token'
+import type { GithubAppConfig } from './config'
+import { listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
+import { prefixed } from './mapping'
+import { enqueueSyncOp } from './outbox'
+import { lockWorkspaceRepositories } from './repo-lock'
+import { fromGithub, sameRepository, withLockedConnection } from './repos'
+import { deliverySharesContent } from './sharing'
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * GitHub label ↔ Tasks label mapping per repository connection (Stage 08B,
+ * `docs/plans/2026-12-06-tasks-module/stage-08-labels.md`). Nothing is mapped by default. A mapped label syncs both ways
+ * on the connection's linked issues; unmapped labels never leave Veerify and GitHub's unmapped labels never reach a
+ * task. Reserved labels (`type:*`, `priority:*`, routing labels) carry other meaning and cannot be mapped.
+ *
+ * Writes take the repository's lock (`withLockedConnection`), then the project's task space lock when they create
+ * labels. Every mapping change removes the GitHub label from the snapshot of the connection's links and queues a read
+ * of each, so the next merge ends in the union of both sides (nothing is removed).
+ */
+
+export const LabelMappingErrorCode = {
+  LABEL_RESERVED: 'LABEL_RESERVED',
+  LABEL_MAPPED: 'LABEL_MAPPED',
+} as const
+
+/** Why a GitHub label cannot be mapped. */
+export type ReservedReason = 'type' | 'priority' | 'routing' | 'routing_elsewhere'
+
+export interface GithubLabelRowDto {
+  id: number
+  name: string
+  /** `#rrggbb`, or null when GitHub sent none. */
+  color: string | null
+  description: string | null
+  reserved: ReservedReason | null
+  /** The Tasks label it is mapped to. */
+  taskLabelId: string | null
+}
+
+export interface LabelMappingView {
+  connectionId: string
+  repoFullName: string
+  /** False when GitHub listed more labels than Veerify reads (1,000): the rest are not shown. */
+  complete: boolean
+  labels: GithubLabelRowDto[]
+}
+
+export interface MapAllResult {
+  mapped: number
+  created: number
+  /** GitHub labels left unmapped, with why. */
+  skipped: { name: string; reason: 'label_mapped_elsewhere' | 'label_limit' }[]
+}
+
+function fail(statusCode: 400 | 404 | 409, code: string, message: string): never {
+  const statusMessage = { 400: 'Bad Request', 404: 'Not Found', 409: 'Conflict' }[statusCode]
+  throw createError({ statusCode, statusMessage, data: createErrorResponse(code, message) })
+}
+
+/** Why a label is reserved: type and priority labels, and the routing label of any connection of the repository. */
+export function reservedReason(
+  name: string,
+  routing: { own: string | null; elsewhere: (string | null)[] }
+): ReservedReason | null {
+  if (prefixed(name, 'type') !== null) return 'type'
+  if (prefixed(name, 'priority') !== null) return 'priority'
+  const key = name.trim().toLowerCase()
+  if (routing.own && routing.own.trim().toLowerCase() === key) return 'routing'
+  if (routing.elsewhere.some((label) => label && label.trim().toLowerCase() === key)) return 'routing_elsewhere'
+  return null
+}
+
+/** GitHub's `rrggbb` (no `#`) as a label colour, or null. */
+function colorOf(label: Pick<GithubLabelPayload, 'color'>): string | null {
+  return label.color ? normalizeLabelColor(`#${label.color}`) : null
+}
+
+/** The project's connection, readable now: reachable and allowed to share the repository's issues (409 otherwise). */
+async function readableConnection(proj: { id: string; organizationId: string }, connectionId: string) {
+  const [row] = await db
+    .select({ connection: githubRepoConnection, installation: githubInstallation })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
+  if (!row || row.installation.organizationId !== proj.organizationId) {
+    fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
+  }
+  if (row.connection.accessLostAt || row.installation.suspendedAt) {
+    fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
+  }
+  if (!deliverySharesContent(row.connection, null)) {
+    fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')
+  }
+  return row.connection
+}
+
+async function readLabels(config: GithubAppConfig, connection: GithubRepoConnectionRow) {
+  return fromGithub(async () => {
+    const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
+    const ctx: CallContext = { config, auth: auth.auth, quotaKey: connection.installationRowId }
+    return listRepositoryLabels(ctx, connection.repoId)
+  })
+}
+
+/** The routing labels of the repository's connections in the workspace: this connection's and the others'. */
+async function routingLabels(executor: Tx | typeof db, connection: GithubRepoConnectionRow, organizationId: string) {
+  const rows = await executor
+    .select({ id: githubRepoConnection.id, labelFilter: githubRepoConnection.labelFilter })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(eq(githubRepoConnection.repoId, connection.repoId), eq(githubInstallation.organizationId, organizationId))
+    )
+  return {
+    own: rows.find((row) => row.id === connection.id)?.labelFilter ?? null,
+    elsewhere: rows.filter((row) => row.id !== connection.id).map((row) => row.labelFilter),
+  }
+}
+
+/**
+ * After mappings of `githubLabelIds` changed on a connection: the ids leave the snapshot of its links, and each linked
+ * issue is read again (paced by the worker), so the next merge ends in the union of both sides.
+ */
+export async function afterMappingChange(tx: Tx, connection: { projectId: string; repoId: number }, ids: number[]) {
+  if (!ids.length) return
+  const links = await tx
+    .select({ id: taskGithubIssue.id, taskId: taskGithubIssue.taskId, state: taskGithubIssue.state })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(and(eq(taskGithubIssue.repoId, connection.repoId), eq(task.projectId, connection.projectId)))
+  if (!links.length) return
+  await tx
+    .update(taskGithubIssue)
+    .set({
+      snapLabels: sql`array(select unnest(${taskGithubIssue.snapLabels}) except select unnest(${bigintArray(ids)}::bigint[]) order by 1)`,
+    })
+    .where(
+      inArray(
+        taskGithubIssue.id,
+        links.map((link) => link.id)
+      )
+    )
+  const live = await tx
+    .select({ taskId: taskGithubIssue.taskId })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(
+      and(
+        inArray(
+          taskGithubIssue.id,
+          links.map((link) => link.id)
+        ),
+        eq(taskGithubIssue.state, 'linked'),
+        isNull(task.deletedAt)
+      )
+    )
+  for (const link of live) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+}
+
+/** A Postgres array literal of ids, sent as one parameter (drizzle spreads JS arrays into lists). */
+export function bigintArray(ids: number[]): string {
+  return `{${ids.map((id) => Math.trunc(id)).join(',')}}`
+}
+
+/** Mappings of the connection, by GitHub label id. */
+async function mappingsOf(executor: Tx | typeof db, connectionId: string) {
+  const rows = await executor.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+  return new Map(rows.map((row) => [row.githubLabelId, row]))
+}
+
+/**
+ * Brings stored mappings up to date with a listing: names GitHub changed are stored, and when the listing was complete,
+ * mappings of labels GitHub no longer has are dropped (as `label.deleted` would). Returns whether any was dropped.
+ */
+async function refreshFromListing(
+  tx: Tx,
+  connection: GithubRepoConnectionRow,
+  listing: { labels: GithubLabelPayload[]; complete: boolean }
+): Promise<boolean> {
+  const byId = new Map(listing.labels.map((label) => [label.id, label]))
+  const stored = await mappingsOf(tx, connection.id)
+  const gone: number[] = []
+  for (const mapping of stored.values()) {
+    const label = byId.get(mapping.githubLabelId)
+    if (!label) {
+      if (listing.complete) gone.push(mapping.githubLabelId)
+    } else if (label.name !== mapping.githubLabelName || label.node_id !== mapping.githubLabelNodeId) {
+      await tx
+        .update(githubLabelMapping)
+        .set({ githubLabelName: label.name, githubLabelNodeId: label.node_id, updatedAt: new Date() })
+        .where(eq(githubLabelMapping.id, mapping.id))
+    }
+  }
+  if (gone.length) {
+    await tx
+      .delete(githubLabelMapping)
+      .where(and(eq(githubLabelMapping.connectionId, connection.id), inArray(githubLabelMapping.githubLabelId, gone)))
+    await afterMappingChange(tx, connection, gone)
+  }
+  return gone.length > 0
+}
+
+/**
+ * The repository's GitHub labels with their mapping and why some are reserved (project members). Listing also stores
+ * names GitHub changed and drops mappings of labels GitHub deleted, so things work without the `label` webhook.
+ */
+export async function listLabelMappings(
+  config: GithubAppConfig,
+  proj: { id: string; organizationId: string },
+  connectionId: string
+): Promise<LabelMappingView> {
+  const connection = await readableConnection(proj, connectionId)
+  const listing = await readLabels(config, connection)
+  const mappings = await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, proj.organizationId, [connection.repoId])
+    const [current] = await tx
+      .select()
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.id, connection.id), eq(githubRepoConnection.projectId, proj.id)))
+    if (!current) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
+    await refreshFromListing(tx, current, listing)
+    return {
+      byId: await mappingsOf(tx, connection.id),
+      routing: await routingLabels(tx, current, proj.organizationId),
+    }
+  })
+  const labels = listing.labels
+    .map(
+      (label): GithubLabelRowDto => ({
+        id: label.id,
+        name: label.name,
+        color: colorOf(label),
+        description: label.description ?? null,
+        reserved: reservedReason(label.name, mappings.routing),
+        taskLabelId: mappings.byId.get(label.id)?.taskLabelId ?? null,
+      })
+    )
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return { connectionId: connection.id, repoFullName: connection.repoFullName, complete: listing.complete, labels }
+}
+
+export type MappingTarget = 'none' | 'create' | { labelId: string }
+
+/** The project label named like `name` (any case and spacing). */
+async function labelNamed(tx: Tx, projectId: string, name: string) {
+  const [row] = await tx
+    .select()
+    .from(taskLabel)
+    .where(and(eq(taskLabel.projectId, projectId), sql`lower(${taskLabel.name}) = ${labelNameKey(name)}`))
+  return row ?? null
+}
+
+/** Writes one mapping (replacing the GitHub label's earlier one). The caller holds the repository and space locks. */
+async function writeMapping(
+  tx: Tx,
+  connection: GithubRepoConnectionRow,
+  label: GithubLabelPayload,
+  taskLabelId: string,
+  userId: string
+): Promise<void> {
+  const stored = await mappingsOf(tx, connection.id)
+  const other = [...stored.values()].find(
+    (mapping) => mapping.taskLabelId === taskLabelId && mapping.githubLabelId !== label.id
+  )
+  if (other) {
+    fail(
+      409,
+      LabelMappingErrorCode.LABEL_MAPPED,
+      `That label is mapped to “${other.githubLabelName}” already. Unmap it first.`
+    )
+  }
+  const existing = stored.get(label.id)
+  if (existing?.taskLabelId === taskLabelId) return
+  const now = new Date()
+  if (existing) {
+    await tx
+      .update(githubLabelMapping)
+      .set({
+        taskLabelId,
+        githubLabelName: label.name,
+        githubLabelNodeId: label.node_id,
+        createdByUserId: userId,
+        updatedAt: now,
+      })
+      .where(eq(githubLabelMapping.id, existing.id))
+  } else {
+    await tx.insert(githubLabelMapping).values({
+      id: randomUUID(),
+      connectionId: connection.id,
+      repoId: connection.repoId,
+      githubLabelId: label.id,
+      githubLabelNodeId: label.node_id,
+      githubLabelName: label.name,
+      taskLabelId,
+      createdByUserId: userId,
+      createdAt: now,
+      updatedAt: now,
+    })
+  }
+}
+
+/**
+ * Maps one GitHub label (project admins): to an existing project label, to a new one copying GitHub's name and colour
+ * (`create`; an existing label of that name is used instead), or unmaps it (`none`). The label is read from GitHub,
+ * never taken from the client. 400 `LABEL_RESERVED`, 409 `LABEL_MAPPED` when the project label is mapped to another
+ * GitHub label of this repository.
+ */
+export async function setLabelMapping(
+  config: GithubAppConfig,
+  proj: { id: string; organizationId: string },
+  userId: string,
+  connectionId: string,
+  githubLabelId: number,
+  target: MappingTarget
+): Promise<{ taskLabelId: string | null }> {
+  const connection = await readableConnection(proj, connectionId)
+  const listing = await readLabels(config, connection)
+  const label = listing.labels.find((item) => item.id === githubLabelId)
+  return withLockedConnection(proj, userId, connectionId, {}, async (tx, locked) => {
+    if (!label) {
+      // Gone from GitHub (or past the listing cap): unmapping still works.
+      if (target !== 'none') fail(404, ErrorCode.NOT_FOUND, 'GitHub label not found')
+    } else if (target !== 'none') {
+      const reason = reservedReason(label.name, await routingLabels(tx, locked, proj.organizationId))
+      if (reason) fail(400, LabelMappingErrorCode.LABEL_RESERVED, reservedMessage(reason))
+    }
+    const before = (await mappingsOf(tx, locked.id)).get(githubLabelId)
+    if (target === 'none') {
+      if (!before) return { taskLabelId: null }
+      await tx.delete(githubLabelMapping).where(eq(githubLabelMapping.id, before.id))
+      await afterMappingChange(tx, locked, [githubLabelId])
+      return { taskLabelId: null }
+    }
+    await lockTaskSpaces(tx, [projectSpace(locked.projectId)])
+    let taskLabelId: string
+    if (target === 'create') {
+      const named = await labelNamed(tx, locked.projectId, label!.name)
+      taskLabelId =
+        named?.id ??
+        (
+          await createLabelLocked(tx, locked.projectId, userId, {
+            name: normalizeLabelName(label!.name).slice(0, 50).trim(),
+            color: colorOf(label!) ?? undefined,
+          })
+        ).id
+    } else {
+      const [own] = await tx
+        .select({ id: taskLabel.id })
+        .from(taskLabel)
+        .where(and(eq(taskLabel.id, target.labelId), eq(taskLabel.projectId, locked.projectId)))
+      if (!own) fail(400, 'UNKNOWN_LABEL', 'Label not found in this project')
+      taskLabelId = own.id
+    }
+    await writeMapping(tx, locked, label!, taskLabelId, userId)
+    if (before?.taskLabelId !== taskLabelId) await afterMappingChange(tx, locked, [githubLabelId])
+    return { taskLabelId }
+  })
+}
+
+function reservedMessage(reason: ReservedReason): string {
+  switch (reason) {
+    case 'type':
+      return 'Type labels set the task type and cannot be mapped'
+    case 'priority':
+      return 'Priority labels set the task priority and cannot be mapped'
+    case 'routing':
+      return 'This is the routing label of this repository and cannot be mapped'
+    case 'routing_elsewhere':
+      return 'This label routes issues to another project and cannot be mapped'
+  }
+}
+
+/**
+ * Maps every unmapped, non-reserved GitHub label to the project label of the same name, creating missing ones with
+ * GitHub's colour (project admins), in one transaction. Skipped: a project label already mapped to another GitHub
+ * label of this repository, and labels past the project's label cap.
+ */
+export async function mapAllByName(
+  config: GithubAppConfig,
+  proj: { id: string; organizationId: string },
+  userId: string,
+  connectionId: string
+): Promise<MapAllResult> {
+  const connection = await readableConnection(proj, connectionId)
+  const listing = await readLabels(config, connection)
+  return withLockedConnection(proj, userId, connectionId, {}, async (tx, locked) => {
+    await lockTaskSpaces(tx, [projectSpace(locked.projectId)])
+    const routing = await routingLabels(tx, locked, proj.organizationId)
+    const stored = await mappingsOf(tx, locked.id)
+    const mappedTaskLabels = new Set([...stored.values()].map((mapping) => mapping.taskLabelId))
+    const result: MapAllResult = { mapped: 0, created: 0, skipped: [] }
+    const changed: number[] = []
+    const candidates = listing.labels
+      .filter((label) => !stored.has(label.id) && !reservedReason(label.name, routing))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    for (const label of candidates) {
+      let target = await labelNamed(tx, locked.projectId, label.name)
+      if (target && mappedTaskLabels.has(target.id)) {
+        result.skipped.push({ name: label.name, reason: 'label_mapped_elsewhere' })
+        continue
+      }
+      if (!target) {
+        try {
+          target = await createLabelLocked(tx, locked.projectId, userId, {
+            name: normalizeLabelName(label.name).slice(0, 50).trim(),
+            color: colorOf(label) ?? undefined,
+          })
+          result.created++
+        } catch (error) {
+          if ((error as { data?: { error?: { code?: string } } }).data?.error?.code !== 'LABEL_LIMIT') throw error
+          result.skipped.push({ name: label.name, reason: 'label_limit' })
+          continue
+        }
+      }
+      await writeMapping(tx, locked, label, target.id, userId)
+      mappedTaskLabels.add(target.id)
+      changed.push(label.id)
+      result.mapped++
+    }
+    await afterMappingChange(tx, locked, changed)
+    return result
+  })
+}
+
+/** The connection's mappings (for the sync), keyed by GitHub label id and by Tasks label id. */
+export async function connectionLabelMap(executor: Tx | typeof db, connectionId: string) {
+  const rows = await executor.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+  return labelMapOf(rows)
+}
+
+export function labelMapOf(rows: GithubLabelMappingRow[]) {
+  return {
+    rows,
+    byGithubId: new Map(rows.map((row) => [row.githubLabelId, row])),
+    byTaskLabelId: new Map(rows.map((row) => [row.taskLabelId, row])),
+  }
+}
+
+export type LabelMap = ReturnType<typeof labelMapOf>

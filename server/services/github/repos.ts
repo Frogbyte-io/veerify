@@ -7,6 +7,7 @@ import { member } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  githubLabelMapping,
   feedbackGithubIssue,
   githubRepoConnection,
   taskGithubComment,
@@ -337,7 +338,7 @@ function defaultKey(row: { installationRowId: string; repoId: number }): string 
 }
 
 /** The connections that share `row`'s default: the same repository through the same installation. */
-function sameRepository(row: { installationRowId: string; repoId: number }) {
+export function sameRepository(row: { installationRowId: string; repoId: number }) {
   return and(
     eq(githubRepoConnection.installationRowId, row.installationRowId),
     eq(githubRepoConnection.repoId, row.repoId)
@@ -481,8 +482,31 @@ export function parseLabelFilter(value: unknown): string | null {
   return label
 }
 
+/**
+ * A routing label may not be a GitHub label mapped to a Tasks label on a connection of the same repository (Stage 08B):
+ * 409 `LABEL_MAPPED`. Call under the repository's lock (mapping writes take it too).
+ */
+async function assertRoutingLabelUnmapped(
+  tx: Tx,
+  connection: { installationRowId: string; repoId: number },
+  labelFilter: string
+): Promise<void> {
+  const [mapped] = await tx
+    .select({ id: githubLabelMapping.id })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .where(
+      and(
+        sameRepository(connection),
+        sql`lower(${githubLabelMapping.githubLabelName}) = ${labelFilter.trim().toLowerCase()}`
+      )
+    )
+    .limit(1)
+  if (mapped) fail(409, 'LABEL_MAPPED', 'This label is mapped to a Tasks label. Unmap it first.')
+}
+
 /** Loads a connection of the project, then runs `write` with its installation and the project admin locked. */
-async function withLockedConnection<T>(
+export async function withLockedConnection<T>(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
@@ -539,6 +563,7 @@ export async function updateConnection(
   }
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
+    if (changes.labelFilter) await assertRoutingLabelUnmapped(tx, connection, changes.labelFilter)
     if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
       // A connection that cannot take issues must not displace a default that can.
       fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
