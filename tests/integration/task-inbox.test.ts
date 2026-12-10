@@ -3,13 +3,14 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { project } from '../../server/database/schema/feedback'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import { previewProjectMove, transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import { requireLinkableConversation } from '../../server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '../../server/utils/task-input'
-import { taskFixture } from './task-fixtures'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
 // Lets a test make the conversation access check fail the way a database error would.
 const access = vi.hoisted(() => ({ failure: null as Error | null }))
@@ -102,6 +103,31 @@ describe('tasks from Inbox conversations (real Postgres)', () => {
     await expect(
       createTask(f.proj, f.ownerId, { title: 'Too late', inboxConversationId: otherConversationId })
     ).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('a project task links only a conversation of its own project', async () => {
+    await expect(
+      createTask(f.other, f.ownerId, { title: 'Wrong project', inboxConversationId: conversationId })
+    ).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  it('creating a linked task takes the project before the conversation, so a project deletion cannot deadlock it', async () => {
+    // A project deletion locks the project row, then cascades into its conversations. The create now waits for
+    // the project before it touches the conversation, so the deletion's cascade step finds the conversation free.
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: project.id }).from(project).where(eq(project.id, f.proj.id)).for('update')
+      },
+      () => createTask(f.proj, f.ownerId, { title: 'Race', inboxConversationId: conversationId }),
+      async (tx) => {
+        await tx
+          .select({ id: conversation.id })
+          .from(conversation)
+          .where(eq(conversation.id, conversationId))
+          .for('update')
+      }
+    )
+    expect(settled.status).toBe('fulfilled')
   })
 
   it('the link is set on create only', async () => {

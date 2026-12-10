@@ -20250,7 +20250,7 @@ export const openapiPaths = {
                 "appendToDescription": {
                   "type": "string",
                   "maxLength": 2000,
-                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                  "description": "A line added at the end of the description as it is when the write runs (not with description); 400 when the result would exceed 50000 characters"
                 },
                 "expectAssigned": {
                   "type": "string",

@@ -12,6 +12,8 @@ import {
 } from '~/lib/task-view-config'
 import {
   EPIC_STATUSES,
+  TASK_DESCRIPTION_MAX,
+  TASK_DESCRIPTION_TOO_LONG,
   TASK_LINK_KINDS,
   TASK_MOVE_ASSIGNEES_MAX,
   TASK_PRIORITIES,
@@ -51,7 +53,7 @@ const recurrence = z
 
 const taskFields = {
   title: z.string().trim().min(1, 'Title is required').max(300, 'Title must be 300 characters or fewer'),
-  description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
+  description: z.string().max(TASK_DESCRIPTION_MAX, TASK_DESCRIPTION_TOO_LONG),
   type: z.enum(TASK_TYPES),
   status: z.enum(TASK_STATUSES),
   priority: z.enum(TASK_PRIORITIES),

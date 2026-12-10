@@ -16,6 +16,7 @@ import {
 import { personalSpace, projectSpace } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, getTask, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
 import { getStorageProvider } from '../../server/utils/storage'
+import { TASK_DESCRIPTION_MAX } from '../../lib/tasks'
 import { taskFixture } from './task-fixtures'
 
 // Local storage in a temp folder, as the server uses it with STORAGE_DRIVER=local.
@@ -211,6 +212,18 @@ describe('task description images (real Postgres, local storage)', () => {
     await updateTask(space, t.id, f.memberId, { description: 'Edited meanwhile' })
     await updateTask(space, t.id, f.ownerId, { appendToDescription: '![a](/api/tasks/images/abcdefgh)' } as never)
     expect((await getTask(space, t.id))?.description).toBe('Edited meanwhile\n![a](/api/tasks/images/abcdefgh)')
+  })
+
+  it('appendToDescription cannot grow a description past the limit a full edit has', async () => {
+    const space = projectSpace(f.proj.id)
+    const t = await createTask(f.proj, f.ownerId, { title: 'Long', description: 'x'.repeat(TASK_DESCRIPTION_MAX - 5) })
+    // 'abcd' plus the joining newline is exactly the limit.
+    await updateTask(space, t.id, f.ownerId, { appendToDescription: 'abcd' } as never)
+    expect((await getTask(space, t.id))?.description).toHaveLength(TASK_DESCRIPTION_MAX)
+    await expect(updateTask(space, t.id, f.ownerId, { appendToDescription: 'e' } as never)).rejects.toMatchObject({
+      statusCode: 400,
+    })
+    expect((await getTask(space, t.id))?.description).toHaveLength(TASK_DESCRIPTION_MAX)
   })
 
   it('names a pasted image after its type', () => {
