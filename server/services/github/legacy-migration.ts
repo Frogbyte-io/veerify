@@ -7,7 +7,10 @@ import {
   feedbackGithubSettings,
   githubInstallation,
   githubRepoConnection,
+  githubSyncOp,
+  taskGithubIssue,
 } from '~/server/database/schema/github'
+import { task } from '~/server/database/schema/tasks'
 import { notMovedToApp } from '~/server/utils/github-integration'
 import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
@@ -86,6 +89,50 @@ async function unmovedLinkPosts(integrationId: string, record: MigrationRecord):
     .leftJoin(feedbackGithubIssue, eq(feedbackGithubIssue.feedbackId, githubIssueLink.feedbackId))
     .where(eq(githubIssueLink.githubIntegrationId, integrationId))
   return new Set(rows.filter((row) => !row.moved && !unmovable.has(row.feedbackId)).map((row) => row.feedbackId))
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Whether a connection is used (read under its repository lock): chosen for feedback, carrying feedback issues or sync
+ * work, or with task issue links of its project through its repository and installation.
+ */
+export async function connectionInUse(
+  tx: Tx,
+  projectId: string,
+  connection: { id: string; repoId: number; installationRowId: string }
+): Promise<boolean> {
+  const [settings] = await tx
+    .select({ id: feedbackGithubSettings.projectId })
+    .from(feedbackGithubSettings)
+    .where(eq(feedbackGithubSettings.connectionId, connection.id))
+    .limit(1)
+  if (settings) return true
+  const [issue] = await tx
+    .select({ id: feedbackGithubIssue.id })
+    .from(feedbackGithubIssue)
+    .where(eq(feedbackGithubIssue.connectionId, connection.id))
+    .limit(1)
+  if (issue) return true
+  const [op] = await tx
+    .select({ id: githubSyncOp.id })
+    .from(githubSyncOp)
+    .where(eq(githubSyncOp.connectionId, connection.id))
+    .limit(1)
+  if (op) return true
+  const [linked] = await tx
+    .select({ id: taskGithubIssue.id })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(
+      and(
+        eq(task.projectId, projectId),
+        eq(taskGithubIssue.repoId, connection.repoId),
+        eq(taskGithubIssue.installationRowId, connection.installationRowId)
+      )
+    )
+    .limit(1)
+  return Boolean(linked)
 }
 
 /** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
@@ -314,9 +361,12 @@ export async function migrateLegacyGithubIntegration(
     const lockedRecord = (current.settings?.appMigration as MigrationRecord | undefined) ?? null
     const wasMigrated = lockedRecord?.status === 'migrated'
     // This run started before another one's cutover and connected the repository afterwards (an admin may have
-    // disconnected it since that cutover): the connection it made goes again, and nothing else changes.
+    // disconnected it since that cutover): the connection it made goes again, and nothing else changes. Not when
+    // something uses it already (an admin chose it for feedback, or issues and tasks are linked through it).
     if (wasMigrated && previous?.status !== 'migrated') {
-      if (madeByThisRun) await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, locked.id))
+      if (madeByThisRun && !(await connectionInUse(tx, projectId, locked))) {
+        await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, locked.id))
+      }
       movedMeanwhile = lockedRecord
       return
     }

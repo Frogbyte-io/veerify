@@ -14,7 +14,11 @@ import {
 import { task } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import { legacyReport, migrateLegacyGithubIntegration } from '../../server/services/github/legacy-migration'
+import {
+  connectionInUse,
+  legacyReport,
+  migrateLegacyGithubIntegration,
+} from '../../server/services/github/legacy-migration'
 import { resetQuotas } from '../../server/services/github/quota'
 import { lockWorkspaceRepositories } from '../../server/services/github/repo-lock'
 import { forgetInstallationTokens } from '../../server/services/github/tokens'
@@ -403,6 +407,24 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
       }
     })
 
+    it('a public repository the installation does not list is not reachable through the direct lookup', async () => {
+      const outside = await legacyProject('outside')
+      try {
+        const repo = github.addRepo({ id: repoIds.api + 50, full_name: 'acme/outside', visibility: 'public' })
+        github.options.notInstalled.add(repo.id)
+        github.options.omitRepositoryList = true
+        await expect(migrateLegacyGithubIntegration(config, outside.projectId)).resolves.toMatchObject({
+          status: 'not_migrated',
+          reason: 'repo_not_reachable',
+        })
+        expect(
+          await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.projectId, outside.projectId))
+        ).toHaveLength(0)
+      } finally {
+        await db.delete(project).where(eq(project.id, outside.projectId))
+      }
+    })
+
     it('repositories added to an installation move the workspace once the delivery committed', async () => {
       const proj = await legacyProject('web')
       const deliveryId = randomUUID()
@@ -637,6 +659,41 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
       } finally {
         await db.delete(project).where(eq(project.id, proj.projectId))
         await db.delete(githubInstallation).where(eq(githubInstallation.id, otherInstallation))
+      }
+    })
+
+    it('a connection the overlapping run made is kept once something uses it', async () => {
+      const proj = await movableProject()
+      const connectionId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: connectionId,
+        projectId: proj.projectId,
+        installationRowId: rowId,
+        repoId: repoIds.api,
+        repoFullName: 'acme/api',
+        repoVisibility: 'public',
+      })
+      const connection = { id: connectionId, repoId: repoIds.api, installationRowId: rowId }
+      try {
+        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(false)
+        await db
+          .insert(feedbackGithubSettings)
+          .values({ projectId: proj.projectId, mode: 'issue_only', connectionId, autoCreate: false })
+        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(true)
+        await db.delete(feedbackGithubSettings).where(eq(feedbackGithubSettings.projectId, proj.projectId))
+        const used = await post(proj.projectId, proj.productId, 'Filed there')
+        await db.insert(feedbackGithubIssue).values({
+          id: randomUUID(),
+          feedbackId: used.id,
+          connectionId,
+          installationRowId: rowId,
+          repoId: repoIds.api,
+          repoFullName: 'acme/api',
+          state: 'pending_create',
+        })
+        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(true)
+      } finally {
+        await db.delete(project).where(eq(project.id, proj.projectId))
       }
     })
   })
