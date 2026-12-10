@@ -279,6 +279,18 @@ describe('resolveThread (real Postgres)', () => {
     expect(result.conversationId).toBeNull()
   })
 
+  it('matches a snoozed conversation on subject, so the reply wakes it (#39)', async () => {
+    await db.update(conversation).set({ status: 'snoozed' }).where(eq(conversation.id, threadedConversationId))
+
+    const result = await resolve(
+      { messageId: 'new@x.com', inReplyTo: null, references: [], subject: 'Re: Invoice question' },
+      contactId
+    )
+    expect(result).toEqual({ conversationId: threadedConversationId, matchedBy: 'subject' })
+
+    await db.update(conversation).set({ status: 'open' }).where(eq(conversation.id, threadedConversationId))
+  })
+
   it('does not match a resolved conversation on subject', async () => {
     await db.update(conversation).set({ status: 'resolved' }).where(eq(conversation.id, threadedConversationId))
 
