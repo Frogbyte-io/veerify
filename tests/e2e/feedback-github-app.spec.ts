@@ -25,8 +25,8 @@ import { deleteProjectViaApi } from './helpers/projects'
 /**
  * Stage 07C2: feedback on the GitHub App. An admin picks "GitHub issue only" and a repository in Feedback settings →
  * GitHub; a new post creates an issue in the fake GitHub; closing it there (signed webhook) completes the post; with
- * "Task + GitHub issue" the list's action makes a Backlog task with an issue; moving the old (read-only) integration
- * shows the App settings it turned on. Screenshots go to E2E_SCREENSHOT_DIR.
+ * "Task + GitHub issue" the list's action makes a Backlog task with an issue; the detail page files a post too.
+ * Screenshots go to E2E_SCREENSHOT_DIR.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
