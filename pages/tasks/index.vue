@@ -153,6 +153,8 @@
           </div>
         </header>
 
+        <TaskGithubConnectBanner />
+
         <Input
           v-if="searchOpen"
           ref="search"

@@ -54,6 +54,18 @@ export async function recordGithubIdentity(account: { providerId: string; accoun
       // Never the error message: a failed query lists its parameters.
       errorName: error instanceof Error ? error.name : typeof error,
     })
+    return
+  }
+  // Issues already assigned to them on GitHub (best effort; later deliveries and reads still converge).
+  try {
+    const { catchUpGithubAssignments } = await import('~/server/services/github/link-catchup')
+    await catchUpGithubAssignments(account.userId, Number(account.accountId))
+  } catch (error) {
+    logger.warn('Could not catch up GitHub assignments', {
+      userId: account.userId,
+      // Never the error message: a failed query lists its parameters.
+      errorName: error instanceof Error ? error.name : typeof error,
+    })
   }
 }
 

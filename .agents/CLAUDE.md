@@ -314,6 +314,10 @@ integration (`github_integration`, Feedback settings → GitHub) is read-only si
   delivery's transaction. The old integration (`github_integration`) is read-only: it keeps syncing the issues it
   linked, but its filing, PUT, connect and OAuth return answer 410 / save nothing and nothing creates issues through
   it. Moving off it: `legacy-migration.ts` (report on the old row's `settings.appMigration`).
+- Linking a GitHub account later (`recordGithubIdentity` → `link-catchup.ts`) drops the person's id from the merge base
+  of tasks that do not have them and queues quiet reads (they are added, not notified) and pushes (Veerify-only
+  assignments go to GitHub). Without it the next sync would unassign them on GitHub. `/tasks` asks people without
+  GitHub to connect it (`TaskGithubConnectBanner`, `GET /api/tasks/github-account`).
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 - Feedback on GitHub (App filing, its settings, the move to the App) takes
