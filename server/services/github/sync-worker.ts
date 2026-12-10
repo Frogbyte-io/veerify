@@ -27,6 +27,7 @@ import {
   markFeedbackIssueRefused,
   markFeedbackIssueStopped,
 } from './feedback-issues'
+import { pushIssueLabels } from './sync-labels'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
 import {
   createIssueForOp,
@@ -61,6 +62,7 @@ const HANDLERS: Partial<Record<SyncOpKind, Handler>> = {
   issue_create: createIssueForOp,
   issue_push: pushIssue,
   issue_close: pushIssue,
+  issue_labels: pushIssueLabels,
   comment_push: syncComment,
   comment_delete: syncComment,
   issue_read: readIssueOp,
@@ -163,6 +165,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
         return 'failed'
       }
       if (op.kind === 'issue_create') await forgetRefusedTaskCreate(op.taskId)
+      // A refused label push ends here: its in-flight marker goes with it.
+      if (op.kind === 'issue_labels' && op.taskId) {
+        await db.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.taskId, op.taskId))
+      }
       await finishOp(op)
       return 'failed'
     }
@@ -224,6 +230,9 @@ async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
 async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string) {
   if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
     await tx.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
+  }
+  if (op.kind === 'issue_labels') {
+    await tx.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
   }
   // A stopped comment delete keeps its mirror `deleting`: switching back to two-way queues a sync for it
   // (`resumeTwoWay`), which removes the copy from GitHub then (the comment was hidden or deleted in two-way).

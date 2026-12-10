@@ -32,10 +32,13 @@ dashboard URL (`BETTER_AUTH_URL`).
    | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**       |
    | Organization permissions                               | Members: **Read-only**                                    |
    | Account permissions                                    | Email addresses: **Read-only**                            |
-   | Subscribe to events                                    | **Issues**, **Issue comment**                             |
+   | Subscribe to events                                    | **Issues**, **Issue comment**, **Label**                  |
    | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App) |
 
    Installation, installation repositories and authorization-revoked events reach every App without a checkbox.
+   **Label** (renames and deletes of mapped labels) needs only the Metadata permission every App has, so existing
+   installations are not asked to approve anything again; tick it in the App's settings. Without it, mappings still
+   work: names are refreshed whenever the mapping dialog lists labels, and pushes use label node ids.
 
 3. After saving: note the **App ID** and the **Client ID**, **generate a client secret**, and **generate a private
    key** (a `.pem` file downloads).
@@ -194,6 +197,19 @@ change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`
   Internal comments never leave; making a synced comment internal deletes it on GitHub.
 - **Conflicts** (a field changed on both sides) notify the task's assignees ("GitHub sync" notification setting) and
   are resolved on the task page: keep Veerify's value, take GitHub's, or write a new title or description.
+
+## Labels (Tasks label mapping)
+
+Repository settings → Labels (Tasks settings → GitHub, `server/services/github/labels.ts`) maps a repository's GitHub
+labels to the project's Tasks labels, one to one per repository; nothing is mapped by default. `type:*`, `priority:*`
+and routing labels are reserved. On a two-way repository mapped labels sync both ways on linked issues, merged as sets
+(a label changed on one side wins, never a conflict); unmapped labels stay on their own side. On a GitHub → Veerify
+only repository GitHub's mapped label changes reach tasks and nothing is sent back; Tasks labels never on GitHub stay
+on the task. Pushes add and remove labels by node id through
+GraphQL (`issue_labels` ops, `sync-labels.ts`), never by name, so nothing is created on GitHub. A label renamed on
+GitHub keeps its mapping; a deleted one drops it (the Tasks label stays). Mapping a label ends with the union of both
+sides on existing linked issues of a two-way repository (on a one-way one, only on the task); a task already at its
+20-label cap leaves a GitHub label it has no room for on GitHub only, never removing it there.
 
 ## Reconcile (missed webhooks)
 

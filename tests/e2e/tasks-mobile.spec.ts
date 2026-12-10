@@ -220,9 +220,15 @@ test.describe('on a phone', () => {
       { x: box.left + box.width - 20, y: box.y },
       { dx: -box.width * 0.8, dy: 3, beforeEnd: () => shot(page, '03-swipe-left') }
     )
-    // Assign: the action sheet opens (it has the people; a personal task can move from it). Nothing is deleted.
+    // Assign: the sheet opens on the people only (a personal task says to move it first). Nothing is deleted.
     const sheet = page.getByTestId('task-actions-sheet')
     await expect(sheet).toBeVisible()
+    await expect(sheet.getByTestId('task-actions-assign-personal')).toBeVisible()
+    await expect(sheet.getByTestId('task-actions-status-done')).toHaveCount(0)
+    await expect(sheet.getByTestId('task-actions-delete')).toHaveCount(0)
+    // More actions shows the rest.
+    await sheet.getByTestId('task-actions-more').click()
+    await expect(sheet.getByTestId('task-actions-status-done')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(sheet).toBeHidden()
     await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
@@ -459,7 +465,7 @@ test.describe('on a phone', () => {
     expect((await stored(page.request, task))?.status).toBe('todo')
   })
 
-  test('a tap on a row left open closes it without opening the task; a sideways slip in select mode selects', async ({
+  test('a short swipe springs back without opening anything; a sideways slip in select mode selects', async ({
     page,
   }) => {
     await login(page)
@@ -468,14 +474,11 @@ test.describe('on a phone', () => {
     const row = page.getByTestId(`task-row-${task.key}`)
     await expect(row).toBeVisible({ timeout: PAGE_LOAD })
     const client = await page.context().newCDPSession(page)
-    // A short left swipe leaves the row open on its Assign button.
+    // A short left swipe springs back: no sheet, the row closes and the list stays.
     let box = await centerOf(row)
-    await touch(client, { x: box.left + box.width - 40, y: box.y }, { dx: -110, dy: 2 })
-    await expect(page.getByTestId(`task-swipe-assign-${task.key}`)).toBeVisible()
-    // A tap on the row closes it and stays on the list.
-    box = await centerOf(row)
-    await touch(client, { x: box.left + 60, y: box.y }, { dx: 0, dy: 0 })
-    await expect(page.getByTestId(`task-swipe-assign-${task.key}`)).toHaveCount(0)
+    await touch(client, { x: box.left + box.width - 40, y: box.y }, { dx: -80, dy: 2 })
+    await expect(row.getByTestId('task-swipe-actions')).toHaveCount(0)
+    await expect(page.getByTestId('task-actions-sheet')).toHaveCount(0)
     await page.waitForTimeout(300)
     await expect(page).toHaveURL(/\/tasks(\?|$)/)
     expect(await stored(page.request, task)).not.toBeNull()

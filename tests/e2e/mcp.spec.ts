@@ -138,7 +138,9 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
     const anonymousBody = JSON.stringify(await anonymous.json())
     expect(anonymousBody).toContain('No valid API key.')
     expect(anonymousBody).toContain('/api/device/code')
-    expect(anonymous.headers()['www-authenticate']).toBe('Bearer realm="veerify"')
+    expect(anonymous.headers()['www-authenticate']).toMatch(
+      /^Bearer realm="veerify", resource_metadata="[^"]+\/.well-known\/oauth-protected-resource\/mcp"$/
+    )
 
     // A cookie session is not enough: /mcp accepts only personal API keys
     const cookieOnly = await cookieContext.post('/mcp', {
@@ -147,7 +149,9 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
     })
     expect(cookieOnly.status()).toBe(401)
     expect(JSON.stringify(await cookieOnly.json())).toContain('device')
-    expect(cookieOnly.headers()['www-authenticate']).toBe('Bearer realm="veerify"')
+    expect(cookieOnly.headers()['www-authenticate']).toMatch(
+      /^Bearer realm="veerify", resource_metadata="[^"]+\/.well-known\/oauth-protected-resource\/mcp"$/
+    )
 
     // Cookie plus a valid key: the key wins and the request acts as the key
     const cookieAndKey = await cookieContext.post('/mcp', {
@@ -212,5 +216,7 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
   // Revoked key: the very next request is refused
   const revoked = await rpc(bareContext, key, INITIALIZE)
   expect(revoked.status()).toBe(401)
-  expect(revoked.headers()['www-authenticate']).toBe('Bearer realm="veerify"')
+  expect(revoked.headers()['www-authenticate']).toMatch(
+    /^Bearer realm="veerify", resource_metadata="[^"]+\/.well-known\/oauth-protected-resource\/mcp"$/
+  )
 }

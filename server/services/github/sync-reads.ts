@@ -34,6 +34,7 @@ import {
   type VerifiedRepository,
 } from './sync-outbound'
 import { connectionSharesContent, visibilityOf } from './sharing'
+import { verifyPendingMappings } from './labels'
 
 /**
  * Reads from GitHub the worker runs in the background (Stage 07B): an issue whose order of deliveries was unclear
@@ -272,5 +273,10 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
       for (const item of links) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: item.taskId })
     }
   )
+  // Then label mappings taken out of the sync (08B), confirmed or removed by GitHub's answer for their labels: only
+  // while the repository may share its content with the project (as GitHub just said).
+  const [after] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
+  // A GitHub that cannot answer fails the op: it retries with the worker's backoff (the visibility is already stored).
+  if (after && !after.accessLostAt && connectionSharesContent(after)) await verifyPendingMappings(config, connection.id)
   return DONE
 }

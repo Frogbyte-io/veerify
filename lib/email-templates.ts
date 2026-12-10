@@ -1015,3 +1015,124 @@ Sent on behalf of ${project}. Powered by Veerify
 
   return { subject, html, text }
 }
+
+// ---------------------------------------------------------------------------
+// Notification emails (server/services/notification-email/)
+// ---------------------------------------------------------------------------
+
+interface NotificationEmailCodeTemplateOptions {
+  name: string
+  code: string
+}
+
+/** The code that proves someone reads the address they want notification emails sent to. */
+export function notificationEmailCodeTemplate({ name, code }: NotificationEmailCodeTemplateOptions) {
+  const subject = `${code} is your Veerify code`
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      <h2 style="color:#1a1a1a">Confirm this address</h2>
+      <p style="color:#444">Hi ${escapeHtml(oneLine(name))}, enter this code in Settings → Notifications to send your Veerify notification emails here:</p>
+      <p style="font-size:28px;font-weight:700;letter-spacing:6px;color:#1a1a1a;margin:24px 0">${escapeHtml(code)}</p>
+      <p style="color:#666;font-size:13px">The code works for 30 minutes. If you did not ask for this, ignore this email: nothing will be sent here.</p>
+      <hr style="border:none;border-top:1px solid #eee;margin:24px 0"/>
+      <p style="color:#999;font-size:12px">Powered by Veerify</p>
+    </div>
+  `
+  const text = `Hi ${oneLine(name)}, enter this code in Settings → Notifications to send your Veerify notification emails here:
+
+${code}
+
+The code works for 30 minutes. If you did not ask for this, ignore this email: nothing will be sent here.
+`
+  return { subject, html, text }
+}
+
+export interface NotificationDigestItem {
+  kind: 'due' | 'assigned'
+  /** Task key, e.g. `WEB-12`. */
+  key: string
+  title: string
+  projectName: string | null
+  /** Who assigned it (`assigned` only). */
+  actorName: string | null
+  url: string
+}
+
+interface NotificationDigestTemplateOptions {
+  name: string
+  items: NotificationDigestItem[]
+  settingsUrl: string
+}
+
+const DIGEST_SECTIONS: Array<{ kind: NotificationDigestItem['kind']; heading: string }> = [
+  { kind: 'due', heading: 'Due today' },
+  { kind: 'assigned', heading: 'Assigned to you' },
+]
+
+/** Every notification someone chose email for, collected over 10 minutes, in one message. */
+export function notificationDigestTemplate({ name, items, settingsUrl }: NotificationDigestTemplateOptions) {
+  const only = items.length === 1 ? items[0]! : null
+  const subject = only
+    ? only.kind === 'due'
+      ? `${only.key} is due today: ${oneLine(only.title)}`
+      : `${only.actorName ? `${oneLine(only.actorName)} assigned you` : 'Assigned to you:'} ${only.key}: ${oneLine(only.title)}`
+    : `${items.length} task updates: ${DIGEST_SECTIONS.map(
+        (section) => [section, items.filter((i) => i.kind === section.kind).length] as const
+      )
+        .filter(([, count]) => count > 0)
+        .map(([section, count]) => `${count} ${section.heading.toLowerCase()}`)
+        .join(', ')}`
+
+  const detail = (item: NotificationDigestItem) =>
+    [item.projectName, item.kind === 'assigned' && item.actorName ? `assigned by ${item.actorName}` : null]
+      .filter(Boolean)
+      .map((part) => oneLine(part!))
+      .join(' · ')
+
+  const sections = DIGEST_SECTIONS.map((section) => ({
+    heading: section.heading,
+    items: items.filter((item) => item.kind === section.kind),
+  })).filter((section) => section.items.length > 0)
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      <p style="color:#444">Hi ${escapeHtml(oneLine(name))},</p>
+      ${sections
+        .map(
+          (section) => `
+      <h3 style="color:#1a1a1a;margin:24px 0 8px">${escapeHtml(section.heading)}</h3>
+      <ul style="padding-left:18px;margin:0">${section.items
+        .map((item) => {
+          const info = detail(item)
+          return `<li style="margin:0 0 12px 0">
+          <a href="${escapeHtml(item.url)}" style="color:#6366f1;text-decoration:none;font-weight:600">${escapeHtml(item.key)}</a>
+          <span style="color:#1a1a1a">${escapeHtml(oneLine(item.title))}</span>
+          ${info ? `<div style="font-size:12px;color:#888">${escapeHtml(info)}</div>` : ''}
+        </li>`
+        })
+        .join('')}</ul>`
+        )
+        .join('')}
+      <hr style="border:none;border-top:1px solid #eee;margin:24px 0"/>
+      <p style="color:#999;font-size:12px">You get this because you chose email for these notifications. <a href="${escapeHtml(settingsUrl)}" style="color:#999">Change your notification settings</a>.</p>
+    </div>
+  `
+
+  const text = `Hi ${oneLine(name)},
+${sections
+  .map(
+    (section) => `
+${section.heading}
+${section.items
+  .map((item) => {
+    const info = detail(item)
+    return `- ${item.key} ${oneLine(item.title)}${info ? ` (${info})` : ''}\n  ${item.url}`
+  })
+  .join('\n')}`
+  )
+  .join('\n')}
+
+Change your notification settings: ${settingsUrl}
+`
+  return { subject, html, text }
+}

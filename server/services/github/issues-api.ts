@@ -125,6 +125,35 @@ export function removeAssignees(ctx: CallContext, repoId: number, number: number
   })
 }
 
+/** A repository label as GitHub lists it. */
+export interface GithubLabelPayload {
+  id: number
+  node_id: string
+  name: string
+  color?: string | null
+  description?: string | null
+}
+
+const LABEL_PAGE = 100
+const MAX_LABEL_PAGES = 10
+
+/**
+ * The repository's labels (paged, ETag-cached per page). `complete` is false when the page cap stopped the listing, so
+ * a label missing from it is not proof that GitHub deleted it.
+ */
+export async function listRepositoryLabels(ctx: CallContext, repoId: number) {
+  const labels: GithubLabelPayload[] = []
+  for (let page = 1; page <= MAX_LABEL_PAGES; page++) {
+    const batch = await cachedGet<GithubLabelPayload[]>(ctx, `${repoPath(repoId)}/labels`, {
+      per_page: LABEL_PAGE,
+      page,
+    })
+    labels.push(...(batch ?? []))
+    if (!batch || batch.length < LABEL_PAGE) return { labels, complete: true }
+  }
+  return { labels, complete: false }
+}
+
 /** Whether the repository has the label (any case); `GET` by name. */
 export async function labelExists(ctx: CallContext, repoId: number, name: string): Promise<boolean> {
   try {

@@ -47,6 +47,7 @@ import WorkspaceGithub from '~/components/workspace/WorkspaceGithub.vue'
 import WorkspaceDataPrivacy from '~/components/workspace/WorkspaceDataPrivacy.vue'
 import WorkspaceBilling from '~/components/workspace/WorkspaceBilling.vue'
 import WorkspaceStatus from '~/components/workspace/WorkspaceStatus.vue'
+import WorkspaceIntegrationsTab from '~/components/workspace/WorkspaceIntegrationsTab.vue'
 const baseTabs = [
   { id: 'general', label: 'General', icon: 'lucide:building-2' },
   { id: 'members', label: 'Members', icon: 'lucide:users' },
@@ -61,7 +62,7 @@ const TAB_COMPONENTS = {
   members: 'WorkspaceMembers',
   projects: 'WorkspaceProjects',
   keys: 'WorkspaceApiKeys',
-  integrations: 'WorkspaceIntegrations',
+  integrations: 'WorkspaceIntegrationsTab',
   github: 'WorkspaceGithub',
   privacy: 'WorkspaceDataPrivacy',
   billing: 'WorkspaceBilling',
@@ -82,6 +83,7 @@ export default {
     WorkspaceDataPrivacy,
     WorkspaceBilling,
     WorkspaceStatus,
+    WorkspaceIntegrationsTab,
   },
 
   data() {
@@ -109,7 +111,8 @@ export default {
 
     // Billing is replaced by Status on self-hosted installs (old `#billing` / `?tab=billing` links).
     tabAliases() {
-      return this.isSelfHosted ? { billing: 'status' } : {}
+      // `agents`: connected apps and agent hand-off used to have their own tab.
+      return this.isSelfHosted ? { billing: 'status', agents: 'integrations' } : { agents: 'integrations' }
     },
 
     availableTabs() {
@@ -156,6 +159,7 @@ export default {
         case 'projects':
           return { canCreate: this.canManage }
         case 'integrations':
+          return { canManage: this.canManage, organizationSlug: this.organization.slug }
         case 'privacy':
           return { canManage: this.canManage }
         case 'github':

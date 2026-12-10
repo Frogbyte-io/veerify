@@ -22,13 +22,17 @@
   >
     <div class="flex items-center gap-2 mb-1.5">
       <Icon name="lucide:lock" class="w-3.5 h-3.5 shrink-0 text-warning" />
-      <span class="text-xs font-semibold uppercase tracking-wide text-warning">Internal note</span>
+      <span class="text-xs font-semibold uppercase tracking-wide text-warning">{{
+        message.suggestedReply ? 'Suggested reply' : 'Internal note'
+      }}</span>
       <span class="text-xs text-warning/75">· only visible to your project</span>
       <span class="ml-auto text-xs text-muted-foreground">{{ formattedTime }}</span>
     </div>
     <SupportMessageHtml v-if="renderableHtml" :html="renderableHtml" />
     <p v-else class="text-sm text-foreground whitespace-pre-wrap break-words">{{ messageBody }}</p>
-    <p class="text-xs text-muted-foreground mt-1.5">— {{ senderDisplayName }}</p>
+    <p class="text-xs text-muted-foreground mt-1.5">
+      — {{ senderDisplayName }}<template v-if="message.sentByApp"> via {{ message.sentByApp }}</template>
+    </p>
   </div>
 
   <!-- Incoming (customer, left) / outgoing (agent, right) reply bubbles. -->
@@ -42,7 +46,12 @@
       <AvatarFallback class="text-xs">{{ initials(senderDisplayName) }}</AvatarFallback>
     </Avatar>
     <div class="flex flex-col max-w-[75%]" :class="isOutgoing ? 'items-end' : 'items-start'">
-      <span class="text-xs text-muted-foreground mb-1 px-1">{{ senderDisplayName }}</span>
+      <span class="text-xs text-muted-foreground mb-1 px-1">
+        {{ senderDisplayName }}
+        <span v-if="message.sentByApp" data-testid="support-message-sent-by-app">
+          · sent by {{ message.sentByApp }} on their behalf
+        </span>
+      </span>
       <div
         class="rounded-xl px-3 py-2"
         :class="
