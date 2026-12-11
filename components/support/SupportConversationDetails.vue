@@ -68,7 +68,7 @@
                   class="underline-offset-2 hover:underline"
                   :disabled="isUpdating"
                   data-testid="support-thread-snooze-change"
-                  @click="openSnoozePicker"
+                  @click="openSnoozePicker(true)"
                 >
                   Change
                 </button>
@@ -297,7 +297,14 @@ export default {
   emits: ['close', 'update-conversation', 'convert-to-feedback', 'add-tag', 'remove-tag'],
 
   data() {
-    return { nowMs: Date.now(), ticker: null, snoozePicking: false, snoozeCustom: '', statusSelectKey: 0 }
+    return {
+      nowMs: Date.now(),
+      ticker: null,
+      snoozePicking: false,
+      snoozeChanging: false,
+      snoozeCustom: '',
+      statusSelectKey: 0,
+    }
   },
 
   computed: {
@@ -395,7 +402,9 @@ export default {
       this.openSnoozePicker()
     },
 
-    openSnoozePicker() {
+    /** `changing`: opened from Change on a snoozed conversation, so a pick sends only the new time. */
+    openSnoozePicker(changing = false) {
+      this.snoozeChanging = changing
       this.snoozePicking = true
       // Re-keying the select drops its focus; hand it to the picker's first option.
       this.$nextTick(() => this.$refs.snoozePicker?.querySelector('button')?.focus())
@@ -405,12 +414,10 @@ export default {
       this.snoozePicking = false
       this.snoozeCustom = ''
       const snoozedUntil = until ? until.toISOString() : null
-      // Change on a snoozed conversation sends only the new time: if a reply or the wake reopened it meanwhile, the
-      // server answers 409 instead of snoozing it again.
-      this.$emit(
-        'update-conversation',
-        this.conversation?.status === 'snoozed' ? { snoozedUntil } : { status: 'snoozed', snoozedUntil }
-      )
+      // Change sends only the new time, decided when the picker opened rather than from the live status: if a reply
+      // or the wake reopened it meanwhile, the server answers 409 instead of snoozing it again.
+      this.$emit('update-conversation', this.snoozeChanging ? { snoozedUntil } : { status: 'snoozed', snoozedUntil })
+      this.snoozeChanging = false
     },
 
     onUpdate(field, value) {

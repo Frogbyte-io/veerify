@@ -1954,6 +1954,7 @@ export default {
         if ((err?.statusCode ?? err?.response?.status) === 409) {
           await Promise.all([
             this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
+            this.loadMessages({ generation, projectId, inboxId, conversationId }),
             this.loadConversations(true, { generation, projectId, inboxId }),
           ])
         }
