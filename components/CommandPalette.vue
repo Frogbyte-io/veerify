@@ -8,7 +8,8 @@
         <DialogTitle>Command palette</DialogTitle>
         <DialogDescription>Search for an action, a page or a project, then press Enter.</DialogDescription>
       </DialogHeader>
-      <Command data-testid="command-palette">
+      <!-- A new key on each open: a palette reopened while still closing starts empty, input included. -->
+      <Command :key="session" data-testid="command-palette">
         <CommandInput
           placeholder="Search or run a command…"
           class="pr-8"
@@ -41,8 +42,8 @@
               </CommandShortcut>
             </CommandItem>
           </CommandGroup>
-          <!-- Record search (#125 phase 2). Each result carries the query it was found for, so the input's filter
-               keeps it. -->
+          <!-- Record search (#125 phase 2). Results are the answer for the typed text, so the input's filter does not
+               apply to them (CommandSearchGroup / CommandSearchItem). -->
           <div v-if="search.query" data-testid="command-search">
             <p
               v-if="search.loading"
@@ -51,13 +52,13 @@
             >
               Searching…
             </p>
-            <CommandGroup
+            <CommandSearchGroup
               v-for="group in searchGroups"
-              :key="`${group.id}:${search.foundFor}`"
+              :key="group.id"
               :heading="group.label"
               :data-testid="`command-search-group-${group.id}`"
             >
-              <CommandItem
+              <CommandSearchItem
                 v-for="item in group.items"
                 :key="item.id"
                 :value="item.id"
@@ -69,19 +70,26 @@
                   <span class="block truncate">{{ item.title }}</span>
                   <span v-if="item.detail" class="block truncate text-xs text-muted-foreground">{{ item.detail }}</span>
                 </span>
-                <span class="hidden"> {{ search.foundFor }}</span>
-              </CommandItem>
-            </CommandGroup>
-            <CommandGroup v-if="offerCreateTask" :key="`create:${search.foundFor}`" heading="Tasks">
-              <CommandItem
+              </CommandSearchItem>
+            </CommandSearchGroup>
+            <p
+              v-if="searchDone && search.contactProjectsSkipped"
+              class="px-3 py-2 text-xs text-muted-foreground"
+              data-testid="command-search-contacts-skipped"
+            >
+              Contact search is limited to the first {{ contactProjectsMax }} of
+              {{ contactProjectsMax + search.contactProjectsSkipped }} projects with Inbox.
+            </p>
+            <CommandSearchGroup v-if="offerCreateTask" heading="Tasks">
+              <CommandSearchItem
                 value="search:create-task"
                 data-testid="command-search-create-task"
                 @select="createTaskFromSearch"
               >
                 <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
                 <span class="truncate">Create task “{{ search.foundFor }}”</span>
-              </CommandItem>
-            </CommandGroup>
+              </CommandSearchItem>
+            </CommandSearchGroup>
             <p
               v-if="nothingFound"
               class="py-6 text-center text-sm text-muted-foreground"
@@ -105,7 +113,14 @@ import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
 import { apiErrorStatus } from '~/lib/api-error'
 import { getCommandSections } from '~/lib/command-actions'
 import { closeCommandPalette, commandPalette, isCommandPaletteShortcut } from '~/lib/command-palette'
-import { SEARCH_DEBOUNCE_MS, SEARCH_GROUPS, searchableQuery, searchRecords, searchScope } from '~/lib/command-search'
+import {
+  CONTACT_PROJECTS_MAX,
+  SEARCH_DEBOUNCE_MS,
+  SEARCH_GROUPS,
+  searchableQuery,
+  searchRecords,
+  searchScope,
+} from '~/lib/command-search'
 import { navVisibilityContext } from '~/lib/mobile-shell'
 import { isAllProjects } from '~/lib/project-scope'
 import { pathAfterProjectSwitch, switchActiveProject } from '~/lib/project-switch'
@@ -124,11 +139,23 @@ export default {
       hasActiveOrganization: useState('hasActiveOrganization', () => null),
       // An action that opens a page dialog runs once the palette has closed, so focus goes to that dialog.
       pendingDialogRun: null,
+      /** Bumped on each open; keys the command list so it starts empty. */
+      session: 0,
       switching: false,
       altLabel: 'Alt',
       kbdClass: 'rounded border border-b-2 bg-background px-1 font-mono text-[10px] leading-4 text-muted-foreground',
       // Record search: `query` as typed (searchable), `foundFor` the query `results` answer.
-      search: { query: '', foundFor: '', loading: false, results: [], failed: [], request: 0, timer: null },
+      search: {
+        query: '',
+        foundFor: '',
+        loading: false,
+        results: [],
+        failed: [],
+        contactProjectsSkipped: 0,
+        request: 0,
+        timer: null,
+      },
+      contactProjectsMax: CONTACT_PROJECTS_MAX,
     }
   },
   computed: {
@@ -147,10 +174,17 @@ export default {
     },
     /** Nothing matched: offer a new task starting from what was typed (where Tasks is on somewhere). */
     offerCreateTask() {
-      return this.searchDone && !this.search.results.length && tasksPresence.anywhere
+      // Not when the task search failed: the task may exist already.
+      return (
+        this.searchDone &&
+        !this.search.results.length &&
+        !this.search.failed.includes('tasks') &&
+        tasksPresence.anywhere
+      )
     },
+    /** Only when every kind was searched: after a failure, "Could not search …" says it instead. */
     nothingFound() {
-      return this.searchDone && !this.search.results.length && !this.offerCreateTask
+      return this.searchDone && !this.search.results.length && !this.search.failed.length && !this.offerCreateTask
     },
     failedText() {
       const labels = Object.fromEntries(SEARCH_GROUPS.map((group) => [group.id, group.label.toLowerCase()]))
@@ -174,6 +208,7 @@ export default {
         this.resetSearch()
         return
       }
+      this.session++
       // Refresh the tool switches if they are stale (a cached answer costs nothing).
       loadActiveProject().catch(() => {})
       // Reopened while still closing, the dialog keeps its content and skips the input's autofocus.
@@ -227,11 +262,13 @@ export default {
     },
     onSearchInput(raw) {
       const query = searchableQuery(String(raw ?? '')) || ''
-      clearTimeout(this.search.timer)
+      // Same query (a space added): the pending search stays.
       if (query === this.search.query) return
+      clearTimeout(this.search.timer)
       this.search.query = query
       this.search.results = []
       this.search.failed = []
+      this.search.contactProjectsSkipped = 0
       this.search.foundFor = ''
       this.search.request++
       if (!query) {
@@ -247,6 +284,7 @@ export default {
         if (request !== this.search.request) return
         this.search.results = found.results
         this.search.failed = found.failed
+        this.search.contactProjectsSkipped = found.contactProjectsSkipped
         this.search.foundFor = query
         this.search.loading = false
       }, SEARCH_DEBOUNCE_MS)
@@ -259,6 +297,7 @@ export default {
       this.search.loading = false
       this.search.results = []
       this.search.failed = []
+      this.search.contactProjectsSkipped = 0
     },
     openResult(item) {
       this.setOpen(false)
