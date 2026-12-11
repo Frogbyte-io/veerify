@@ -143,9 +143,9 @@ Use this as a pass/fail checklist for a manual regression run.
 - [ ] Deleting category can reassign existing feedback
 - [ ] Appearance tab saves banner/theme/footer options
 - [ ] Custom footer renders on public board when enabled
-- [ ] GitHub tab loads integration state and repo selector
-- [ ] GitHub connect button initiates OAuth connect flow
-- [ ] GitHub settings save (sync/auto-create toggles)
+- [ ] Workspace settings → GitHub installs the GitHub App on a GitHub account
+- [ ] Feedback settings → GitHub loads the mode and lists the App's repositories; Connect adds one
+- [ ] Feedback settings → GitHub saves the mode and automatic filing
 - [ ] Domain tab saves custom domain and verify check runs
 - [ ] Embed tab copy snippet works and iframe preview loads
 - [ ] Danger zone delete product removes product from list
