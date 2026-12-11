@@ -3,26 +3,27 @@
  * /api/user/github-move:
  *   post:
  *     tags: [User]
- *     summary: Ask to move a GitHub sign-in to this account
+ *     summary: Move a GitHub sign-in to this account
  *     description: >
- *       Starts moving a GitHub account that signs in to another Veerify user to the caller. Nothing moves yet: the
- *       caller then connects GitHub (better-auth `link-social`) within 10 minutes, in the same browser session, and the
- *       GitHub callback moves the account if it belongs to another user. The other user is told by email. Browser
- *       session only (403 for personal API keys).
+ *       Starts Connect GitHub for the caller with a move request: when GitHub sends this browser back (within 10
+ *       minutes) and the GitHub account signs in to another Veerify user, it moves to the caller and that user is told
+ *       by email. Returns the GitHub URL to open. Only this OAuth round trip can move the account; a cancelled one
+ *       leaves nothing behind that a later Connect GitHub could use. Browser session only (403 for personal API keys).
  *     operationId: startGithubMove
  *     security:
  *       - cookieAuth: []
  *     responses:
- *       200: { description: "Move requested; `data.expiresAt` is when the request lapses" }
+ *       200: { description: "`data.url` is the GitHub authorization page to open in this browser" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "Personal API key, or a cross-site request" }
  *       409: { description: "This account already has a GitHub account connected" }
  *       503: { description: "GitHub sign-in is not set up on this server" }
  */
 import { and, eq } from 'drizzle-orm'
+import { auth } from '~/lib/auth'
 import { db } from '~/server/database/drizzle'
 import { account } from '~/server/database/schema/auth'
-import { startGithubMove } from '~/server/services/auth/github-move'
+import { GITHUB_MOVE_RETURN_PATH, startGithubMove } from '~/server/services/auth/github-move'
 import { requireGithubApp } from '~/server/services/github/config'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { requireSameOrigin } from '~/server/utils/device-http'
@@ -46,6 +47,26 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const { expiresAt } = await startGithubMove({ userId: session.user.id, sessionId: session.session.id })
-  return createSuccessResponse({ expiresAt: expiresAt.toISOString() })
+  // better-auth's own Connect GitHub, started here so the move request is tied to its OAuth state.
+  const { headers, response } = await auth.api.linkSocialAccount({
+    body: {
+      provider: 'github',
+      callbackURL: `${GITHUB_MOVE_RETURN_PATH}&github=moved`,
+      errorCallbackURL: `${GITHUB_MOVE_RETURN_PATH}&github=link-failed`,
+    },
+    headers: event.headers,
+    returnHeaders: true,
+  })
+  const state = new URL(response.url).searchParams.get('state')
+  if (!state) {
+    throw createError({
+      statusCode: 502,
+      statusMessage: 'Bad Gateway',
+      data: createErrorResponse(ErrorCode.INTERNAL_ERROR, 'Could not start Connect GitHub'),
+    })
+  }
+  await startGithubMove({ userId: session.user.id, state })
+  // The OAuth state cookie better-auth set for this browser.
+  for (const cookie of headers.getSetCookie()) appendResponseHeader(event, 'set-cookie', cookie)
+  return createSuccessResponse({ url: response.url })
 })

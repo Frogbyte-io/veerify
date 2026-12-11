@@ -26,6 +26,7 @@ type FakeEvent = {
   session: { user: { id: string; email?: string; name?: string }; session: { id: string } }
   headers: Record<string, string> | Headers
   body?: unknown
+  setCookies?: string[]
 }
 const headerOf = (event: FakeEvent, name: string) =>
   event.headers instanceof Headers ? (event.headers.get(name) ?? undefined) : event.headers[name]
@@ -36,16 +37,19 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 vi.stubGlobal('getHeader', headerOf)
 vi.stubGlobal('readBody', async (event: FakeEvent) => event.body)
 vi.stubGlobal('getRequestURL', () => new URL('http://localhost:3000/api/user/github-move'))
+vi.stubGlobal('appendResponseHeader', (event: FakeEvent, _name: string, value: string) =>
+  (event.setCookies ??= []).push(value)
+)
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireInteractiveSession: async (event: FakeEvent) => event.session,
 }))
 
 const { auth, handleAuthRequest } = await import('../../lib/auth')
 const { sendPasswordResetEmail, sendGithubSignInMovedEmail, sendPasswordAddedEmail } = await import('~/lib/email')
-const { startGithubMove, GITHUB_MOVE_INTENT_TTL_MS } = await import('../../server/services/auth/github-move')
+const { decryptOAuthToken } = await import('better-auth/oauth2')
 const moveRoute = (await import('../../server/api/user/github-move.post')).default as unknown as (
   event: FakeEvent
-) => Promise<{ success: boolean; data: { expiresAt: string } }>
+) => Promise<{ success: boolean; data: { url: string } }>
 
 const passwordRoute = (await import('../../server/api/user/password.post')).default as unknown as (
   event: FakeEvent
@@ -55,10 +59,10 @@ const baseURL = (process.env.BETTER_AUTH_URL || 'http://localhost:3000').replace
 const RETURN_PATH = '/settings?tab=integrations'
 const createdEmails: string[] = []
 
-function fakeGithub(profile: { id: number; login: string; email: string }) {
+function fakeGithub(profile: { id: number; login: string; email: string }, accessToken = `ghu_${profile.id}`) {
   return mockGithubFetch({
     'POST /login/oauth/access_token': {
-      body: { access_token: `ghu_${profile.id}`, token_type: 'bearer', scope: 'read:user,user:email' },
+      body: { access_token: accessToken, token_type: 'bearer', scope: 'read:user,user:email' },
     },
     'GET /user': {
       body: { id: profile.id, login: profile.login, name: profile.login, email: null, avatar_url: null },
@@ -128,6 +132,32 @@ async function connectGithub(cookie: string, profile: { id: number; login: strin
   return new URL(done.headers.get('location') ?? '', baseURL)
 }
 
+/** Settings → Move GitHub to this account: the route starts Connect GitHub; returns its state and the browser cookie. */
+async function startMove(user: { id: string }, cookie: string) {
+  const event: FakeEvent = {
+    session: { user: { id: user.id }, session: { id: await sessionIdOf(cookie) } },
+    headers: new Headers({ cookie, origin: baseURL, 'sec-fetch-site': 'same-origin' }),
+  }
+  const started = await moveRoute(event)
+  expect(started.success).toBe(true)
+  const url = new URL(started.data.url)
+  expect(url.host).toBe('github.com')
+  const stateCookie = (event.setCookies ?? []).map((c) => c.split(';')[0]).join('; ')
+  return { state: url.searchParams.get('state') ?? '', cookie: [cookie, stateCookie].filter(Boolean).join('; ') }
+}
+
+/** GitHub sends the browser back to better-auth's callback. */
+async function returnFromGithub(
+  started: { state: string; cookie: string },
+  profile: { id: number; login: string; email: string },
+  accessToken?: string
+) {
+  fakeGithub(profile, accessToken)
+  const done = await callback(started.state, started.cookie)
+  expect(done.status).toBe(302)
+  return new URL(done.headers.get('location') ?? '', baseURL)
+}
+
 async function sessionIdOf(cookie: string) {
   const current = await auth.api.getSession({ headers: new Headers({ cookie }) })
   return current!.session.id
@@ -158,18 +188,18 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     vi.stubGlobal('getHeader', headerOf)
     vi.stubGlobal('readBody', async (event: FakeEvent) => event.body)
     vi.stubGlobal('getRequestURL', () => new URL('http://localhost:3000/api/user/github-move'))
+    vi.stubGlobal('appendResponseHeader', (event: FakeEvent, _name: string, value: string) =>
+      (event.setCookies ??= []).push(value)
+    )
   })
 
   afterAll(async () => {
     const rows = await db.select({ id: user.id }).from(user).where(inArray(user.email, createdEmails))
     const ids = rows.map((row) => row.id)
     if (ids.length) {
-      await db.delete(verification).where(
-        inArray(
-          verification.identifier,
-          ids.map((id) => `github-move:${id}`)
-        )
-      )
+      await db
+        .delete(verification)
+        .where(and(like(verification.identifier, 'github-move:%'), inArray(verification.value, ids)))
       await db.delete(user).where(inArray(user.id, ids))
     }
   })
@@ -226,19 +256,14 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     expect(await userRow(owner.user.id)).toMatchObject({ githubId: String(github.id) })
   })
 
-  it('a requested move plus a fresh GitHub callback moves the account and tells the old user', async () => {
+  it('Move GitHub to this account moves it in that GitHub round trip, with its new tokens, and tells the old user', async () => {
     const github = newGithub('mover')
     const personal = await signUpWithGithub(github)
     const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
     vi.mocked(sendGithubSignInMovedEmail).mockClear()
 
-    const started = await moveRoute({
-      session: { user: { id: work.user.id }, session: { id: await sessionIdOf(work.cookie) } },
-      headers: { origin: baseURL, 'sec-fetch-site': 'same-origin' },
-    })
-    expect(started.success).toBe(true)
-
-    const location = await connectGithub(work.cookie, github)
+    const started = await startMove(work.user, work.cookie)
+    const location = await returnFromGithub(started, github, 'ghu_fresh_after_move')
     expect(location.pathname).toBe('/settings')
     expect(location.searchParams.get('github')).toBe('moved')
     expect(location.searchParams.get('error')).toBeNull()
@@ -246,12 +271,23 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     expect(await githubOwner(github.id)).toEqual([work.user.id])
     expect(await userRow(work.user.id)).toMatchObject({ githubId: String(github.id), githubLogin: github.login })
     expect(await userRow(personal.user.id)).toMatchObject({ githubId: null, githubLogin: null })
+    // better-auth stored the tokens of this callback on the moved row.
+    const [row] = await db
+      .select()
+      .from(account)
+      .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(github.id))))
+    expect(
+      await decryptOAuthToken(
+        row.accessToken!,
+        (await auth.$context) as unknown as Parameters<typeof decryptOAuthToken>[1]
+      )
+    ).toBe('ghu_fresh_after_move')
     // The request is used up.
     expect(
       await db
         .select()
         .from(verification)
-        .where(eq(verification.identifier, `github-move:${work.user.id}`))
+        .where(eq(verification.identifier, `github-move:${started.state}`))
     ).toHaveLength(0)
     await vi.waitFor(() => expect(sendGithubSignInMovedEmail).toHaveBeenCalledTimes(1))
     expect(vi.mocked(sendGithubSignInMovedEmail).mock.calls[0][0]).toMatchObject({
@@ -270,28 +306,46 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     expect(newSession.userId).toBe(work.user.id)
   })
 
-  it('a move request only counts for the session that made it, once, and for ten minutes', async () => {
+  it('a move request belongs to its own OAuth round trip: cancelled, expired or other ones never move anything', async () => {
     const github = newGithub('guarded')
     const personal = await signUpWithGithub(github)
     const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
 
-    // Made by another session of the same user.
-    await startGithubMove({ userId: work.user.id, sessionId: `other-session-${randomUUID()}` })
+    // Cancelled on GitHub, then an ordinary Connect GitHub: another state, so no move.
+    const cancelled = await startMove(work.user, work.cookie)
+    const denied = await handleAuthRequest(
+      new Request(
+        `${baseURL}/api/auth/callback/github?error=access_denied&state=${encodeURIComponent(cancelled.state)}`,
+        { headers: { cookie: cancelled.cookie } }
+      )
+    )
+    expect(denied.headers.get('location')).toMatch(/error=access_denied/)
     let location = await connectGithub(work.cookie, github)
     expect(location.searchParams.get('error')).toBe('account_already_linked_to_different_user')
     expect(await githubOwner(github.id)).toEqual([personal.user.id])
 
     // Expired.
-    const sessionId = await sessionIdOf(work.cookie)
-    await startGithubMove({ userId: work.user.id, sessionId }, new Date(Date.now() - GITHUB_MOVE_INTENT_TTL_MS - 1000))
-    location = await connectGithub(work.cookie, github)
+    const expired = await startMove(work.user, work.cookie)
+    await db
+      .update(verification)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(verification.identifier, `github-move:${expired.state}`))
+    location = await returnFromGithub(expired, github)
     expect(location.searchParams.get('error')).toBe('account_already_linked_to_different_user')
     expect(await githubOwner(github.id)).toEqual([personal.user.id])
 
-    // Proving a different GitHub account that is free just links that one; the request is used up on the way.
-    await startGithubMove({ userId: work.user.id, sessionId })
+    // Another user's browser cannot use the state: better-auth checks it against the state cookie.
+    const stolen = await startMove(work.user, work.cookie)
+    const thief = await signUpWithPassword(`gh-move-thief-${randomUUID()}@example.com`)
+    fakeGithub(github)
+    const replay = await callback(stolen.state, thief.cookie)
+    expect(replay.headers.get('location')).toMatch(/error=/)
+    expect(await githubOwner(github.id)).toEqual([personal.user.id])
+
+    // A free GitHub account on a Move round trip just links normally.
+    const free = await startMove(work.user, work.cookie)
     const other = newGithub('free')
-    location = await connectGithub(work.cookie, other)
+    location = await returnFromGithub(free, other)
     expect(location.searchParams.get('error')).toBeNull()
     expect(await githubOwner(other.id)).toEqual([work.user.id])
     expect(await githubOwner(github.id)).toEqual([personal.user.id])
@@ -301,18 +355,22 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     const github = newGithub('wanted')
     const personal = await signUpWithGithub(github)
     const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+
+    // A move started before the work account connected another GitHub account.
+    const started = await startMove(work.user, work.cookie)
     const existing = newGithub('existing')
     await connectGithub(work.cookie, existing)
 
-    // The route refuses up front…
-    const sessionId = await sessionIdOf(work.cookie)
+    // The route now refuses up front…
     await expect(
-      moveRoute({ session: { user: { id: work.user.id }, session: { id: sessionId } }, headers: {} })
+      moveRoute({
+        session: { user: { id: work.user.id }, session: { id: await sessionIdOf(work.cookie) } },
+        headers: new Headers({ cookie: work.cookie }),
+      })
     ).rejects.toMatchObject({ statusCode: 409 })
 
-    // …and the callback re-checks, should the request predate the other connection.
-    await startGithubMove({ userId: work.user.id, sessionId })
-    const location = await connectGithub(work.cookie, github)
+    // …and the callback of the earlier round trip re-checks.
+    const location = await returnFromGithub(started, github)
     expect(location.searchParams.get('error')).toBe('target_has_github')
     expect(await githubOwner(github.id)).toEqual([personal.user.id])
     expect(await githubOwner(existing.id)).toEqual([work.user.id])
@@ -330,7 +388,7 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
       await db
         .select()
         .from(verification)
-        .where(like(verification.identifier, `github-move:${work.user.id}`))
+        .where(and(like(verification.identifier, 'github-move:%'), eq(verification.value, work.user.id)))
     ).toHaveLength(0)
   })
 

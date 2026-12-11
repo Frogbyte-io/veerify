@@ -282,8 +282,9 @@ export default {
     async moveHere() {
       this.busy = true
       try {
-        await $fetch('/api/user/github-move', { method: 'POST' })
-        await this.startGithubLink()
+        // The server starts Connect GitHub with the move request tied to its OAuth state; GitHub comes next.
+        const result = await $fetch('/api/user/github-move', { method: 'POST' })
+        window.location.href = result.data.url
       } catch (err) {
         const message = err?.data?.data?.error?.message || err?.data?.message
         toast.error(message || (err instanceof Error ? err.message : 'Could not move GitHub'))
@@ -306,7 +307,18 @@ export default {
       }
     },
 
-    startDisconnect() {
+    async startDisconnect() {
+      // A password set meanwhile (email link in another tab) means no dialog.
+      this.busy = true
+      try {
+        const accounts = await authClient.listAccounts()
+        if (accounts.data) this.accounts = accounts.data
+      } catch {
+        // Keep the list we have; better-auth still refuses to remove the last sign-in method.
+      } finally {
+        this.busy = false
+      }
+      if (!this.githubAccount) return
       if (!this.githubIsOnlySignIn) {
         this.disconnect()
         return
@@ -374,7 +386,9 @@ export default {
           toast.error(
             result.error.code === 'FAILED_TO_UNLINK_LAST_ACCOUNT'
               ? 'GitHub is the only way you sign in. Add a password first.'
-              : result.error.message || 'Could not disconnect GitHub'
+              : result.error.code === 'SESSION_NOT_FRESH'
+                ? 'For your safety, disconnecting needs a recent sign-in. Sign out, sign in again, then disconnect.'
+                : result.error.message || 'Could not disconnect GitHub'
           )
           await this.load()
           return

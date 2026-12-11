@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm'
 import { account, user } from '../../server/database/schema/auth'
 import { db } from './helpers/db'
 import { E2E_GITHUB, requireFakeGithubApp } from './helpers/github-app'
-import { loginViaProgrammaticPage } from './helpers/auth'
+import { loginViaProgrammaticPage, withOriginHeaders } from './helpers/auth'
 
 /**
  * Stage 06C: "Sign in with GitHub" on the fake GitHub App (login and signup, enabled and disabled), and Settings →
@@ -131,4 +131,51 @@ test('without the GitHub App, Connect GitHub is disabled with a note', async ({ 
     }
   )
   await expect(card.getByTestId('settings-github-connect')).toBeDisabled()
+})
+
+test('Disconnect asks a GitHub-only user for a password first, then disconnects GitHub', async ({ page }) => {
+  test.slow()
+  // A user who signs in only with GitHub: signed up with a password to get a browser session, then the password
+  // login is removed and a GitHub account linked, as for someone who signed up with GitHub.
+  const email = `e2e-github-only-${randomUUID()}@example.com`
+  const signUp = await page.request.post('/api/auth/sign-up/email', {
+    headers: withOriginHeaders('/signup'),
+    data: { name: 'GitHub Only', email, password: 'temporary-password-1' },
+  })
+  expect(signUp.ok(), await signUp.text()).toBe(true)
+  const [solo] = await db.select({ id: user.id }).from(user).where(eq(user.email, email))
+  await db.delete(account).where(and(eq(account.userId, solo.id), eq(account.providerId, 'credential')))
+  await db.insert(account).values({
+    id: randomUUID(),
+    accountId: String(randomInt(1e8, 2 ** 40)),
+    providerId: 'github',
+    userId: solo.id,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+
+  try {
+    await page.goto('/settings?tab=integrations', { waitUntil: 'domcontentloaded' })
+    const card = page.getByTestId('settings-connected-accounts')
+    await expect(card.getByTestId('settings-github-status')).toHaveText(/Connected/, { timeout: 90_000 })
+    await card.getByTestId('settings-github-disconnect').click()
+
+    const dialog = page.getByTestId('settings-github-password-dialog')
+    await expect(dialog).toContainText('GitHub is the only way you sign in')
+    await expect(dialog.getByLabel('Email (you sign in with this)')).toHaveValue(email)
+    await dialog.getByTestId('settings-github-password').fill('a-new-password-12')
+    await dialog.getByTestId('settings-github-password-confirm').fill('a-new-password-12')
+    await dialog.getByTestId('settings-github-password-submit').click()
+
+    await expect(card.getByTestId('settings-github-status')).toHaveText('Not connected', { timeout: 30_000 })
+    const methods = await db.select({ providerId: account.providerId }).from(account).where(eq(account.userId, solo.id))
+    expect(methods.map((row) => row.providerId)).toEqual(['credential'])
+    const signIn = await page.request.post('/api/auth/sign-in/email', {
+      headers: withOriginHeaders('/login'),
+      data: { email, password: 'a-new-password-12' },
+    })
+    expect(signIn.ok()).toBe(true)
+  } finally {
+    await db.delete(user).where(eq(user.id, solo.id))
+  }
 })

@@ -5,20 +5,8 @@
       <NuxtLink to="/settings?tab=integrations" class="underline underline-offset-4">Integrations</NuxtLink>.
     </p>
 
-    <!-- No password yet (signed up with GitHub): reset-password creates one -->
-    <div v-if="hasPassword === false" class="p-4" data-testid="security-set-password">
-      <h3 class="mb-1 text-sm font-medium">Password</h3>
-      <p class="mb-3 text-sm text-muted-foreground">
-        You sign in with GitHub and have no password yet. We email {{ user?.email }} a link to set one.
-      </p>
-      <Button variant="outline" :disabled="isSendingPasswordLink || passwordLinkSent" @click="sendSetPasswordLink">
-        <Icon v-if="isSendingPasswordLink" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-        {{ passwordLinkSent ? 'Link sent' : 'Email me a link to set a password' }}
-      </Button>
-    </div>
-
     <!-- Password Change Section -->
-    <div v-else class="p-4">
+    <div class="p-4">
       <h3 class="mb-3 text-sm font-medium">Change Password</h3>
       <form class="space-y-4" @submit.prevent="handlePasswordChange">
         <FieldGroup>
@@ -300,10 +288,6 @@ export default {
       },
       isChangingPassword: false,
       passwordError: null,
-      // false when the user has no password login (signed up with GitHub); null until known
-      hasPassword: null,
-      isSendingPasswordLink: false,
-      passwordLinkSent: false,
 
       // Two-factor authentication
       twoFactorForm: {
@@ -340,34 +324,10 @@ export default {
   },
 
   async mounted() {
-    await Promise.all([this.loadUserSession(), this.loadSignInMethods()])
+    await this.loadUserSession()
   },
 
   methods: {
-    async loadSignInMethods() {
-      try {
-        const { data } = await authClient.listAccounts()
-        if (data) this.hasPassword = data.some((item) => item.providerId === 'credential')
-      } catch {
-        // Keep the change-password form; it reports its own errors.
-      }
-    },
-
-    async sendSetPasswordLink() {
-      if (!this.user?.email) return
-      this.isSendingPasswordLink = true
-      try {
-        const result = await authClient.requestPasswordReset({ email: this.user.email, redirectTo: '/reset-password' })
-        if (result?.error) throw new Error(result.error.message || 'Could not send the link')
-        this.passwordLinkSent = true
-        toast.success(`We sent a link to ${this.user.email}.`)
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : 'Could not send the link')
-      } finally {
-        this.isSendingPasswordLink = false
-      }
-    },
-
     async loadUserSession() {
       try {
         const { data: session } = await authClient.useSession(useFetch)

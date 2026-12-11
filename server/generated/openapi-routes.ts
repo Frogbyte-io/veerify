@@ -24740,8 +24740,8 @@ export const openapiPaths = {
       "tags": [
         "User"
       ],
-      "summary": "Ask to move a GitHub sign-in to this account",
-      "description": "Starts moving a GitHub account that signs in to another Veerify user to the caller. Nothing moves yet: the caller then connects GitHub (better-auth `link-social`) within 10 minutes, in the same browser session, and the GitHub callback moves the account if it belongs to another user. The other user is told by email. Browser session only (403 for personal API keys).\n",
+      "summary": "Move a GitHub sign-in to this account",
+      "description": "Starts Connect GitHub for the caller with a move request: when GitHub sends this browser back (within 10 minutes) and the GitHub account signs in to another Veerify user, it moves to the caller and that user is told by email. Returns the GitHub URL to open. Only this OAuth round trip can move the account; a cancelled one leaves nothing behind that a later Connect GitHub could use. Browser session only (403 for personal API keys).\n",
       "operationId": "startGithubMove",
       "security": [
         {
@@ -24750,7 +24750,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Move requested; `data.expiresAt` is when the request lapses"
+          "description": "`data.url` is the GitHub authorization page to open in this browser"
         },
         "401": {
           "description": "Not authenticated"

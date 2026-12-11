@@ -15,8 +15,8 @@ import {
   rememberGithubProfile,
 } from '../server/services/auth/github-identity'
 import {
-  handleGithubMoveCallback,
-  noteVerifiedGithubProfile,
+  finishGithubMoveCallback,
+  onVerifiedGithubProfile,
   runInGithubCallbackScope,
 } from '../server/services/auth/github-move'
 import {
@@ -279,9 +279,10 @@ export const auth = betterAuth({
           clientSecret: githubApp.clientSecret,
           // Called with the profile GitHub returned in every callback (sign-in and Connect GitHub): remember its
           // login for the account hooks of that callback, which have no profile.
-          mapProfileToUser: (profile) => {
+          mapProfileToUser: async (profile) => {
             rememberGithubProfile(profile)
-            noteVerifiedGithubProfile(profile)
+            // A requested move of this GitHub account to the linking user (server/services/auth/github-move.ts).
+            await onVerifiedGithubProfile(profile)
             return { githubId: String(profile.id), githubLogin: profile.login }
           },
         },
@@ -348,13 +349,12 @@ export const auth = betterAuth({
 })
 
 /**
- * Every HTTP request to better-auth goes through here (`server/api/auth/[...all].ts`). It gives the request a scope in
- * which the GitHub provider notes the GitHub id it verified, so a refused Connect GitHub can become a requested move
- * of that GitHub account to the signed-in user (`server/services/auth/github-move.ts`).
+ * Every HTTP request to better-auth goes through here (`server/api/auth/[...all].ts`). A GitHub callback runs in a scope
+ * that knows its OAuth state, so a requested move of a GitHub account to the linking user can happen inside that
+ * callback (`server/services/auth/github-move.ts`).
  */
 export function handleAuthRequest(request: Request): Promise<Response> {
-  return runInGithubCallbackScope(async () => {
-    const response = await auth.handler(request)
-    return handleGithubMoveCallback(request, response, (headers) => auth.api.getSession({ headers }))
-  })
+  return runInGithubCallbackScope(request, async (scope) =>
+    finishGithubMoveCallback(scope, await auth.handler(request))
+  )
 }
