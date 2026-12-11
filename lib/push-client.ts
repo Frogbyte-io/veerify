@@ -8,6 +8,7 @@
 
 import {
   INVALID_KEY_MESSAGE,
+  type PushBrowser,
   PushSubscribeError,
   classifyPushSubscribeError,
   detectPushBrowser,
@@ -99,10 +100,16 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
+const ACTIVATION_TIMEOUT_MS = 10_000
+
+/**
+ * The worker's current registration, once active. Not `navigator.serviceWorker.ready`: that promise settles
+ * once per page, so after `freshRegistration` replaced the registration it would keep returning the old one.
+ */
 async function readyRegistration(): Promise<ServiceWorkerRegistration | null> {
   const registration = await registerServiceWorker()
   if (!registration) return null
-  return (await navigator.serviceWorker.ready) || registration
+  return (await waitForActive(registration, ACTIVATION_TIMEOUT_MS)) ? registration : null
 }
 
 export async function currentSubscription(): Promise<PushSubscription | null> {
@@ -119,6 +126,8 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
  * registration, Firefox's "Error retrieving push subscription") is retried once on a fresh registration.
  */
 export async function enablePush(publicKey: string): Promise<PushSubscription> {
+  // A broken server key fails every browser: say so before asking for permission.
+  const key = decodeVapidKey(publicKey)
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new Error(
@@ -127,31 +136,41 @@ export async function enablePush(publicKey: string): Promise<PushSubscription> {
         : 'Notification permission was not granted.'
     )
   }
-  const key = decodeVapidKey(publicKey)
   const registration = await readyRegistration()
   if (!registration) throw new Error('Could not start the notification service on this device.')
 
-  const browser = currentPushBrowser()
-  let subscription: PushSubscription
+  const subscription = await subscribeWithRecovery(registration, key, currentPushBrowser(), registerServiceWorker)
+  await registerSubscription(subscription)
+  return subscription
+}
+
+/**
+ * Subscribe; on an error that may be stale state, reset the registration (`register` registers the worker
+ * again) and try once more. Throws `PushSubscribeError`. Exported for tests.
+ */
+export async function subscribeWithRecovery(
+  registration: ServiceWorkerRegistration,
+  key: Uint8Array,
+  browser: PushBrowser,
+  register: () => Promise<ServiceWorkerRegistration | null>,
+  activationTimeoutMs = ACTIVATION_TIMEOUT_MS
+): Promise<PushSubscription> {
   try {
-    subscription = await subscribeWith(registration, key)
+    return await subscribeWith(registration, key)
   } catch (error) {
     const info = classifyPushSubscribeError(error, browser)
     console.warn('[push] subscribe failed', info.code, error)
     if (!info.recoverable) throw new PushSubscribeError(info, error)
-    const fresh = await freshRegistration(registration)
+    const fresh = await freshRegistration(registration, register, activationTimeoutMs)
     if (!fresh) throw new PushSubscribeError(info, error)
     try {
-      subscription = await subscribeWith(fresh, key)
+      return await subscribeWith(fresh, key)
     } catch (retryError) {
       const retryInfo = classifyPushSubscribeError(retryError, browser)
       console.warn('[push] subscribe failed after resetting the service worker', retryInfo.code, retryError)
       throw new PushSubscribeError(retryInfo, retryError)
     }
   }
-
-  await registerSubscription(subscription)
-  return subscription
 }
 
 function decodeVapidKey(publicKey: string): Uint8Array {
@@ -186,7 +205,11 @@ async function subscribeWith(registration: ServiceWorkerRegistration, key: Uint8
  * Drop the old subscription and service worker registration, register the worker again and wait until it
  * is active. `navigator.serviceWorker.ready` would still resolve to the old registration, so it isn't used.
  */
-async function freshRegistration(old: ServiceWorkerRegistration): Promise<ServiceWorkerRegistration | null> {
+async function freshRegistration(
+  old: ServiceWorkerRegistration,
+  register: () => Promise<ServiceWorkerRegistration | null>,
+  activationTimeoutMs: number
+): Promise<ServiceWorkerRegistration | null> {
   try {
     await (await old.pushManager.getSubscription())?.unsubscribe()
   } catch {
@@ -197,12 +220,13 @@ async function freshRegistration(old: ServiceWorkerRegistration): Promise<Servic
   } catch {
     return null
   }
-  const registration = await registerServiceWorker()
+  const registration = await register()
   if (!registration) return null
-  return (await waitForActive(registration, 10_000)) ? registration : null
+  return (await waitForActive(registration, activationTimeoutMs)) ? registration : null
 }
 
-function waitForActive(registration: ServiceWorkerRegistration, timeoutMs: number): Promise<boolean> {
+/** Resolves true once the registration has an active worker, false on timeout or a redundant worker. */
+export function waitForActive(registration: ServiceWorkerRegistration, timeoutMs: number): Promise<boolean> {
   if (registration.active) return Promise.resolve(true)
   const worker = registration.installing || registration.waiting
   if (!worker) return Promise.resolve(false)

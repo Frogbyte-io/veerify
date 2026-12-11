@@ -77,13 +77,26 @@ describe('classifyPushSubscribeError', () => {
     expect(serviceError.recoverable).toBe(true)
   })
 
-  it('maps an unreachable push server outside Firefox and Brave', () => {
+  it('maps an unreachable push server outside Firefox, with a hint for builds without FCM', () => {
     const info = classifyPushSubscribeError(
       dom('AbortError', 'Registration failed - could not connect to push server'),
       'chromium'
     )
     expect(info.code).toBe('push-service-unreachable')
     expect(info.recoverable).toBe(true)
+    expect(info.message).toContain('ungoogled-chromium')
+  })
+
+  it('treats a Brave network error as unreachable, not as push turned off', () => {
+    for (const error of [
+      dom('NetworkError', 'Failed to connect'),
+      dom('AbortError', 'Registration failed - could not connect to push server'),
+    ]) {
+      const info = classifyPushSubscribeError(error, 'brave')
+      expect(info.code).toBe('push-service-unreachable')
+      expect(info.recoverable).toBe(true)
+      expect(info.message).toContain('Use Google services for push messaging')
+    }
   })
 
   it('blames a bad VAPID key on the server, not the browser', () => {

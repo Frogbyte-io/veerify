@@ -137,15 +137,6 @@ export function classifyPushSubscribeError(error: unknown, browser: PushBrowser)
     name === 'AbortError' ||
     name === 'NetworkError'
 
-  if (pushServiceFailure && browser === 'brave') {
-    return {
-      code: 'brave-push-off',
-      recoverable: false,
-      message:
-        'In Brave, turn on "Use Google services for push messaging" (brave://settings/privacy), restart Brave, then try again.',
-    }
-  }
-
   if (pushServiceFailure && browser === 'firefox') {
     return {
       code: 'firefox-push-service',
@@ -155,12 +146,27 @@ export function classifyPushSubscribeError(error: unknown, browser: PushBrowser)
     }
   }
 
+  // Before the Brave and Chromium branches: an unreachable push server is not proof the service is off.
   if (text.includes('could not connect to push server') || name === 'NetworkError') {
+    const hint =
+      browser === 'brave'
+        ? ' In Brave, also check that "Use Google services for push messaging" is on (brave://settings/privacy).'
+        : browser === 'chromium'
+          ? " Chromium builds without Google services (such as ungoogled-chromium) can't receive web push at all; Chrome, Edge, Firefox and Safari can."
+          : ''
     return {
       code: 'push-service-unreachable',
       recoverable: true,
+      message: `The browser couldn't reach its push service. Check your connection and that no firewall, VPN or extension blocks it, then try again.${hint}`,
+    }
+  }
+
+  if (pushServiceFailure && browser === 'brave') {
+    return {
+      code: 'brave-push-off',
+      recoverable: false,
       message:
-        "The browser couldn't reach its push service. Check your connection and that no firewall, VPN or extension blocks it, then try again.",
+        'In Brave, turn on "Use Google services for push messaging" (brave://settings/privacy), restart Brave, then try again.',
     }
   }
 
