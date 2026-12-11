@@ -345,6 +345,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { mergeUndoneReply, SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
 import { insertTextAtCursor, substituteCannedResponse } from '~/lib/support-canned-responses'
 
 const MAX_ATTACHMENT_FILES = 10
@@ -687,6 +688,22 @@ export default {
       this.emitDraftState(conversationId)
     },
 
+    /**
+     * An undone reply (#38) comes back as the reply draft when this composer shows its conversation, ahead of any reply
+     * typed since. Returns false for another conversation: the caller stores it as that conversation's draft.
+     */
+    restoreUndoneReply(conversationId, body) {
+      if (!conversationId || conversationId !== this.conversationId) return false
+      const typed = this.mode === 'reply' ? this.draft : this.readDraft(conversationId, 'reply')
+      this.isRestoringDraft = true
+      this.mode = 'reply'
+      this.draft = mergeUndoneReply(body || '', typed)
+      this.isRestoringDraft = false
+      this.saveCurrentDraft()
+      this.$nextTick(() => this.$refs.input?.focus?.())
+      return true
+    },
+
     restoreDraftMode(mode) {
       this.isRestoringDraft = true
       this.mode = mode
@@ -731,17 +748,38 @@ export default {
         if (changesType) payload.behaviour = this.sendAs
         if (resolve) payload.resolve = true
       }
+      // Before the request: the Undo window counted from here ends no later than the server's.
+      const requestStartedAt = Date.now()
       try {
-        await $fetch(`/api/support/conversations/${submitConversationId}/messages`, {
+        const response = await $fetch(`/api/support/conversations/${submitConversationId}/messages`, {
           method: 'POST',
           body: payload,
         })
+        // A reply without attachments waits a moment before it goes out, so it can be undone (#38).
+        const undoMs = response?.data?.undoMs
+        const heldMessageId = Number.isFinite(undoMs) ? response?.data?.message?.id : null
+        if (heldMessageId && import.meta.client) {
+          window.dispatchEvent(
+            new CustomEvent(SUPPORT_REPLY_HELD_EVENT, {
+              detail: {
+                conversationId: submitConversationId,
+                messageId: heldMessageId,
+                undoDeadline: requestStartedAt + undoMs,
+              },
+            })
+          )
+        }
         this.clearDraft(submitConversationId, submitMode)
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         this.clearAttachmentTimers()
-        this.draft = ''
+        // The composer stays mounted after a send: open the draft that is left (a reply draft after sending a note).
+        this.restoreDraftForConversation()
         this.attachments = []
-        this.$emit('posted', { resolved: resolve, behaviour: changesType ? this.sendAs : null })
+        this.$emit('posted', {
+          resolved: resolve,
+          behaviour: changesType ? this.sendAs : null,
+          heldMessageId: heldMessageId || null,
+        })
       } catch (err) {
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         toast.error(err?.data?.error?.message || 'Failed to post message')

@@ -34,6 +34,9 @@ import {
 import { emailDomain, parseReferences } from '~/server/services/support-channels/types'
 import { buildOutgoingReply } from '~/server/utils/outbound-reply'
 import { runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
+
+import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { isSenderAllowedForProject } from '~/server/utils/sender-enforcement'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import {
@@ -44,6 +47,12 @@ import {
 } from '~/server/utils/support-attachment-finalization'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Released replies' follow-ups (`support-reply-hold.ts`, imported lazily: it imports the conversation updates). */
+async function runReplyFollowUps() {
+  const { runHeldReplyFollowUps } = await import('~/server/utils/support-reply-hold')
+  await runHeldReplyFollowUps()
+}
 
 const logger = createConsola().withTag('veerify').withTag('support-outbound')
 
@@ -119,6 +128,8 @@ export interface CreateConversationReplyParams {
   beforeCommit?: () => void
   /** Write no `message_created` automation event (a connected app's suggested reply must not run workspace rules). */
   skipAutomation?: boolean
+  /** Hold the reply for Undo (#38): only a person replying in the Inbox can undo, so only that route sets it. */
+  holdForUndo?: boolean
 }
 
 async function recordAppMessageActivity(
@@ -145,6 +156,9 @@ async function recordAppMessageActivity(
 export async function createConversationReply(params: CreateConversationReplyParams): Promise<{
   message: typeof conversationMessage.$inferSelect
   resolved: boolean
+  /** A reply held for Undo (#38): when its hold ends (database clock) and how long that was from the commit. */
+  undoUntil?: string
+  undoMs?: number
 }> {
   const { actor, body, existing, sentVia } = params
   const session = { user: actor }
@@ -244,7 +258,9 @@ export async function createConversationReply(params: CreateConversationReplyPar
         and(
           eq(conversationMessage.conversationId, conversationId),
           inArray(conversationMessage.kind, ['incoming', 'outgoing']),
-          isNotNull(conversationMessage.channelMessageId)
+          isNotNull(conversationMessage.channelMessageId),
+          // A reply still held for Undo may never be sent: never quote it or thread on it.
+          notHeldForUndo()
         )
       )
       .orderBy(desc(conversationMessage.createdAt))
@@ -300,7 +316,12 @@ export async function createConversationReply(params: CreateConversationReplyPar
     }
   }
 
-  const created = await commitMessageWithAttachments({
+  // Held for Undo (#38): only a reply from the Inbox without attachments. A held reply's type switch waits for the
+  // release too (`server/utils/support-reply-hold.ts`), like everything else it changes.
+  const willHold = Boolean(params.holdForUndo && isOutgoing && reservation.length === 0)
+  const deferredBehaviour = willHold && behaviourSwitch ? body.behaviour : undefined
+  if (deferredBehaviour) behaviourSwitch = null
+  const { undo, ...created } = await commitMessageWithAttachments({
     reservation,
     conversationId,
     userId: session.user.id,
@@ -314,6 +335,15 @@ export async function createConversationReply(params: CreateConversationReplyPar
       if (sentVia) await recordAppMessageActivity(tx, conversationId, body.kind, sentVia, actor)
     },
     beforeCommit: params.beforeCommit,
+    holdForUndo:
+      params.holdForUndo && isOutgoing
+        ? {
+            ms: UNDO_SEND_MS,
+            resolve: Boolean(body.resolve),
+            automation: !params.skipAutomation,
+            ...(deferredBehaviour ? { behaviour: deferredBehaviour } : {}),
+          }
+        : undefined,
     message: {
       id: newMessageId,
       kind: body.kind,
@@ -331,20 +361,32 @@ export async function createConversationReply(params: CreateConversationReplyPar
   })
 
   // Published after the transaction commits, never inside it - the agent UI
-  // must not wait on SMTP (design.md).
-  await publishConversationEvent({
-    type: 'message.created',
-    projectId: existing.projectId,
-    inboxId: existing.inboxId,
-    conversationId,
-    messageId: created.id,
-  })
-  if (behaviourSwitch && !body.resolve) await announceConversationUpdated(existing, session.user.id)
-  if (!params.skipAutomation) {
+  // must not wait on SMTP (design.md). A held reply is published when it is released: until then only its author
+  // sees it, and the author's page reloads the thread itself.
+  if (!undo) {
+    await publishConversationEvent({
+      type: 'message.created',
+      projectId: existing.projectId,
+      inboxId: existing.inboxId,
+      conversationId,
+      messageId: created.id,
+    })
+  }
+  // Off the response path: its rules may call webhooks, and a held reply's Undo window is already running.
+  if (behaviourSwitch && !body.resolve) {
+    void announceConversationUpdated(existing, session.user.id).catch((error) => {
+      logger.error('Announcing the type switch failed', { error: error instanceof Error ? error.message : error })
+    })
+  }
+  // A reply held for Undo (#38) runs its rules and its resolve when the hold is released
+  // (`server/utils/support-reply-hold.ts`), so neither acts on a reply its author takes back.
+  const held = Boolean(undo)
+  if (!params.skipAutomation && !held) {
     await triggerAutomationEvent({
       conversationId,
       trigger: 'message_created',
       actorUserId: session.user.id,
+      messageId: created.id,
     })
   }
 
@@ -352,7 +394,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // reply is already sent, so a failure here is logged rather than turned into
   // an error a client would answer by sending the reply again.
   let resolved = false
-  if (isOutgoing && body.resolve) {
+  if (isOutgoing && body.resolve && !held) {
     try {
       const [fresh] = await db.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1)
       if (fresh) {
@@ -375,12 +417,26 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // finishes, the row is still there, `pending`, for the scheduler's next
   // recurring pass to claim.
   if (isOutgoing) {
-    runOutboundDeliveryWorker().catch((error) => {
-      logger.error('Outbound delivery worker pass failed', {
-        error: error instanceof Error ? error.message : error,
+    const runWorker = () =>
+      runOutboundDeliveryWorker().catch((error) => {
+        logger.error('Outbound delivery worker pass failed', {
+          error: error instanceof Error ? error.message : error,
+        })
       })
-    })
+    // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
+    // Its follow-ups (rules, a resolve) run in their own pass after it, never ahead of sending.
+    if (undo) {
+      setTimeout(() => {
+        void runWorker()
+          .then(() => runReplyFollowUps())
+          .catch(() => {})
+      }, undo.undoMs + 1000).unref?.()
+    } else runWorker()
   }
 
-  return { message: created, resolved }
+  return {
+    message: created,
+    resolved,
+    ...(undo ? { undoUntil: undo.undoUntil.toISOString(), undoMs: undo.undoMs } : {}),
+  }
 }

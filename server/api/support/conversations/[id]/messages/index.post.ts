@@ -27,7 +27,11 @@
  *       the message is committed, as that PATCH would. The response carries
  *       `resolved: true` when it did, and `false` when `resolve` was not
  *       requested, the conversation was already resolved, or resolving failed
- *       (the message is sent either way).
+ *       (the message is sent either way). A reply sent with a browser session
+ *       and no attachments is held for Undo: `undoUntil` and `undoMs` say when
+ *       the hold ends, and until then the reply changes nothing else on the
+ *       conversation; its resolve (`resolved` is then false) and its reply
+ *       times, auto-claim and rules apply when the hold ends.
  *     operationId: createSupportConversationMessage
  *     parameters:
  *       - in: path
@@ -56,7 +60,7 @@
  *               behaviour: { type: string, enum: [mail, helpdesk], description: "Turn the conversation into plain mail or a support case with this reply; outgoing only" }
  *               resolve: { type: boolean, description: "Resolve the conversation after sending; outgoing only" }
  *     responses:
- *       200: { description: "Message created: `{ message, resolved }`" }
+ *       200: { description: "Message created: `{ message, resolved, undoUntil?, undoMs? }`" }
  *       400: { description: "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note" }
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }
@@ -64,7 +68,7 @@
  */
 import { createConversationReply, conversationReplySchema } from '~/server/utils/conversation-reply'
 import { createSuccessResponse } from '~/server/utils/response'
-import { requireAuth } from '~/server/utils/auth-middleware'
+import { isCredentialPrincipal, requireAuth } from '~/server/utils/auth-middleware'
 import { requireConversationAccess } from '~/server/utils/support-access'
 import { validateBody } from '~/server/utils/validation'
 
@@ -73,5 +77,7 @@ export default defineEventHandler(async (event) => {
   const conversationId = getRouterParam(event, 'id') as string
   const body = await validateBody(event, conversationReplySchema)
   const existing = await requireConversationAccess(conversationId, session.user.id)
-  return createSuccessResponse(await createConversationReply({ existing, actor: session.user, body }))
+  // A person replying from the Inbox gets a short window to undo the reply (#38); API keys send at once.
+  const holdForUndo = !isCredentialPrincipal(session)
+  return createSuccessResponse(await createConversationReply({ existing, actor: session.user, body, holdForUndo }))
 })

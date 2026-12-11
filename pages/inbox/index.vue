@@ -410,6 +410,12 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import {
+  storeUndoneReplyDraft,
+  SUPPORT_REPLY_HELD_EVENT,
+  UNDO_SEND_MARGIN_MS,
+  UNDO_SEND_MS,
+} from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { undoStatusPatch } from '~/lib/support-snooze'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
@@ -478,6 +484,8 @@ export default {
 
   data() {
     return {
+      // Open "Reply sent · Undo" offers (#38): `{ expiresAt, toastId, timer, expire }`.
+      undoOffers: [],
       activeProjectId: '',
       activeProject: null,
       activeProjectProducts: [],
@@ -824,6 +832,8 @@ export default {
       }
       window.addEventListener('keydown', this.handleKeyboardShortcut)
       window.addEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
+      window.addEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
+      document.addEventListener('visibilitychange', this.handleUndoVisibility)
     }
     await this.initProjectContext()
 
@@ -841,6 +851,10 @@ export default {
       window.removeEventListener('keydown', this.handleKeyboardShortcut)
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.handleActiveProjectChanged)
       window.removeEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
+      window.removeEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
+      document.removeEventListener('visibilitychange', this.handleUndoVisibility)
+      // The toaster outlives this page: an Undo offer left on screen would act on a page that is gone.
+      for (const offer of [...this.undoOffers]) offer.expire()
     }
     if (this.unregisterReconnectHook) this.unregisterReconnectHook()
     if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()
@@ -1826,7 +1840,10 @@ export default {
       )
         return
 
-      this.isLoadingDetail = true
+      // Refreshing the open conversation (after a reply, Undo or a realtime event) keeps it on screen: the skeleton
+      // would unmount the composer and drop its attachments and uploads.
+      const refresh = this.conversationDetail?.id === conversationId && !this.detailError
+      if (!refresh) this.isLoadingDetail = true
       this.detailError = null
 
       try {
@@ -1855,7 +1872,8 @@ export default {
           return
         }
         if (!this.isCurrentConversation(generation, projectId, inboxId, conversationId)) return
-        this.detailError = 'Failed to load this conversation. Please try again.'
+        // A failed refresh keeps what is shown; the next refresh or event tries again.
+        if (!refresh) this.detailError = 'Failed to load this conversation. Please try again.'
       } finally {
         if (this.isCurrentConversation(generation, projectId, inboxId, conversationId)) this.isLoadingDetail = false
       }
@@ -2038,6 +2056,87 @@ export default {
       toast(message, {
         action: { label: 'Undo', onClick: () => void this.patchConversationById(before.id, undoPatch()) },
       })
+    },
+
+    /**
+     * A reply just sent is held for a few seconds (#38): offer to take it back. Undo removes it, puts back what it
+     * changed (a resolve sent with it too) and returns its text to the composer as a draft.
+     */
+    handleReplyHeldEvent(event) {
+      const { conversationId, messageId, undoDeadline } = event?.detail || {}
+      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId, undoDeadline })
+    },
+
+    /**
+     * Offer Undo until a fixed time: the server's hold counted from when the reply was sent (before its response came
+     * back, so never later than the server's), less a margin. Sonner pauses a toast on hover and in a hidden tab, so
+     * the expiry is enforced here: a timer and a tab resume dismiss it, and a late click does nothing.
+     */
+    offerUndoSend({ conversationId, messageId, undoDeadline }) {
+      const expiresAt = (Number.isFinite(undoDeadline) ? undoDeadline : Date.now() + UNDO_SEND_MS) - UNDO_SEND_MARGIN_MS
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 0) return
+      const offer = { expiresAt, toastId: null, timer: null }
+      const expire = () => {
+        clearTimeout(offer.timer)
+        if (offer.toastId !== null) toast.dismiss(offer.toastId)
+        this.undoOffers = this.undoOffers.filter((entry) => entry !== offer)
+      }
+      offer.toastId = toast('Reply sent', {
+        duration: remaining,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            const late = Date.now() >= offer.expiresAt
+            expire()
+            if (late) toast.error('Too late: the reply was already sent.')
+            else void this.undoSend(conversationId, messageId)
+          },
+        },
+      })
+      offer.timer = setTimeout(expire, remaining)
+      offer.expire = expire
+      this.undoOffers = [...this.undoOffers, offer]
+    },
+
+    /** Back in a tab that was hidden: timers may have run late, so close every Undo offer whose time is up. */
+    handleUndoVisibility() {
+      if (document.visibilityState !== 'visible') return
+      for (const offer of this.undoOffers) if (Date.now() >= offer.expiresAt) offer.expire()
+    },
+
+    async undoSend(conversationId, messageId) {
+      try {
+        const response = await $fetch(
+          `/api/support/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/undo`,
+          { method: 'POST' }
+        )
+        const text = response?.data?.body || ''
+        // Back in the composer showing that conversation, or stored as its reply draft for the next one to open with.
+        if (!this.$refs.composer?.restoreUndoneReply?.(conversationId, text))
+          storeUndoneReplyDraft(conversationId, text)
+        this.setConversationDraftIndicator(conversationId, true)
+        toast('Reply not sent. It is back in the editor.')
+      } catch (error) {
+        toast.error(
+          error?.data?.error?.code === 'ALREADY_SENT'
+            ? 'Too late: the reply was already sent.'
+            : error?.data?.error?.message || 'Could not undo the reply'
+        )
+        return
+      }
+      const generation = this.contextGeneration
+      const projectId = this.activeProjectId
+      const inboxId = this.activeInboxId
+      await Promise.all([
+        this.loadConversations(true, { generation, projectId, inboxId }),
+        ...(this.selectedConversationId === conversationId
+          ? [
+              this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
+              this.loadMessages({ generation, projectId, inboxId, conversationId }),
+            ]
+          : []),
+      ])
     },
 
     /** PATCH a conversation that may not be the selected one (quick actions, undo). */
@@ -2226,7 +2325,7 @@ export default {
       }
     },
 
-    async handleMessagePosted({ resolved = false, behaviour = null } = {}) {
+    async handleMessagePosted({ resolved = false, behaviour = null, heldMessageId = null } = {}) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
@@ -2239,7 +2338,10 @@ export default {
       }
       if (resolved && this.leavesView({ ...before, status: 'resolved' })) {
         const nextId = this.neighbourConversationId(conversationId)
-        this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
+        // This reply is held: its Undo (#38) takes back the reply and the resolve together.
+        if (!heldMessageId) {
+          this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
+        }
         await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })
         return
       }

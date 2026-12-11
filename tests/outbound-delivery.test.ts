@@ -423,6 +423,7 @@ describe('runOutboundDeliveryWorker', () => {
   // The worker settles abandoned final attempts before claiming, which is a real
   // database write. These are unit tests that stub every db-touching dependency.
   const reap = vi.fn(async () => 0)
+  const releaseHeld = vi.fn(async () => {})
 
   beforeEach(() => reap.mockClear())
 
@@ -437,12 +438,28 @@ describe('runOutboundDeliveryWorker', () => {
     }
   }
 
+  it('releases held replies before claiming, and a failed release does not stop sending (#38)', async () => {
+    const order: string[] = []
+    const claimNext = vi.fn().mockImplementation(async () => {
+      order.push('claim')
+      return null
+    })
+    const releaseHeld = vi.fn(async () => {
+      order.push('release')
+      throw new Error('db down')
+    })
+
+    await runOutboundDeliveryWorker({ claimNext, process: vi.fn(), reap, releaseHeld })
+
+    expect(order).toEqual(['release', 'claim'])
+  })
+
   it('drains the queue by repeatedly claiming until nothing is left', async () => {
     const queue = [claim('a'), claim('b')]
     const claimNext = vi.fn().mockImplementation(async () => queue.shift() ?? null)
     const process = vi.fn().mockResolvedValue({ outcome: 'sent' })
 
-    const result = await runOutboundDeliveryWorker({ claimNext, process, reap })
+    const result = await runOutboundDeliveryWorker({ claimNext, process, reap, releaseHeld })
 
     expect(result).toEqual({ processed: 2 })
     expect(process).toHaveBeenCalledTimes(2)
@@ -455,7 +472,7 @@ describe('runOutboundDeliveryWorker', () => {
     const claimNext = vi.fn().mockResolvedValue(claim('a'))
     const process = vi.fn().mockResolvedValue({ outcome: 'sent' })
 
-    const result = await runOutboundDeliveryWorker({ claimNext, process, reap, maxBatch: 3 })
+    const result = await runOutboundDeliveryWorker({ claimNext, process, reap, releaseHeld, maxBatch: 3 })
 
     expect(result).toEqual({ processed: 3 })
     expect(claimNext).toHaveBeenCalledTimes(3)
@@ -466,7 +483,7 @@ describe('runOutboundDeliveryWorker', () => {
     const claimNext = vi.fn().mockImplementation(async () => queue.shift() ?? null)
     const process = vi.fn().mockResolvedValue({ outcome: 'failed', error: 'boom' })
 
-    const result = await runOutboundDeliveryWorker({ claimNext, process, reap })
+    const result = await runOutboundDeliveryWorker({ claimNext, process, reap, releaseHeld })
 
     expect(result).toEqual({ processed: 2 })
   })
@@ -475,7 +492,7 @@ describe('runOutboundDeliveryWorker', () => {
     const claimNext = vi.fn().mockResolvedValue(null)
     const process = vi.fn()
 
-    const result = await runOutboundDeliveryWorker({ claimNext, process, reap })
+    const result = await runOutboundDeliveryWorker({ claimNext, process, reap, releaseHeld })
 
     expect(result).toEqual({ processed: 0 })
     expect(process).not.toHaveBeenCalled()
