@@ -1,42 +1,123 @@
 <template>
-  <Sheet :open="open" @update:open="(value) => !value && $emit('close')">
-    <SheetContent
-      side="right"
-      class="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl [&>button.absolute]:hidden"
-      :style="keyboardStyle"
-      data-testid="task-detail-panel"
+  <TaskPanelFrame
+    :docked="docked"
+    :open="open"
+    :title="task ? `${task.key} ${task.title}` : taskKey || 'Task'"
+    :sheet-style="keyboardStyle"
+    @close="$emit('close')"
+  >
+    <!-- Docked with nothing selected (#230): how to pick a task. -->
+    <div
+      v-if="docked && !taskKey"
+      class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground"
+      data-testid="task-detail-empty"
     >
-      <header class="flex items-center gap-2 border-b px-3 py-2">
-        <Button variant="ghost" size="icon" aria-label="Close" data-testid="task-detail-close" @click="$emit('close')">
+      <Icon name="lucide:mouse-pointer-click" class="h-7 w-7 text-muted-foreground/70" />
+      <p class="font-medium text-foreground">No task selected</p>
+      <p class="max-w-60">Click a task to see and edit it here. Double-click it to open it large.</p>
+      <p class="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+        <Kbd>↑</Kbd><Kbd>↓</Kbd><span>move</span><Kbd>Enter</Kbd><span>open</span>
+      </p>
+    </div>
+
+    <template v-else>
+      <header class="flex items-center gap-1.5 border-b px-3 py-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          class="shrink-0"
+          :aria-label="docked ? 'Clear the selection' : 'Close'"
+          data-testid="task-detail-close"
+          @click="$emit('close')"
+        >
           <Icon name="lucide:arrow-left" class="h-4 w-4 sm:hidden" />
           <Icon name="lucide:x" class="hidden h-4 w-4 sm:block" />
         </Button>
-        <span class="font-mono text-xs text-muted-foreground" data-testid="task-detail-key">{{
+        <span class="shrink-0 font-mono text-xs text-muted-foreground" data-testid="task-detail-key">{{
           task?.key || taskKey
         }}</span>
-        <span v-if="projectName" class="truncate text-xs text-muted-foreground">· {{ projectName }}</span>
-        <div class="ml-auto flex items-center gap-1">
+        <span v-if="projectName && !compact" class="min-w-0 truncate text-xs text-muted-foreground"
+          >· {{ projectName }}</span
+        >
+        <div class="ml-auto flex shrink-0 items-center gap-1">
+          <template v-if="task && !compact">
+            <!-- Pull requests connected on GitHub (#230 Stage C). -->
+            <TaskPullRequestButton v-if="task.pullRequests?.length" :pull-requests="task.pullRequests" />
+            <!-- The linked GitHub issue, or Create issue on a project with a connected repository (#230). -->
+            <Button
+              v-if="githubUrl"
+              as-child
+              variant="outline"
+              size="sm"
+              class="h-7 px-2 text-xs"
+              :title="`${githubRef} on GitHub`"
+            >
+              <a :href="githubUrl" target="_blank" rel="noopener noreferrer" data-testid="task-detail-github-issue">
+                <Icon name="lucide:github" class="mr-1 h-3.5 w-3.5" />#{{ task.github.number }}
+              </a>
+            </Button>
+            <Button
+              v-else-if="task.github && task.github.state === 'pending_create'"
+              variant="outline"
+              size="sm"
+              class="h-7 px-2 text-xs"
+              disabled
+              data-testid="task-detail-github-pending"
+            >
+              <Icon name="lucide:loader-2" class="mr-1 h-3.5 w-3.5 animate-spin" />Issue
+            </Button>
+            <Button
+              v-else-if="canCreateIssue"
+              variant="outline"
+              size="sm"
+              class="h-7 px-2 text-xs"
+              title="Create a GitHub issue"
+              data-testid="task-detail-github-create-open"
+              @click="openGithubCreate"
+            >
+              <Icon name="lucide:github" class="mr-1 h-3.5 w-3.5" />Create issue
+            </Button>
+            <Button
+              size="sm"
+              class="h-7 px-2 text-xs"
+              :variant="isDone ? 'outline' : 'default'"
+              :disabled="saving || loading"
+              data-testid="task-detail-done"
+              @click="toggleDone"
+            >
+              <Icon :name="isDone ? 'lucide:rotate-ccw' : 'lucide:check'" class="mr-1 h-3.5 w-3.5" />
+              {{ isDone ? 'Reopen' : 'Mark done' }}
+            </Button>
+          </template>
           <Button
             v-if="task"
-            size="sm"
-            :variant="isDone ? 'outline' : 'default'"
-            :disabled="saving || loading"
-            data-testid="task-detail-done"
-            @click="toggleDone"
+            variant="ghost"
+            size="icon"
+            class="h-7 w-7"
+            aria-label="Open large"
+            title="Open large (double-click or Enter)"
+            data-testid="task-detail-open-large"
+            @click="openFull"
           >
-            <Icon :name="isDone ? 'lucide:rotate-ccw' : 'lucide:check'" class="mr-1.5 h-4 w-4" />
-            {{ isDone ? 'Reopen' : 'Mark done' }}
+            <Icon name="lucide:maximize-2" class="h-4 w-4" />
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
-              <Button variant="ghost" size="icon" aria-label="More" data-testid="task-detail-menu">
+              <Button variant="ghost" size="icon" class="h-7 w-7" aria-label="More" data-testid="task-detail-menu">
                 <Icon name="lucide:ellipsis-vertical" class="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" class="w-52">
+              <DropdownMenuItem
+                v-if="docked && task && !compact"
+                data-testid="task-detail-choose-fields"
+                @select="customize = true"
+              >
+                <Icon name="lucide:sliders-horizontal" class="mr-2 h-4 w-4" />Choose fields…
+              </DropdownMenuItem>
               <DropdownMenuItem v-if="fullPage" as-child>
                 <NuxtLink :to="fullPage" data-testid="task-detail-full">
-                  <Icon name="lucide:maximize-2" class="mr-2 h-4 w-4" />Open full page
+                  <Icon name="lucide:external-link" class="mr-2 h-4 w-4" />Open full page
                 </NuxtLink>
               </DropdownMenuItem>
               <DropdownMenuItem v-if="githubUrl" as-child>
@@ -67,7 +148,7 @@
       </header>
 
       <div class="min-h-0 flex-1 overflow-y-auto">
-        <div v-if="loading" class="space-y-3 p-4" data-testid="task-detail-loading">
+        <div v-if="loading && !task" class="space-y-3 p-4" data-testid="task-detail-loading">
           <Skeleton class="h-7 w-3/4" />
           <Skeleton class="h-4 w-1/2" />
           <Skeleton class="h-24 w-full" />
@@ -76,14 +157,61 @@
           <p class="text-destructive">{{ error }}</p>
           <Button variant="outline" size="sm" @click="load">Retry</Button>
         </div>
+
+        <!-- Compact (a narrow pane): the essentials, Done and Open. -->
+        <div v-else-if="task && compact" class="space-y-3 p-3" data-testid="task-detail-compact">
+          <h2 class="flex items-start gap-2 text-sm font-semibold leading-snug" data-testid="task-detail-title">
+            <TaskStatusIcon :status="task.status" :size="16" class="mt-0.5 shrink-0" />
+            <span>{{ task.title }}</span>
+          </h2>
+          <TaskDetailFields
+            :task="task"
+            :personal="isPersonal"
+            :members="members"
+            :labels="labels"
+            :epics="epics"
+            :api="spaceApi"
+            :disabled="loading"
+            :busy="busyFields"
+            :only="compactParts"
+            :off="off"
+            @save="saveFields"
+            @label-created="onLabelCreated"
+          />
+          <div class="flex gap-1.5">
+            <Button
+              size="sm"
+              class="flex-1"
+              :variant="isDone ? 'outline' : 'default'"
+              :disabled="saving || loading"
+              data-testid="task-detail-done"
+              @click="toggleDone"
+            >
+              {{ isDone ? 'Reopen' : 'Done' }}
+            </Button>
+            <Button size="sm" variant="outline" class="flex-1" data-testid="task-detail-compact-open" @click="openFull">
+              Open
+            </Button>
+          </div>
+          <p class="text-xs text-muted-foreground">
+            Widen the pane, or open the task, for the description and comments.
+          </p>
+        </div>
+
         <div v-else-if="task" class="space-y-5 p-4">
-          <SheetHeader class="space-y-2 p-0 text-left">
-            <SheetTitle class="flex items-start gap-2 text-lg leading-snug" data-testid="task-detail-title">
-              <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
-              <span>{{ task.title }}</span>
-            </SheetTitle>
-            <SheetDescription class="sr-only">Task details</SheetDescription>
-          </SheetHeader>
+          <div
+            v-if="customize"
+            class="flex items-center gap-3 rounded-md border border-primary/30 bg-primary-soft px-3 py-2 text-sm"
+            data-testid="task-detail-customize"
+          >
+            <span class="flex-1">Choose what the pane shows. Saved in this browser, for every task.</span>
+            <Button size="sm" data-testid="task-detail-customize-done" @click="customize = false">Done</Button>
+          </div>
+
+          <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
+            <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
+            <span>{{ task.title }}</span>
+          </h2>
 
           <TaskDetailFields
             :task="task"
@@ -94,12 +222,23 @@
             :api="spaceApi"
             :disabled="loading"
             :busy="busyFields"
+            :off="off"
+            :customize="customize"
             @save="saveFields"
             @label-created="onLabelCreated"
+            @toggle-part="$emit('toggle-part', $event)"
           />
 
-          <section class="space-y-1">
-            <h2 class="text-sm font-semibold">Description</h2>
+          <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
+            <h3 class="flex items-center gap-2 text-sm font-semibold">
+              <TaskPanePartSwitch
+                v-if="customize"
+                part="description"
+                label="Description"
+                :on="!off.includes('description')"
+                @toggle="$emit('toggle-part', $event)"
+              />Description
+            </h3>
             <TaskMentionText
               v-if="task.description"
               :text="task.description"
@@ -110,14 +249,23 @@
             <p v-else class="text-sm text-muted-foreground">No description.</p>
           </section>
 
+          <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('comments')">
+            <TaskPanePartSwitch
+              part="comments"
+              label="Comments"
+              :on="!off.includes('comments')"
+              @toggle="$emit('toggle-part', $event)"
+            />Comments
+          </section>
           <TaskComments
+            v-else-if="shows('comments')"
             :key="task.id"
             :api="taskApi"
             :members="isPersonal ? [] : members"
             :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
             :github-issue="githubRef"
             :github-one-way="Boolean(task.github && task.github.oneWay)"
-            composer-to="#task-detail-composer"
+            :composer-to="composerTarget"
           />
         </div>
       </div>
@@ -133,13 +281,13 @@
       />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
-        v-if="task && !loading && !error"
-        id="task-detail-composer"
+        v-if="task && !error && !compact && !customize && shows('comments')"
+        :id="composerId"
         class="shrink-0 border-t bg-background px-4 py-3"
         data-testid="task-detail-composer"
       />
-    </SheetContent>
-  </Sheet>
+    </template>
+  </TaskPanelFrame>
 </template>
 
 <script>
@@ -153,7 +301,10 @@ import {
   taskSaveQueue,
 } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
+import { PANE_COMPACT_PARTS } from '~/lib/task-pane'
 import { PERSONAL_SPACE } from '~/lib/tasks'
+
+let panelCount = 0
 
 /** The chip a PATCH body belongs to. */
 const PATCH_FIELDS = {
@@ -172,11 +323,13 @@ function fieldsOf(patch) {
 }
 
 /**
- * A task opened from the Tasks page (Stage 11C): a panel on the right on desktop, full screen on a phone. Shows the
- * task with Mark done / Reopen, its fields as editable chips (`TaskDetailFields`) and its comments, with the comment
- * composer pinned to the bottom (above the on-screen keyboard on phones) (an Internal comment stays in Veerify, never on GitHub). The ⋯ menu
- * opens the full page and the linked GitHub issue, or creates one (`TaskGithubCreate`). `taskKey` names it (`?task=` in the URL); `hint` is the row it
- * was opened from, when the list has it (its project tells where to read it).
+ * A task opened from the Tasks page (Stage 11C): docked next to the list from 1024px (#230, `docked`), else a sheet on
+ * the right (full screen on a phone). Shows the task with Mark done / Reopen, its GitHub issue (or Create issue, also in
+ * ⋯; one `TaskGithubCreate` dialog), its fields as editable chips (`TaskDetailFields`) and its comments, with the comment composer pinned to the bottom (above
+ * the on-screen keyboard on phones) (an Internal comment stays in Veerify, never on GitHub). Choose fields… switches
+ * parts off (`off`, kept by the page); `compact` shows only the essentials. ⤢ asks the page to open the task large.
+ * `taskKey` names it (`?task=` in the URL); `hint` is the row it was opened from, when the list has it (its project
+ * tells where to read it).
  */
 export default {
   name: 'TaskDetailPanel',
@@ -187,10 +340,22 @@ export default {
     /** The task's space from the URL (`?taskProject=`, a project id or `personal`): a key is looked up only there. */
     taskProject: { type: String, default: '' },
     projects: { type: Array, default: () => [] },
+    /** Docked next to the list on the Tasks page (#230) instead of a sheet: always there, empty without a task. */
+    docked: { type: Boolean, default: false },
+    /** A narrow docked pane: title, status, assignees, due, Done and Open only. */
+    compact: { type: Boolean, default: false },
+    /** Fields and sections switched off with Choose fields… (`lib/task-pane.ts` parts). */
+    off: { type: Array, default: () => [] },
+    /** Bumped by the page when the task may have changed elsewhere (the large modal closed): the panel reads it again. */
+    reloadToken: { type: Number, default: 0 },
   },
-  emits: ['close', 'changed', 'move'],
+  emits: ['close', 'changed', 'move', 'open-full', 'toggle-part'],
   data() {
+    panelCount++
     return {
+      /** Choose fields… is on: every part shows with its switch. */
+      customize: false,
+      composerId: `task-detail-composer-${panelCount}`,
       task: null,
       space: '',
       members: [],
@@ -198,6 +363,8 @@ export default {
       error: '',
       saving: false,
       request: 0,
+      /** Field saves applied: a quiet refresh that started before one is older than what it shows. */
+      saves: 0,
       labels: [],
       epics: [],
       /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
@@ -209,6 +376,12 @@ export default {
     }
   },
   computed: {
+    compactParts() {
+      return PANE_COMPACT_PARTS
+    },
+    composerTarget() {
+      return `#${this.composerId}`
+    },
     isPersonal() {
       return this.space === PERSONAL_SPACE
     },
@@ -267,9 +440,22 @@ export default {
   },
   watch: {
     taskKey: {
-      handler() {
+      handler(key) {
         if (this.open) this.load()
+        // A docked pane with nothing selected shows its empty state, not the last task.
+        else if (!key && this.docked) {
+          this.task = null
+          this.space = ''
+          this.error = ''
+        }
       },
+    },
+    compact(value) {
+      if (value) this.customize = false
+    },
+    reloadToken() {
+      // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
+      if (this.open && this.taskKey) this.load({ quiet: true })
     },
     taskProject() {
       if (this.open) this.load()
@@ -291,12 +477,26 @@ export default {
     this.request++
   },
   methods: {
-    /** Reads the task (its space from the row it was opened from, else from its key) and who can be mentioned. */
-    async load() {
+    shows(part) {
+      return this.customize || !this.off.includes(part)
+    },
+    dimmed(part) {
+      return this.customize && this.off.includes(part) ? 'opacity-50' : ''
+    },
+    /** Double-click, Enter or ⤢: the page opens the task large. */
+    openFull() {
+      if (this.task) this.$emit('open-full', { ...this.task, projectId: this.isPersonal ? null : this.space })
+    },
+    /**
+     * Reads the task (its space from the row it was opened from, else from its key) and who can be mentioned. `quiet`:
+     * a background refresh of the task shown, which keeps it (and an unsent comment) if the read fails.
+     */
+    async load({ quiet = false } = {}) {
       const key = this.taskKey
       const wanted = this.taskProject
       if (!key) return
       const request = ++this.request
+      let saves = this.saves
       const current = () => request === this.request && this.open && this.taskKey === key && this.taskProject === wanted
       // Another task (another key, or the same key in another space): nothing of the previous one stays shown or
       // actionable while this one loads.
@@ -304,7 +504,8 @@ export default {
         this.task = null
         this.space = ''
       }
-      this.loading = true
+      // A quiet refresh leaves the fields usable while it reads.
+      if (!quiet) this.loading = true
       this.error = ''
       try {
         // The row is used only when it is the same task in the same space as the link names (keys repeat across
@@ -322,6 +523,8 @@ export default {
         const base = `/api/tasks/projects/${encodeURIComponent(space)}`
         // A save still queued from the task page reaches the server first.
         await taskSaveQueue.current
+        // Saves answered before this read are in it; only one answered after it is newer.
+        saves = this.saves
         if (!current()) return
         const project = space !== PERSONAL_SPACE
         // People, labels and epics feed the editable fields; the task shows without them.
@@ -333,6 +536,8 @@ export default {
           optional('epics'),
         ])
         if (!current()) return
+        // A save answered meanwhile shows something newer than this read.
+        if (quiet && saves !== this.saves) return
         this.space = response.space || space
         this.task = response.data
         if (response.moved) {
@@ -345,7 +550,9 @@ export default {
         this.labels = labels?.data || []
         this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
       } catch (err) {
-        if (current()) {
+        // A quiet refresh keeps the task through a failed read, but not when the task is gone (deleted, no access).
+        const gone = (err?.statusCode ?? err?.response?.status) === 404
+        if (current() && !(quiet && this.task && !gone)) {
           // Nothing of another task stays actionable behind the error.
           this.task = null
           this.space = ''
@@ -394,7 +601,10 @@ export default {
         const response = await queueTaskSave((signal, job) =>
           $fetch(url, { method: 'PATCH', body: { status }, signal, ...taskSaveFetchOptions(job) })
         )
-        if (this.task?.id === task.id) this.task = response.data
+        if (this.task?.id === task.id) {
+          this.task = response.data
+          this.saves++
+        }
         this.$emit('changed', response.data)
         if (status === 'done') toast.success(`${task.key} is done`)
       } catch (err) {
@@ -421,7 +631,10 @@ export default {
         const response = await queueTaskSave((signal, job) =>
           $fetch(url, { method: 'PATCH', body: patch, signal, ...taskSaveFetchOptions(job) })
         )
-        if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
+        if (this.task?.id === task.id && this.taskApi === url) {
+          this.task = response.data
+          this.saves++
+        }
         this.$emit('changed', response.data)
       } catch (err) {
         if (this.task?.id === task.id) {

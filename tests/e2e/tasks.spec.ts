@@ -170,10 +170,10 @@ test('a task opened from a filtered list is renamed and Back keeps the filters',
   await login(page)
   const key = `${await taskKey(page)}-1`
   await openProjectTasks(page, projectId, { layout: 'list', extra: { priority: 'high' } })
-  // Keyboard users open a task through its link.
+  // Keyboard users open a task through its link: Enter opens the large modal, and Open as page its own page.
   await page.getByTestId(`task-row-link-${key}`).focus({ timeout: PAGE_LOAD })
   await page.keyboard.press('Enter')
-  await openTaskFullPage(page)
+  await page.getByTestId('task-modal-page').click({ timeout: PAGE_LOAD })
 
   await expect(page).toHaveURL(new RegExp(`/tasks/${key}`))
   await expect(page.getByTestId('task-page')).toBeVisible({ timeout: PAGE_LOAD })

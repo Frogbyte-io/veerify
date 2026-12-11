@@ -199,14 +199,26 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await page.locator('body').click()
   await openWithShortcut(page)
   await page.getByTestId('command-palette-input').fill(`palette task ${RUN}`)
+  // A trailing space while the search waits on the debounce: the search still runs and its results still show.
+  await page.getByTestId('command-palette-input').press('Space')
   const result = palette(page).getByTestId(`command-search-item-search:task:${task.id}`)
   await expect(result).toBeVisible({ timeout: 15_000 })
+  await expect(palette(page).getByTestId('command-search-loading')).toHaveCount(0)
   await expect(result).toContainText(task.key)
   await expect(
     palette(page).getByTestId('command-search-group-tasks').locator('[data-slot="command-group-heading"]')
   ).toHaveText('Tasks')
   await result.click()
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}`), { timeout: 60_000 })
+
+  // Closed with a query typed and reopened at once (still closing): the palette starts empty.
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill(`palette task ${RUN}`)
+  await page.keyboard.press('ControlOrMeta+k')
+  await openWithShortcut(page)
+  await expect(page.getByTestId('command-palette-input')).toHaveValue('')
+  await page.keyboard.press('Escape')
 
   // Nothing matches: "Create task" opens New task with what was typed as the description.
   await page.locator('body').click()
@@ -215,7 +227,11 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await page.getByTestId('command-palette-input').fill(text)
   const create = palette(page).getByTestId('command-search-create-task')
   await expect(create).toHaveText(`Create task “${text}”`, { timeout: 15_000 })
-  await create.click()
+  await expect(palette(page).getByTestId('command-search-empty')).toHaveCount(0)
+  // Keyboard: the offer is reached with the arrows and run with Enter, like any palette item.
+  await page.getByTestId('command-palette-input').press('ArrowDown')
+  await expect(create).toHaveAttribute('data-highlighted', '')
+  await page.getByTestId('command-palette-input').press('Enter')
   await expect(page.getByTestId('task-create-dialog')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByTestId('task-create-description')).toHaveValue(text)
   await expect(page).not.toHaveURL(/text=/)

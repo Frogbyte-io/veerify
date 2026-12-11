@@ -1,38 +1,62 @@
 <template>
-  <dl class="grid grid-cols-[6.5rem_1fr] items-center gap-x-3 gap-y-1.5 text-sm" data-testid="task-detail-fields">
-    <dt class="text-muted-foreground">Status</dt>
-    <dd>
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <button
-            type="button"
-            :class="chipClass"
-            :disabled="disabled || busy.status"
-            :aria-label="`Status: ${statusLabel(task.status)}`"
-            data-testid="task-detail-status"
-          >
-            <TaskStatusIcon :status="task.status" :size="14" />
-            {{ statusLabel(task.status) }}
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuItem
-            v-for="status in statuses"
-            :key="status"
-            :data-testid="`task-detail-status-${status}`"
-            @select="change({ status }, status === task.status)"
-          >
-            <TaskStatusIcon :status="status" :size="14" class="mr-2" />
-            {{ statusLabel(status) }}
-            <Icon v-if="status === task.status" name="lucide:check" class="ml-auto h-4 w-4" />
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </dd>
+  <dl
+    :class="[
+      'grid items-center gap-x-3 gap-y-1.5 text-sm',
+      customize ? 'grid-cols-[9rem_1fr]' : 'grid-cols-[6.5rem_1fr]',
+    ]"
+    data-testid="task-detail-fields"
+  >
+    <template v-if="shows('status')">
+      <dt :class="dtClass('status')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="status"
+          label="Status"
+          :on="!isOff('status')"
+          @toggle="$emit('toggle-part', $event)"
+        />Status
+      </dt>
+      <dd :class="ddClass('status')">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              :class="chipClass"
+              :disabled="disabled || busy.status"
+              :aria-label="`Status: ${statusLabel(task.status)}`"
+              data-testid="task-detail-status"
+            >
+              <TaskStatusIcon :status="task.status" :size="14" />
+              {{ statusLabel(task.status) }}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem
+              v-for="status in statuses"
+              :key="status"
+              :data-testid="`task-detail-status-${status}`"
+              @select="change({ status }, status === task.status)"
+            >
+              <TaskStatusIcon :status="status" :size="14" class="mr-2" />
+              {{ statusLabel(status) }}
+              <Icon v-if="status === task.status" name="lucide:check" class="ml-auto h-4 w-4" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </dd>
+    </template>
 
-    <template v-if="!personal">
-      <dt class="text-muted-foreground">Assignees</dt>
-      <dd>
+    <template v-if="!personal && shows('assignees')">
+      <dt :class="dtClass('assignees')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="assignees"
+          label="Assignees"
+          :on="!isOff('assignees')"
+          @toggle="$emit('toggle-part', $event)"
+        />Assignees
+      </dt>
+      <dd :class="ddClass('assignees')">
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
             <button
@@ -65,63 +89,91 @@
       </dd>
     </template>
 
-    <dt class="text-muted-foreground">Priority</dt>
-    <dd>
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <button
-            type="button"
-            :class="chipClass"
-            :disabled="disabled || busy.priority"
-            :aria-label="`Priority: ${priorityLabel(task.priority)}`"
-            data-testid="task-detail-priority"
-          >
-            {{ priorityLabel(task.priority) }}
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuItem
-            v-for="priority in priorities"
-            :key="priority"
-            :data-testid="`task-detail-priority-${priority}`"
-            @select="change({ priority }, priority === task.priority)"
-          >
-            {{ priorityLabel(priority) }}
-            <Icon v-if="priority === task.priority" name="lucide:check" class="ml-auto h-4 w-4" />
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </dd>
+    <template v-if="shows('priority')">
+      <dt :class="dtClass('priority')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="priority"
+          label="Priority"
+          :on="!isOff('priority')"
+          @toggle="$emit('toggle-part', $event)"
+        />Priority
+      </dt>
+      <dd :class="ddClass('priority')">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              :class="chipClass"
+              :disabled="disabled || busy.priority"
+              :aria-label="`Priority: ${priorityLabel(task.priority)}`"
+              data-testid="task-detail-priority"
+            >
+              {{ priorityLabel(task.priority) }}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem
+              v-for="priority in priorities"
+              :key="priority"
+              :data-testid="`task-detail-priority-${priority}`"
+              @select="change({ priority }, priority === task.priority)"
+            >
+              {{ priorityLabel(priority) }}
+              <Icon v-if="priority === task.priority" name="lucide:check" class="ml-auto h-4 w-4" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </dd>
+    </template>
 
-    <dt class="text-muted-foreground">Due</dt>
-    <dd class="flex items-center gap-1">
-      <input
-        type="date"
-        :value="task.dueDate || ''"
-        :min="task.startDate || undefined"
-        :disabled="disabled || busy.due"
-        aria-label="Due date"
-        class="h-7 rounded-md border border-transparent bg-transparent px-1.5 text-sm hover:border-input focus-visible:border-input focus-visible:outline-none"
-        data-testid="task-detail-due"
-        @change="pickDue($event.target.value)"
-      />
-      <Button
-        v-if="task.dueDate"
-        variant="ghost"
-        size="icon"
-        class="h-6 w-6"
-        aria-label="Clear the due date"
-        :disabled="disabled || busy.due"
-        data-testid="task-detail-due-clear"
-        @click="change({ dueDate: null })"
-      >
-        <Icon name="lucide:x" class="h-3.5 w-3.5" />
-      </Button>
-    </dd>
+    <template v-if="shows('due')">
+      <dt :class="dtClass('due')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="due"
+          label="Due"
+          :on="!isOff('due')"
+          @toggle="$emit('toggle-part', $event)"
+        />Due
+      </dt>
+      <dd :class="[ddClass('due'), 'flex items-center gap-1']">
+        <input
+          type="date"
+          :value="task.dueDate || ''"
+          :min="task.startDate || undefined"
+          :disabled="disabled || busy.due"
+          aria-label="Due date"
+          class="h-7 rounded-md border border-transparent bg-transparent px-1.5 text-sm hover:border-input focus-visible:border-input focus-visible:outline-none"
+          data-testid="task-detail-due"
+          @change="pickDue($event.target.value)"
+        />
+        <Button
+          v-if="task.dueDate"
+          variant="ghost"
+          size="icon"
+          class="h-6 w-6"
+          aria-label="Clear the due date"
+          :disabled="disabled || busy.due"
+          data-testid="task-detail-due-clear"
+          @click="change({ dueDate: null })"
+        >
+          <Icon name="lucide:x" class="h-3.5 w-3.5" />
+        </Button>
+      </dd>
+    </template>
 
-    <template v-if="!personal">
-      <dt class="text-muted-foreground">Labels</dt>
-      <dd class="flex flex-wrap items-center gap-1">
+    <template v-if="!personal && shows('labels')">
+      <dt :class="dtClass('labels')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="labels"
+          label="Labels"
+          :on="!isOff('labels')"
+          @toggle="$emit('toggle-part', $event)"
+        />Labels
+      </dt>
+      <dd :class="[ddClass('labels'), 'flex flex-wrap items-center gap-1']">
         <TaskLabelChip
           v-for="label in task.labels"
           :key="label.id"
@@ -140,9 +192,19 @@
           @created="$emit('label-created', $event)"
         />
       </dd>
+    </template>
 
-      <dt class="text-muted-foreground">Epic</dt>
-      <dd>
+    <template v-if="!personal && shows('epic')">
+      <dt :class="dtClass('epic')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="epic"
+          label="Epic"
+          :on="!isOff('epic')"
+          @toggle="$emit('toggle-part', $event)"
+        />Epic
+      </dt>
+      <dd :class="ddClass('epic')">
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
             <button
@@ -176,9 +238,17 @@
       </dd>
     </template>
 
-    <template v-if="task.github">
-      <dt class="text-muted-foreground">GitHub</dt>
-      <dd><TaskGithubBadges :github="task.github" /></dd>
+    <template v-if="task.github && shows('github')">
+      <dt :class="dtClass('github')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="github"
+          label="GitHub"
+          :on="!isOff('github')"
+          @toggle="$emit('toggle-part', $event)"
+        />GitHub
+      </dt>
+      <dd :class="ddClass('github')"><TaskGithubBadges :github="task.github" /></dd>
     </template>
   </dl>
 </template>
@@ -206,8 +276,14 @@ export default {
     disabled: { type: Boolean, default: false },
     /** Fields with a save in flight (`{ status: true }`): disabled until it settles. */
     busy: { type: Object, default: () => ({}) },
+    /** Parts switched off in the task pane (#230): hidden, or shown dimmed with their switch while `customize`. */
+    off: { type: Array, default: () => [] },
+    /** The pane's Choose fields… mode: every field shows, each with a switch. */
+    customize: { type: Boolean, default: false },
+    /** The compact pane: only these fields (switches and `off` aside). */
+    only: { type: Array, default: null },
   },
-  emits: ['save', 'label-created'],
+  emits: ['save', 'label-created', 'toggle-part'],
   data() {
     return { statuses: TASK_STATUSES, priorities: TASK_PRIORITIES }
   },
@@ -220,6 +296,19 @@ export default {
     },
   },
   methods: {
+    isOff(part) {
+      return this.off.includes(part)
+    },
+    shows(part) {
+      if (this.only) return this.only.includes(part) && !this.isOff(part)
+      return this.customize || !this.isOff(part)
+    },
+    dtClass(part) {
+      return ['flex items-center gap-2 text-muted-foreground', this.customize && this.isOff(part) ? 'opacity-50' : '']
+    },
+    ddClass(part) {
+      return this.customize && this.isOff(part) ? 'opacity-50' : ''
+    },
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status
     },

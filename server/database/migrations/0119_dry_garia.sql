@@ -1,0 +1,1 @@
+CREATE INDEX "conversation_snooze_due_idx" ON "conversation" USING btree ("snoozed_until") WHERE "conversation"."status" = 'snoozed' and "conversation"."snoozed_until" is not null;

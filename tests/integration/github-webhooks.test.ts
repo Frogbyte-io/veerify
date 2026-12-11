@@ -251,9 +251,7 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
     await expect(deliver('issues', { action: 'opened', installation: { id: linked } }, id)).resolves.toBe('processed')
     await expect(deliver('issues', { action: 'opened', installation: { id: linked } }, id)).resolves.toBe('duplicate')
     const other = randomUUID()
-    await expect(deliver('pull_request', { action: 'opened', installation: { id: linked } }, other)).resolves.toBe(
-      'ignored'
-    )
+    await expect(deliver('push', { action: 'opened', installation: { id: linked } }, other)).resolves.toBe('ignored')
     expect(
       await db.select().from(githubWebhookDelivery).where(eq(githubWebhookDelivery.deliveryId, other))
     ).toHaveLength(0)

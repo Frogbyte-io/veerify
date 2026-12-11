@@ -910,6 +910,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/support-snooze-wake": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Reopen snoozed inbox conversations whose snooze time has come",
+      "operationId": "cronSupportSnoozeWake",
+      "responses": {
+        "200": {
+          "description": "Wake pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/support-trash-purge": {
     "get": {
       "tags": [
@@ -15652,6 +15669,12 @@ export const openapiPaths = {
                     "closed"
                   ]
                 },
+                "snoozedUntil": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true,
+                  "description": "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Sent without status, it changes only the wake time of a conversation that is still snoozed (409 otherwise). Any other status clears it. A customer reply always reopens it."
+                },
                 "priority": {
                   "type": "string",
                   "enum": [
@@ -15697,13 +15720,16 @@ export const openapiPaths = {
           "description": "Conversation updated"
         },
         "400": {
-          "description": "assigneeUserId does not belong to this project"
+          "description": "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days"
         },
         "403": {
           "description": "Not a member of this inbox or a project admin"
         },
         "404": {
           "description": "Conversation not found"
+        },
+        "409": {
+          "description": "snoozedUntil without status on a conversation that is no longer snoozed"
         }
       }
     }

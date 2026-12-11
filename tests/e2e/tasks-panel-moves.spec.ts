@@ -253,6 +253,8 @@ test('a bulk move stops at a task whose losses changed after the preview, and mo
 test('filter chips switch between popover and sheet when the window crosses the phone width', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
+  // The list has loaded in the browser (the page is interactive): a chip clicked before that is lost.
+  await expect(page.getByTestId('tasks-count')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('task-chip-status').click({ timeout: PAGE_LOAD })
   const popover = page.locator('[data-slot="popover-content"]')
   await expect(popover).toBeVisible()

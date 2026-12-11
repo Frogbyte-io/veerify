@@ -417,6 +417,8 @@ import {
   UNDO_SEND_MS,
 } from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
+import { undoStatusPatch } from '~/lib/support-snooze'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import {
@@ -1960,7 +1962,15 @@ export default {
           await this.recoverFromForbiddenInbox({ generation, projectId, inboxId })
           return
         }
-        toast.error(err?.data?.error?.message || 'Failed to update this conversation')
+        toast.error(apiErrorMessage(err, 'Failed to update this conversation'))
+        // 409: it changed underneath (a snooze that already ended); show it as it is now.
+        if (apiErrorStatus(err) === 409) {
+          await Promise.all([
+            this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
+            this.loadMessages({ generation, projectId, inboxId, conversationId }),
+            this.loadConversations(true, { generation, projectId, inboxId }),
+          ])
+        }
       } finally {
         if (this.isCurrentConversation(generation, projectId, inboxId, conversationId))
           this.isUpdatingConversation = false
@@ -2013,6 +2023,7 @@ export default {
       const label = before.behaviour === 'mail' ? 'Mail' : `#${before.displayId}`
       let message = ''
       const undo = {}
+      let undoPatch = () => undo
       if ('deleted' in patch) {
         message = patch.deleted ? `Moved ${label} to Trash` : `Restored ${label}`
         undo.deleted = !patch.deleted
@@ -2031,12 +2042,13 @@ export default {
           before.behaviour === 'mail' && patch.status === 'resolved'
             ? 'Marked done'
             : `${verbs[patch.status] || 'Updated'} ${label}`
-        undo.status = before.status
+        // Worked out on click: a snooze whose time has passed meanwhile comes back open.
+        undoPatch = () => undoStatusPatch(before)
       } else {
         return
       }
       toast(message, {
-        action: { label: 'Undo', onClick: () => void this.patchConversationById(before.id, undo) },
+        action: { label: 'Undo', onClick: () => void this.patchConversationById(before.id, undoPatch()) },
       })
     },
 
@@ -2107,7 +2119,7 @@ export default {
           await this.recoverFromForbiddenInbox({ generation, projectId, inboxId })
           return
         }
-        toast.error(err?.data?.error?.message || 'Failed to update this conversation')
+        toast.error(apiErrorMessage(err, 'Failed to update this conversation'))
         return
       }
       if (!this.isCurrentContext(generation, projectId, inboxId)) return

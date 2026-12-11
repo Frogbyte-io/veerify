@@ -31,14 +31,18 @@
 
     <!--
       A two-line row like a mobile issues list, the same on every width: the status circle (also the Done checkbox),
-      the title, then key · project · due · priority · labels. Desktop rows show Done and Assign on hover.
+      the title, then key · assignees · project · due · priority · labels. Done and Assign: see `actions`.
     -->
     <div
-      class="relative flex touch-pan-y items-start gap-2.5 bg-background px-4 py-2.5 text-sm [-webkit-touch-callout:none] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+      class="relative flex cursor-default touch-pan-y items-start gap-2.5 px-4 py-2.5 text-sm [-webkit-touch-callout:none] focus-visible:outline-none"
       :class="[
-        { 'bg-primary-soft': selectMode && selected },
+        (selectMode && selected) || (!selectMode && current)
+          ? 'bg-primary-soft'
+          : 'bg-background hover:bg-muted focus-visible:bg-muted',
+        current && !selectMode ? 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring' : '',
         sliding ? 'transition-transform duration-150 ease-out' : '',
       ]"
+      :aria-current="current && !selectMode ? 'true' : undefined"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
       :data-task-id="task.id"
@@ -48,8 +52,9 @@
       @touchcancel="cancelGesture"
       @contextmenu="onContextMenu"
       @click.capture="onClickCapture"
-      @click="selectMode && $emit('select', task)"
-      @keydown.enter.self="selectMode ? $emit('select', task) : navigateTo(to)"
+      @click="onRowClick"
+      @dblclick="onRowDoubleClick"
+      @keydown.enter.self="onRowEnter"
     >
       <Checkbox
         v-if="selectMode"
@@ -64,17 +69,35 @@
         <TaskDoneCheck :task="task" @toggle="$emit('toggle-done', task)" />
       </span>
       <div class="min-w-0 flex-1">
-        <NuxtLink
-          :to="to"
+        <!-- A plain link: the row handles plain clicks (select); ⌘/Ctrl/middle click still open a new tab. -->
+        <a
+          :href="titleHref"
           draggable="false"
-          class="line-clamp-2 font-semibold leading-snug hover:underline"
+          data-row-title="true"
+          class="line-clamp-2 font-semibold leading-snug"
           :class="{ 'text-muted-foreground line-through decoration-border': task.status === 'done' }"
           :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
-          >{{ task.title }}</NuxtLink
+          @keydown.enter.exact.prevent="onRowEnter"
+          >{{ task.title }}</a
         >
         <!-- One line: the project name gives way (truncates) before the key, due date and priority. -->
         <div class="mt-0.5 flex min-w-0 items-center gap-x-2 overflow-hidden text-xs text-muted-foreground">
           <span class="shrink-0 font-mono">{{ task.key }}</span>
+          <!-- Who it is assigned to, on the left with the rest (#230). -->
+          <span
+            v-if="task.assignees?.length"
+            class="-my-px inline-flex h-[18px] min-w-0 max-w-[11rem] shrink-0 items-center gap-1 rounded-full bg-muted pr-2 pl-0.5 text-foreground/80"
+            :data-testid="`task-row-assignees-${task.key}`"
+          >
+            <TaskAssignees :assignees="task.assignees" small />
+            <span class="truncate">{{ assigneeText }}</span>
+          </span>
+          <span
+            v-else-if="task.projectId"
+            class="-my-px inline-flex h-[18px] shrink-0 items-center rounded-full border border-dashed px-2"
+            :data-testid="`task-row-unassigned-${task.key}`"
+            >Unassigned</span
+          >
           <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
@@ -96,36 +119,41 @@
         </div>
       </div>
       <div class="relative flex shrink-0 items-center gap-1 self-center">
-        <TaskAssignees
-          :assignees="task.assignees || []"
-          :show-empty="Boolean(task.projectId)"
-          class="sm:group-focus-within:invisible sm:group-hover:invisible"
-        />
-        <!-- Desktop hover actions (Stage 11), over the avatars; focusable from the keyboard. -->
+        <!--
+          Desktop actions (#230): Done and Assign stay visible while no pane shows the task (`actions="always"`); with
+          the docked pane they live there, and only ⋯ shows on hover. Focusable from the keyboard either way.
+        -->
         <div
-          class="pointer-events-none absolute right-0 top-1/2 hidden -translate-y-1/2 items-center gap-1 bg-muted pl-2 opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 sm:flex"
+          class="hidden items-center gap-1 sm:flex"
+          :class="
+            actions === 'always'
+              ? ''
+              : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'
+          "
         >
-          <Button
-            v-if="task.status !== 'done'"
-            variant="outline"
-            size="sm"
-            class="h-7 px-2 text-xs"
-            :data-testid="`task-hover-done-${task.key}`"
-            @click.stop.prevent="$emit('done', task)"
-          >
-            <Icon name="lucide:check" class="mr-1 h-3.5 w-3.5" />Done
-          </Button>
-          <Button
-            v-if="canAssign"
-            variant="outline"
-            size="sm"
-            class="h-7 px-2 text-xs"
-            :aria-label="`Assign ${task.key}`"
-            :data-testid="`task-assign-${task.key}`"
-            @click.stop.prevent="$emit('assign', task)"
-          >
-            <Icon name="lucide:user-plus" class="mr-1 h-3.5 w-3.5" />Assign
-          </Button>
+          <template v-if="actions === 'always'">
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-7 px-2 text-xs"
+              :data-testid="`task-hover-done-${task.key}`"
+              @click.stop.prevent="$emit(task.status === 'done' ? 'toggle-done' : 'done', task)"
+            >
+              <Icon :name="task.status === 'done' ? 'lucide:rotate-ccw' : 'lucide:check'" class="mr-1 h-3.5 w-3.5" />
+              {{ task.status === 'done' ? 'Reopen' : 'Done' }}
+            </Button>
+            <Button
+              v-if="canAssign"
+              variant="outline"
+              size="sm"
+              class="h-7 px-2 text-xs"
+              :aria-label="`Assign ${task.key}`"
+              :data-testid="`task-assign-${task.key}`"
+              @click.stop.prevent="$emit('assign', task)"
+            >
+              <Icon name="lucide:user-plus" class="mr-1 h-3.5 w-3.5" />Assign
+            </Button>
+          </template>
           <Button
             variant="ghost"
             size="icon"
@@ -184,8 +212,12 @@ export default {
     /** Label chips on wider screens too (phones always show up to two on the meta line). */
     showLabels: { type: Boolean, default: false },
     linkTestid: { type: String, default: '' },
+    /** The task the pane shows (#230): highlighted. */
+    current: { type: Boolean, default: false },
+    /** Done and Assign on wider screens: `always` visible (no pane shows the task), or only ⋯ on hover (`hover`). */
+    actions: { type: String, default: 'always' },
   },
-  emits: ['toggle-done', 'done', 'select', 'actions', 'assign'],
+  emits: ['toggle-done', 'done', 'select', 'actions', 'assign', 'open', 'open-full'],
   data() {
     return {
       offset: 0,
@@ -209,6 +241,16 @@ export default {
       const github = this.task.github
       if (!github?.number || !github.url) return null
       return `${github.repoFullName.split('/').pop()}#${github.number}`
+    },
+    titleHref() {
+      return this.$router.resolve(this.to).href
+    },
+    /** The first assignee's name, and how many more. */
+    assigneeText() {
+      const people = this.task.assignees || []
+      if (!people.length) return ''
+      const first = people[0].name || ''
+      return people.length > 1 ? `${first} +${people.length - 1}` : first
     },
     /** Personal tasks have no assignees; their Assign is the move-and-assign flow (Stage 11C). */
     canAssign() {
@@ -398,6 +440,43 @@ export default {
       if (event.pointerType !== 'touch' && event.target?.closest?.('a')) return
       event.preventDefault()
       this.openActions()
+    },
+    /**
+     * A click anywhere on the row (#230) selects the task: the title link and its modified clicks (⌘, Ctrl, Shift,
+     * middle button) keep working as links, and the row's own buttons and links do their own thing.
+     */
+    onRowClick(event) {
+      if (this.selectMode) {
+        this.$emit('select', this.task)
+        return
+      }
+      const target = event.target
+      const link = target?.closest?.('a')
+      const titleLink = link && link.dataset?.rowTitle === 'true'
+      if (link && !titleLink) return
+      if (
+        !titleLink &&
+        target?.closest?.('button, input, select, textarea, label, [role="menuitem"], [role="checkbox"]')
+      ) {
+        return
+      }
+      if (titleLink && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return
+      event.preventDefault()
+      this.$emit('open', this.task)
+    },
+    onRowDoubleClick(event) {
+      if (this.selectMode) return
+      if (event.target?.closest?.('button, input, select, textarea, [role="checkbox"]')) return
+      // Links other than the title (GitHub) keep their own behaviour.
+      const link = event.target?.closest?.('a')
+      if (link && link.dataset?.rowTitle !== 'true') return
+      // The double-click's text selection is not what the person wanted.
+      window.getSelection?.()?.removeAllRanges?.()
+      this.$emit('open-full', this.task)
+    },
+    onRowEnter() {
+      if (this.selectMode) this.$emit('select', this.task)
+      else this.$emit('open-full', this.task)
     },
     onClickCapture(event) {
       if (this.swallowClick) {

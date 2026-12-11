@@ -658,3 +658,48 @@ export const feedbackGithubIssue = pgTable(
 )
 
 export type FeedbackGithubIssueRow = typeof feedbackGithubIssue.$inferSelect
+
+/**
+ * A pull request connected to a task (#230 Stage C), from the App's `pull_request` deliveries: one that closes or
+ * refers to the task's linked issue (`fixes #12`, `refs owner/repo#12`), or names the task key in its title or branch
+ * (`TEAM-42`). Only repositories connected to the task's project whose content may be shared there are matched
+ * (`server/services/github/pull-requests.ts`). Read-only: nothing is ever written to GitHub for these. A delivery that
+ * no longer matches a task removes that row.
+ */
+export const taskGithubPullRequest = pgTable(
+  'task_github_pull_request',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    /** For display and links; refreshed from every delivery of the pull request. */
+    repoFullName: text('repo_full_name').notNull(),
+    prNumber: integer('pr_number').notNull(),
+    prNodeId: text('pr_node_id').notNull(),
+    title: text('title').notNull().default(''),
+    /** `open` | `closed` | `merged` */
+    state: text('state').notNull().default('open'),
+    draft: boolean('draft').notNull().default(false),
+    headRef: text('head_ref').notNull().default(''),
+    /** How it was matched: `issue` (refers to the linked issue) or `key` (the task key in its title or branch). */
+    matchedBy: text('matched_by').notNull(),
+    /** The newest `pull_request.updated_at` applied; older deliveries are skipped. */
+    remoteUpdatedAt: timestamp('remote_updated_at').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskPrIdx: uniqueIndex('task_github_pull_request_task_pr_idx').on(table.taskId, table.repoId, table.prNumber),
+    repoPrIdx: index('task_github_pull_request_repo_pr_idx').on(table.repoId, table.prNumber),
+    stateCheck: check('task_github_pull_request_state_check', sql`${table.state} in ('open','closed','merged')`),
+    matchedCheck: check('task_github_pull_request_matched_check', sql`${table.matchedBy} in ('issue','key')`),
+  })
+)
+
+export type TaskGithubPullRequestRow = typeof taskGithubPullRequest.$inferSelect

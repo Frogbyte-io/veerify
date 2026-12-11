@@ -17,7 +17,7 @@ import type { MailAddressBehaviour } from '~/lib/mail-address'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
 import { allocateConversationDisplayId } from '~/server/utils/support-counter'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
-import { resolveThread, updatesForInboundReply } from '~/server/utils/inbound-threading'
+import { isReopenedByInboundReply, resolveThread, updatesForInboundReply } from '~/server/utils/inbound-threading'
 import { recordConversationActivity, recordConversationStatusEvent } from '~/server/utils/conversation-activity'
 import { resolveCcParticipants, resolveOrCreateContact } from '~/server/utils/inbound-contacts'
 import type { StoredAttachment } from '~/server/utils/inbound-attachments'
@@ -299,7 +299,7 @@ export async function fileInboundMessage(tx: Tx, input: InboundIntakeInput): Pro
         .returning({ assigneeUserId: conversation.assigneeUserId })
       await reMarkConversationUnreadForIncoming(tx, conversationId, updatedThread.assigneeUserId)
 
-      if (existingThread.status === 'resolved' || existingThread.status === 'pending') {
+      if (isReopenedByInboundReply(existingThread.status)) {
         await recordConversationActivity(
           tx,
           conversationId,

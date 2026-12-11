@@ -511,6 +511,10 @@ export const conversation = pgTable(
     projectStatusIdx: index('conversation_project_status_idx').on(table.projectId, table.status),
     slaPolicyIdx: index('conversation_sla_policy_idx').on(table.slaPolicyId),
     mailAddressIdx: index('conversation_mail_address_idx').on(table.mailAddressId),
+    // The per-minute snooze wake (#39) reads only snoozed conversations with a wake time.
+    snoozeDueIdx: index('conversation_snooze_due_idx')
+      .on(table.snoozedUntil)
+      .where(sql`${table.status} = 'snoozed' and ${table.snoozedUntil} is not null`),
     validBehaviour: check('conversation_behaviour_check', sql`${table.behaviour} in ('mail','helpdesk')`),
   })
 )

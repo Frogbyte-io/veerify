@@ -39,15 +39,28 @@ interface InboundConversationState {
 }
 
 /**
- * State written when mail continues an existing thread. A resolved ticket is
+ * Whether a customer reply moves a conversation in this status back to `open`. The one list both the update below
+ * and its activity message / status event (`fileInboundMessage`) read, so the two cannot disagree.
+ */
+export function isReopenedByInboundReply(status: string): boolean {
+  return status === 'resolved' || status === 'pending' || status === 'snoozed'
+}
+
+/**
+ * State written when mail continues an existing thread. A resolved, pending or snoozed ticket is
  * reopened, while omission of `assigneeUserId` deliberately preserves its
  * owner. The weak subject fallback never selects a resolved thread, so this
  * path is reached only by a strong RFC header/thread-key match.
  */
 export function updatesForInboundReply(existing: InboundConversationState, receivedAt: Date, updatedAt: Date) {
   return {
-    ...(existing.status === 'resolved' || existing.status === 'pending'
-      ? { status: 'open', ...(existing.status === 'resolved' ? { resolvedAt: null } : {}) }
+    ...(isReopenedByInboundReply(existing.status)
+      ? {
+          status: 'open',
+          ...(existing.status === 'resolved' ? { resolvedAt: null } : {}),
+          // A customer reply ends a snooze early (#39).
+          ...(existing.status === 'snoozed' ? { snoozedUntil: null } : {}),
+        }
       : {}),
     lastActivityAt: receivedAt,
     lastCustomerReplyAt: receivedAt,
@@ -58,8 +71,8 @@ export function updatesForInboundReply(existing: InboundConversationState, recei
 /** How far back the subject heuristic will look. Bounded on purpose. */
 export const SUBJECT_FALLBACK_WINDOW_DAYS = 7
 
-/** Statuses a subject match may attach to. A closed ticket starts a new one. */
-const REOPENABLE_STATUSES = ['open', 'pending']
+/** Statuses a subject match may attach to. A resolved or closed ticket starts a new one; a snoozed one is still live. */
+const REOPENABLE_STATUSES = ['open', 'pending', 'snoozed']
 
 /**
  * Strip reply and forward prefixes, repeatedly, then normalize for comparison.
@@ -209,7 +222,7 @@ export async function resolveThread(
   }
 
   // 3. Subject heuristic. The risky one, so it is fenced in five ways: same
-  //    inbox, **same contact**, still open or pending, not in Spam or Trash
+  //    inbox, **same contact**, still open, pending or snoozed, not in Spam or Trash
   //    (a guess must not file new mail into Spam, or restore a deleted
   //    conversation), and inside a bounded window. Without the contact scope, two customers mailing "Invoice
   //    question" would land in one conversation and each would see the other's

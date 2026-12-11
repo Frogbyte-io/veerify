@@ -37,6 +37,7 @@ import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
 import { queueLabelPush } from '~/server/services/github/labels'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
+import { pullRequestsOfTasks, type TaskPullRequestDto } from '~/server/services/github/pull-requests'
 import { lockAccessSnapshot, lockProjectParents, roleIn } from './access-lock'
 import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
@@ -130,6 +131,8 @@ export type TaskDto = {
   completedAt: string | null
   /** The linked GitHub issue and its sync state (Stage 07); null without one. */
   github: TaskGithubDto | null
+  /** Pull requests connected to the task on GitHub (#230): open first, then merged, then closed. */
+  pullRequests: TaskPullRequestDto[]
 }
 
 const POSITION_STEP = 1024
@@ -318,7 +321,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const github = await githubStateOfTasks(rows)
+  const [github, pullRequests] = await Promise.all([githubStateOfTasks(rows), pullRequestsOfTasks(rows)])
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -361,6 +364,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
     github: github.get(row.id) ?? null,
+    pullRequests: pullRequests.get(row.id) ?? [],
   }))
 }
 

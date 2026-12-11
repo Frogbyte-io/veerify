@@ -1,5 +1,5 @@
 {
-  "id": "3236d407-dc9f-4dbc-af16-5ce51d3d2456",
+  "id": "b8340c56-8426-4258-ab86-eba0df116b62",
   "prevId": "8ff6ab54-09d2-49de-b440-e11807ec280f",
   "version": "7",
   "dialect": "postgresql",
@@ -4428,12 +4428,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "event_key": {
-          "name": "event_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -4442,28 +4436,6 @@
         }
       },
       "indexes": {
-        "automation_rule_run_rule_event_idx": {
-          "name": "automation_rule_run_rule_event_idx",
-          "columns": [
-            {
-              "expression": "rule_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "event_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"automation_rule_run\".\"event_key\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "automation_rule_run_rule_created_at_idx": {
           "name": "automation_rule_run_rule_created_at_idx",
           "columns": [
@@ -5616,6 +5588,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "conversation_snooze_due_idx": {
+          "name": "conversation_snooze_due_idx",
+          "columns": [
+            {
+              "expression": "snoozed_until",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"conversation\".\"status\" = 'snoozed' and \"conversation\".\"snoozed_until\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9987,24 +9975,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "hold": {
-          "name": "hold",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "released_at": {
-          "name": "released_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "follow_up_due_at": {
-          "name": "follow_up_due_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_error": {
           "name": "last_error",
           "type": "text",
@@ -10072,38 +10042,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "support_outbound_delivery_held_idx": {
-          "name": "support_outbound_delivery_held_idx",
-          "columns": [
-            {
-              "expression": "next_attempt_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"support_outbound_delivery\".\"hold\" IS NOT NULL AND \"support_outbound_delivery\".\"released_at\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "support_outbound_delivery_follow_up_idx": {
-          "name": "support_outbound_delivery_follow_up_idx",
-          "columns": [
-            {
-              "expression": "follow_up_due_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"support_outbound_delivery\".\"follow_up_due_at\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
