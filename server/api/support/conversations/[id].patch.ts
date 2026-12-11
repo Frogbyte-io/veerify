@@ -39,6 +39,7 @@
  *             type: object
  *             properties:
  *               status: { type: string, enum: [open, pending, resolved, snoozed, closed] }
+ *               snoozedUntil: { type: string, format: date-time, nullable: true, description: "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Sent without status, it changes only the wake time of a conversation that is still snoozed (409 otherwise). Any other status clears it. A customer reply always reopens it." }
  *               priority: { type: string, enum: [low, normal, high, urgent], nullable: true }
  *               assigneeUserId: { type: string, nullable: true }
  *               subject: { type: string, maxLength: 500, nullable: true }
@@ -47,20 +48,24 @@
  *               deleted: { type: boolean, description: Move to Trash (true) or restore (false) }
  *     responses:
  *       200: { description: Conversation updated }
- *       400: { description: assigneeUserId does not belong to this project }
+ *       400: { description: "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days" }
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }
+ *       409: { description: snoozedUntil without status on a conversation that is no longer snoozed }
  */
 import { z } from 'zod'
 import { createError } from 'h3'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireConversationAccess } from '~/server/utils/support-access'
-import { updateConversation } from '~/server/utils/conversation-update'
+import { snoozeEndedError, updateConversation } from '~/server/utils/conversation-update'
+import { SNOOZE_MAX_MS } from '~/lib/support-snooze'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z.object({
   status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),
+  // When a snoozed conversation comes back by itself (#39); null: when the customer replies.
+  snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).nullable().optional(),
   assigneeUserId: z.string().nullable().optional(),
   subject: z.string().trim().max(500).nullable().optional(),
@@ -89,6 +94,29 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const result = await updateConversation({ existing, patch: body, actor: session.user })
+  const { snoozedUntil, ...rest } = body
+  const patch: Parameters<typeof updateConversation>[0]['patch'] = { ...rest }
+  if (snoozedUntil !== undefined) {
+    // A new wake time alone, on a conversation a reply or the wake job has reopened: the snooze is over (409).
+    if (body.status === undefined && existing.status !== 'snoozed') throw snoozeEndedError()
+    if ((body.status ?? existing.status) !== 'snoozed') {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'Bad Request',
+        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'snoozedUntil goes with status snoozed'),
+      })
+    }
+    const until = snoozedUntil === null ? null : new Date(snoozedUntil)
+    if (until && (until.getTime() <= Date.now() || until.getTime() > Date.now() + SNOOZE_MAX_MS)) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'Bad Request',
+        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Snooze until a time in the next 365 days'),
+      })
+    }
+    patch.snoozedUntil = until
+  }
+
+  const result = await updateConversation({ existing, patch, actor: session.user })
   return createSuccessResponse(result)
 })

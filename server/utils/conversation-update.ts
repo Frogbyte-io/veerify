@@ -5,6 +5,7 @@
  * after it.
  */
 import { eq } from 'drizzle-orm'
+import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { contact, conversation, conversationTag } from '~/server/database/schema/support'
 import {
@@ -14,6 +15,7 @@ import {
   type ConversationChange,
   type ConversationPatch,
 } from '~/server/utils/conversation-activity'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import { notifyUser } from '~/server/utils/notifications'
@@ -22,6 +24,15 @@ import { publishConversationEvent } from '~/server/utils/support-realtime'
 import { diffFolderPatch, recordFolderActivity, type FolderPatch } from '~/server/utils/support-trash'
 
 export type ConversationRow = typeof conversation.$inferSelect
+
+/** 409 for a new wake time on a conversation that is no longer snoozed (a reply or the wake reopened it, #39). */
+export function snoozeEndedError() {
+  return createError({
+    statusCode: 409,
+    statusMessage: 'Conflict',
+    data: createErrorResponse(ErrorCode.CONFLICT, 'This conversation is no longer snoozed'),
+  })
+}
 export type ConversationBehaviour = 'mail' | 'helpdesk'
 
 export type ConversationUpdatePatch = ConversationPatch & FolderPatch
@@ -153,7 +164,7 @@ export async function updateConversation(input: {
   const conversationId = existing.id
 
   const now = new Date()
-  const { changes, updates: fieldUpdates } = diffConversationPatch(existing, patch, now)
+  const { changes: plannedChanges, updates: fieldUpdates } = diffConversationPatch(existing, patch, now)
   const { changes: folderChanges, updates: folderUpdates } = diffFolderPatch(existing, patch, now)
   const updates = { ...fieldUpdates, ...folderUpdates }
 
@@ -162,7 +173,7 @@ export async function updateConversation(input: {
   }
 
   // Behaviour and folders after this patch, which decide whether an SLA applies.
-  const behaviourChange = changes.find((change) => change.field === 'behaviour')
+  const behaviourChange = plannedChanges.find((change) => change.field === 'behaviour')
   const nextState = {
     behaviour: (updates.behaviour as string | undefined) ?? existing.behaviour,
     spamAt: 'spamAt' in updates ? (updates.spamAt as Date | null) : existing.spamAt,
@@ -197,12 +208,31 @@ export async function updateConversation(input: {
     )
   }
 
-  const updated = await db.transaction(async (tx) => {
-    const slaPause = updates.status === 'pending' && existing.status !== 'pending' ? { slaPausedAt: now } : {}
+  const result = await db.transaction(async (tx) => {
+    // `existing` was read before this transaction. A customer reply or the snooze wake may have changed the status
+    // since (#39), so the row is locked and the change worked out again from it: a reopen that already happened is
+    // not recorded twice, and a new wake time never lands on a conversation that is no longer snoozed.
+    const [locked] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).for('update')
+    if (!locked) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
+      })
+    }
+    if ('snoozedUntil' in patch && !('status' in patch) && locked.status !== 'snoozed') {
+      throw snoozeEndedError()
+    }
+    const fresh = diffConversationPatch(locked, patch, now)
+    const freshFolders = diffFolderPatch(locked, patch, now)
+    const rowUpdates = { ...fresh.updates, ...freshFolders.updates }
+    if (Object.keys(rowUpdates).length === 0) return { row: locked, changes: [], changed: false }
+
+    const slaPause = rowUpdates.status === 'pending' && locked.status !== 'pending' ? { slaPausedAt: now } : {}
     const [row] = await tx
       .update(conversation)
       .set({
-        ...updates,
+        ...rowUpdates,
         ...slaColumns,
         ...slaPause,
         lastActivityAt: now,
@@ -213,10 +243,10 @@ export async function updateConversation(input: {
 
     // Same transaction as the update it describes, so the two can never
     // diverge.
-    await recordConversationActivity(tx, conversationId, changes, actor.id)
-    await recordFolderActivity(tx, conversationId, folderChanges, actor.id)
+    await recordConversationActivity(tx, conversationId, fresh.changes, actor.id)
+    await recordFolderActivity(tx, conversationId, freshFolders.changes, actor.id)
 
-    const statusChange = changes.find((change) => change.field === 'status')
+    const statusChange = fresh.changes.find((change) => change.field === 'status')
     if (statusChange) {
       await recordConversationStatusEvent(tx, {
         projectId: existing.projectId,
@@ -229,8 +259,11 @@ export async function updateConversation(input: {
       })
     }
 
-    return row
+    return { row, changes: fresh.changes, changed: true }
   })
+  if (!result.changed) return { conversation: result.row, changed: false }
+  const updated = result.row
+  const changes = result.changes
 
   await announceConversationUpdated(existing, actor.id)
 
