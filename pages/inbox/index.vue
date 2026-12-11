@@ -484,6 +484,8 @@ export default {
 
   data() {
     return {
+      // Open "Reply sent · Undo" offers (#38): `{ expiresAt, toastId, timer, expire }`.
+      undoOffers: [],
       activeProjectId: '',
       activeProject: null,
       activeProjectProducts: [],
@@ -831,6 +833,7 @@ export default {
       window.addEventListener('keydown', this.handleKeyboardShortcut)
       window.addEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
       window.addEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
+      document.addEventListener('visibilitychange', this.handleUndoVisibility)
     }
     await this.initProjectContext()
 
@@ -849,6 +852,8 @@ export default {
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.handleActiveProjectChanged)
       window.removeEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
       window.removeEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
+      document.removeEventListener('visibilitychange', this.handleUndoVisibility)
+      for (const offer of this.undoOffers) clearTimeout(offer.timer)
     }
     if (this.unregisterReconnectHook) this.unregisterReconnectHook()
     if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()
@@ -2057,19 +2062,46 @@ export default {
      * changed (a resolve sent with it too) and returns its text to the composer as a draft.
      */
     handleReplyHeldEvent(event) {
-      const { conversationId, messageId, undoMs } = event?.detail || {}
-      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId, undoMs })
+      const { conversationId, messageId, undoDeadline } = event?.detail || {}
+      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId, undoDeadline })
     },
 
-    offerUndoSend({ conversationId, messageId, undoMs }) {
-      // The server's hold, as it was when the reply committed, less a margin for the trip back: the toast never
-      // offers Undo after the server stopped taking it.
-      const remaining = (Number.isFinite(undoMs) ? undoMs : UNDO_SEND_MS) - UNDO_SEND_MARGIN_MS
+    /**
+     * Offer Undo until a fixed time: the server's hold counted from when the reply was sent (before its response came
+     * back, so never later than the server's), less a margin. Sonner pauses a toast on hover and in a hidden tab, so
+     * the expiry is enforced here: a timer and a tab resume dismiss it, and a late click does nothing.
+     */
+    offerUndoSend({ conversationId, messageId, undoDeadline }) {
+      const expiresAt = (Number.isFinite(undoDeadline) ? undoDeadline : Date.now() + UNDO_SEND_MS) - UNDO_SEND_MARGIN_MS
+      const remaining = expiresAt - Date.now()
       if (remaining <= 0) return
-      toast('Reply sent', {
+      const offer = { expiresAt, toastId: null, timer: null }
+      const expire = () => {
+        clearTimeout(offer.timer)
+        if (offer.toastId !== null) toast.dismiss(offer.toastId)
+        this.undoOffers = this.undoOffers.filter((entry) => entry !== offer)
+      }
+      offer.toastId = toast('Reply sent', {
         duration: remaining,
-        action: { label: 'Undo', onClick: () => void this.undoSend(conversationId, messageId) },
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            const late = Date.now() >= offer.expiresAt
+            expire()
+            if (late) toast.error('Too late: the reply was already sent.')
+            else void this.undoSend(conversationId, messageId)
+          },
+        },
       })
+      offer.timer = setTimeout(expire, remaining)
+      offer.expire = expire
+      this.undoOffers = [...this.undoOffers, offer]
+    },
+
+    /** Back in a tab that was hidden: timers may have run late, so close every Undo offer whose time is up. */
+    handleUndoVisibility() {
+      if (document.visibilityState !== 'visible') return
+      for (const offer of this.undoOffers) if (Date.now() >= offer.expiresAt) offer.expire()
     },
 
     async undoSend(conversationId, messageId) {

@@ -1,5 +1,5 @@
 import { enableProjectSupport } from './helpers/support-project'
-import { expect, test } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from './helpers/db'
@@ -10,12 +10,88 @@ import {
   conversationMessage,
   supportInbox,
   supportInboxMember,
+  supportOutboundDelivery,
 } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage, signInAndGetSessionCookie, withAuthHeaders } from './helpers/auth'
 
 /** Undo send (#38): a reply sent from the Inbox can be taken back for a few seconds, and its text comes back. */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+/** A fresh inbox and conversation, opened in the Inbox. Returns its id and a cleanup. */
+async function openConversation(page: Page, request: APIRequestContext) {
+  const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const headers = withAuthHeaders(sessionCookie, '/inbox')
+  const projectResponse = await request.get('/api/projects/active', { headers })
+  const projectId = await enableProjectSupport((await projectResponse.json()).data.project.id as string)
+  const userId = (await (await request.get('/api/auth/session', { headers })).json()).data.user.id as string
+  await ensureVerifiedSendingDomain(projectId)
+
+  const suffix = randomUUID().slice(0, 8)
+  const inboxId = `undo-e2e-inbox-${suffix}`
+  const contactId = `undo-e2e-contact-${suffix}`
+  const conversationId = `undo-e2e-conversation-${suffix}`
+  const now = new Date()
+  const cleanup = async () => {
+    await db.delete(conversation).where(eq(conversation.id, conversationId))
+    await db.delete(contact).where(eq(contact.id, contactId))
+    await db.delete(supportInbox).where(eq(supportInbox.id, inboxId))
+  }
+  await db.insert(supportInbox).values({
+    id: inboxId,
+    projectId,
+    name: `Undo ${suffix}`,
+    slug: `undo-${suffix}`,
+    emailAddress: `undo-${suffix}@example.com`,
+    fromName: 'Undo E2E',
+    createdAt: now,
+    updatedAt: now,
+  })
+  await db
+    .insert(supportInboxMember)
+    .values({ id: `undo-e2e-member-${suffix}`, inboxId, userId, role: 'agent', createdAt: now })
+  await db.insert(contact).values({
+    id: contactId,
+    projectId,
+    name: 'Undo Customer',
+    email: `undo-customer-${suffix}@example.com`,
+    createdAt: now,
+    updatedAt: now,
+  })
+  await db.insert(conversation).values({
+    id: conversationId,
+    inboxId,
+    projectId,
+    contactId,
+    displayId: 760000 + (Number.parseInt(suffix, 16) % 10000),
+    subject: 'Undo me',
+    status: 'open',
+    lastActivityAt: now,
+    lastCustomerReplyAt: now,
+    createdAt: now,
+    updatedAt: now,
+  })
+
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  return { conversationId, cleanup }
+}
+
+async function sendReply(page: Page, conversationId: string, text: string) {
+  const composer = page.getByTestId('support-composer-input')
+  await composer.fill(text)
+  const sent = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith(`/api/support/conversations/${conversationId}/messages`)
+  )
+  await page.getByTestId('support-composer-submit').click()
+  expect((await sent).ok()).toBeTruthy()
+  await expect(composer).toHaveValue('')
+  return composer
+}
 
 for (const { label, viewport } of [
   { label: 'desktop', viewport: { width: 1280, height: 800 } },
@@ -25,69 +101,9 @@ for (const { label, viewport } of [
     test.use({ viewport })
 
     test('Undo takes a reply back into the editor before it is sent', async ({ page, request }) => {
-      const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })
-      const headers = withAuthHeaders(sessionCookie, '/inbox')
-      const projectResponse = await request.get('/api/projects/active', { headers })
-      const projectId = await enableProjectSupport((await projectResponse.json()).data.project.id as string)
-      const userId = (await (await request.get('/api/auth/session', { headers })).json()).data.user.id as string
-      await ensureVerifiedSendingDomain(projectId)
-
-      const suffix = randomUUID().slice(0, 8)
-      const inboxId = `undo-e2e-inbox-${suffix}`
-      const contactId = `undo-e2e-contact-${suffix}`
-      const conversationId = `undo-e2e-conversation-${suffix}`
-      const now = new Date()
+      const { conversationId, cleanup } = await openConversation(page, request)
       try {
-        await db.insert(supportInbox).values({
-          id: inboxId,
-          projectId,
-          name: `Undo ${suffix}`,
-          slug: `undo-${suffix}`,
-          emailAddress: `undo-${suffix}@example.com`,
-          fromName: 'Undo E2E',
-          createdAt: now,
-          updatedAt: now,
-        })
-        await db
-          .insert(supportInboxMember)
-          .values({ id: `undo-e2e-member-${suffix}`, inboxId, userId, role: 'agent', createdAt: now })
-        await db.insert(contact).values({
-          id: contactId,
-          projectId,
-          name: 'Undo Customer',
-          email: `undo-customer-${suffix}@example.com`,
-          createdAt: now,
-          updatedAt: now,
-        })
-        await db.insert(conversation).values({
-          id: conversationId,
-          inboxId,
-          projectId,
-          contactId,
-          displayId: 760000 + (Number.parseInt(suffix, 16) % 10000),
-          subject: 'Undo me',
-          status: 'open',
-          lastActivityAt: now,
-          lastCustomerReplyAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-
-        await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-        await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
-          waitUntil: 'domcontentloaded',
-        })
-        const composer = page.getByTestId('support-composer-input')
-        await composer.fill('Oops, this was meant for someone else.')
-        const sent = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'POST' &&
-            response.url().endsWith(`/api/support/conversations/${conversationId}/messages`)
-        )
-        await page.getByTestId('support-composer-submit').click()
-        expect((await sent).ok()).toBeTruthy()
-        await expect(composer).toHaveValue('')
-
+        const composer = await sendReply(page, conversationId, 'Oops, this was meant for someone else.')
         const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
         await expect(toast).toBeVisible()
         // Text typed after sending stays, after the undone reply; a file attached since stays attached (the refresh
@@ -111,10 +127,34 @@ for (const { label, viewport } of [
           .where(eq(conversationMessage.conversationId, conversationId))
         expect(outgoing.filter((message) => message.kind === 'outgoing')).toEqual([])
       } finally {
-        await db.delete(conversation).where(eq(conversation.id, conversationId))
-        await db.delete(contact).where(eq(contact.id, contactId))
-        await db.delete(supportInbox).where(eq(supportInbox.id, inboxId))
+        await cleanup()
       }
     })
   })
 }
+
+test('the Undo offer closes before the hold ends, even while hovered', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  const { conversationId, cleanup } = await openConversation(page, request)
+  try {
+    const startedAt = Date.now()
+    await sendReply(page, conversationId, 'This one goes out.')
+    const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
+    await expect(toast).toBeVisible()
+    // Sonner pauses a hovered toast; the offer still ends on time.
+    await toast.hover()
+    await expect(toast).toHaveCount(0, { timeout: 25_000 })
+    expect(Date.now() - startedAt).toBeLessThan(20_000)
+    const [message] = await db
+      .select({ id: conversationMessage.id })
+      .from(conversationMessage)
+      .where(eq(conversationMessage.conversationId, conversationId))
+    const [delivery] = await db
+      .select({ id: supportOutboundDelivery.id })
+      .from(supportOutboundDelivery)
+      .where(eq(supportOutboundDelivery.messageId, message!.id))
+    expect(delivery).toBeTruthy()
+  } finally {
+    await cleanup()
+  }
+})

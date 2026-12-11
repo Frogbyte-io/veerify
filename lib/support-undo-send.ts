@@ -5,8 +5,9 @@ export const UNDO_SEND_MS = UNDO_SEND_SECONDS * 1000
 export const UNDO_SEND_MARGIN_MS = 1500
 
 /**
- * Window event the composer sends when a reply is held (`detail: { conversationId, messageId, undoMs }`). A window event, not a
- * component event: the composer that sent the reply may already be replaced (the thread reloads) when the answer comes.
+ * Window event the composer sends when a reply is held: `detail: { conversationId, messageId, undoDeadline }`, where
+ * `undoDeadline` is the client time Undo ends (the request's start plus the server's hold). A window event, not a
+ * component event: the composer that sent the reply may already be replaced when the answer comes.
  */
 export const SUPPORT_REPLY_HELD_EVENT = 'veerify:support-reply-held'
 

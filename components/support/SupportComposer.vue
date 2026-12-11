@@ -748,6 +748,8 @@ export default {
         if (changesType) payload.behaviour = this.sendAs
         if (resolve) payload.resolve = true
       }
+      // Before the request: the Undo window counted from here ends no later than the server's.
+      const requestStartedAt = Date.now()
       try {
         const response = await $fetch(`/api/support/conversations/${submitConversationId}/messages`, {
           method: 'POST',
@@ -759,7 +761,11 @@ export default {
         if (heldMessageId && import.meta.client) {
           window.dispatchEvent(
             new CustomEvent(SUPPORT_REPLY_HELD_EVENT, {
-              detail: { conversationId: submitConversationId, messageId: heldMessageId, undoMs },
+              detail: {
+                conversationId: submitConversationId,
+                messageId: heldMessageId,
+                undoDeadline: requestStartedAt + undoMs,
+              },
             })
           )
         }
