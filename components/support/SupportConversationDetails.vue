@@ -117,6 +117,14 @@
                     Snooze
                   </Button>
                 </div>
+                <p
+                  v-if="customSnoozeError"
+                  class="text-xs text-destructive"
+                  role="alert"
+                  data-testid="support-thread-snooze-custom-error"
+                >
+                  {{ customSnoozeError }}
+                </p>
                 <Button
                   type="button"
                   variant="ghost"
@@ -267,6 +275,7 @@ import {
   formatSnoozeTime,
   SNOOZE_MAX_MS,
   snoozeFromLocalInput,
+  snoozeInputError,
   snoozeNextMonday,
   snoozeTomorrow,
   toLocalInput,
@@ -307,6 +316,9 @@ export default {
     },
     snoozeMax() {
       return toLocalInput(new Date(this.nowMs + SNOOZE_MAX_MS - 60_000))
+    },
+    customSnoozeError() {
+      return snoozeInputError(this.snoozeCustom, new Date(this.nowMs))
     },
     customSnooze() {
       return snoozeFromLocalInput(this.snoozeCustom, new Date(this.nowMs))
@@ -392,7 +404,13 @@ export default {
     snooze(until) {
       this.snoozePicking = false
       this.snoozeCustom = ''
-      this.$emit('update-conversation', { status: 'snoozed', snoozedUntil: until ? until.toISOString() : null })
+      const snoozedUntil = until ? until.toISOString() : null
+      // Change on a snoozed conversation sends only the new time: if a reply or the wake reopened it meanwhile, the
+      // server answers 409 instead of snoozing it again.
+      this.$emit(
+        'update-conversation',
+        this.conversation?.status === 'snoozed' ? { snoozedUntil } : { status: 'snoozed', snoozedUntil }
+      )
     },
 
     onUpdate(field, value) {
