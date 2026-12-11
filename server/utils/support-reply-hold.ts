@@ -22,6 +22,7 @@ import {
   type SupportReplyHold,
 } from '~/server/database/schema/support'
 import { recordConversationActivity } from '~/server/utils/conversation-activity'
+import { countIncoming } from '~/server/utils/support-attachment-finalization'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
 import { applyBehaviourSwitch, planBehaviourSwitch, updateConversation } from '~/server/utils/conversation-update'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
@@ -42,18 +43,33 @@ const RELEASE_BATCH = 50
 export const releasedReplyEventKey = (messageId: string) => `message_created:${messageId}`
 const releasedSwitchEventKey = (messageId: string) => `conversation_updated:reply-switch:${messageId}`
 
-/** The newest customer message after `after`, if any. */
-async function latestIncomingAfter(tx: Pick<typeof db, 'select'>, conversationId: string, after: Date) {
+/**
+ * The customer message filed since the reply was accepted, if any (the newest filed). Decided by intake order, never
+ * by a message's own date: delayed mail can carry a Date header older than the reply. Its date is only for SLA math.
+ * Runs with the conversation locked, the lock intake takes before filing a message.
+ */
+async function customerWroteSince(
+  tx: Pick<typeof db, 'select'>,
+  conversationId: string,
+  hold: SupportReplyHold,
+  sentAt: Date
+): Promise<{ id: string; createdAt: Date } | null> {
+  const incoming = and(eq(conversationMessage.conversationId, conversationId), eq(conversationMessage.kind, 'incoming'))
+  if (hold.incomingCount !== undefined) {
+    if ((await countIncoming(tx, conversationId)) <= hold.incomingCount) return null
+    const [row] = await tx
+      .select({ id: conversationMessage.id, createdAt: conversationMessage.createdAt })
+      .from(conversationMessage)
+      .where(incoming)
+      .orderBy(desc(conversationMessage.ingestedAt), desc(conversationMessage.id))
+      .limit(1)
+    return row ?? null
+  }
+  // Held before the count was recorded: by date, the best there is for those.
   const [row] = await tx
     .select({ id: conversationMessage.id, createdAt: conversationMessage.createdAt })
     .from(conversationMessage)
-    .where(
-      and(
-        eq(conversationMessage.conversationId, conversationId),
-        eq(conversationMessage.kind, 'incoming'),
-        gt(conversationMessage.createdAt, after)
-      )
-    )
+    .where(and(incoming, gt(conversationMessage.createdAt, sentAt)))
     .orderBy(desc(conversationMessage.createdAt))
     .limit(1)
   return row ?? null
@@ -128,7 +144,8 @@ export async function releaseHeldReply(deliveryId: string): Promise<boolean> {
     let conv = locked
     let switched = false
     if (hold.behaviour && actorUserId) {
-      const plan = await planBehaviourSwitch(locked, hold.behaviour, now)
+      // Its SLA reads run in this transaction: with a pool of one connection, the pool would wait for ever.
+      const plan = await planBehaviourSwitch(locked, hold.behaviour, now, tx)
       if (plan) {
         await applyBehaviourSwitch(tx, locked, plan, actorUserId, now)
         switched = true
@@ -144,7 +161,7 @@ export async function releaseHeldReply(deliveryId: string): Promise<boolean> {
     if (!conv.lastAgentReplyAt || conv.lastAgentReplyAt < sentAt) updates.lastAgentReplyAt = sentAt
     // The reply answers the customer, unless they wrote again during the hold. Then their message keeps its deadline;
     // if it came before the first reply was released, intake gave it none (no first response yet), so it gets one now.
-    const incoming = await latestIncomingAfter(tx, conv.id, sentAt)
+    const incoming = await customerWroteSince(tx, conv.id, hold, sentAt)
     if (!incoming) updates.nextResponseDueAt = null
     else if (!conv.firstResponseAt && helpdeskAppliesTo(conv)) {
       updates.nextResponseDueAt = await nextResponseDeadline(tx, conv, incoming.createdAt)
@@ -228,7 +245,8 @@ async function claimFollowUp() {
 
 /**
  * "Send and resolve" of a released reply, only while that intent still holds, checked with the conversation locked:
- * still open or pending as at release, same type, not in Spam or Trash, and no customer message after the reply.
+ * the status it had when the reply was accepted (snoozed included), the type it had at release, not in Spam or Trash,
+ * and no customer message filed since the reply was accepted.
  */
 async function resolveAfterRelease(
   message: { id: string; conversationId: string; senderUserId: string; createdAt: Date },
@@ -242,12 +260,15 @@ async function resolveAfterRelease(
     patch: { status: 'resolved' },
     actor: actor ?? { id: message.senderUserId },
     guard: async (locked, tx) =>
-      (ACTIVE_STATUSES as readonly string[]).includes(locked.status) &&
+      (hold.startStatus
+        ? locked.status === hold.startStatus
+        : (ACTIVE_STATUSES as readonly string[]).includes(locked.status)) &&
+      !['resolved', 'closed'].includes(locked.status) &&
       locked.status === fresh.status &&
       !locked.spamAt &&
       !locked.deletedAt &&
       (!hold.releasedBehaviour || locked.behaviour === hold.releasedBehaviour) &&
-      !(await latestIncomingAfter(tx, locked.id, message.createdAt)),
+      !(await customerWroteSince(tx, locked.id, hold, message.createdAt)),
   })
 }
 

@@ -119,11 +119,8 @@ export async function enqueueOutboundDelivery(
       ...(hold
         ? {
             nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${hold.ms / 1000})`,
-            hold: {
-              resolve: hold.resolve,
-              automation: hold.automation,
-              ...(hold.behaviour ? { behaviour: hold.behaviour } : {}),
-            },
+            // Everything but the duration is stored.
+            hold: (({ ms: _ms, ...stored }) => stored)(hold),
           }
         : {}),
       createdAt: now,

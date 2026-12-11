@@ -857,6 +857,13 @@ export const supportEmailEvent = pgTable(
 export interface SupportReplyHold {
   resolve: boolean
   automation: boolean
+  /**
+   * Captured under the conversation lock when the reply was accepted: how many customer messages the conversation
+   * had (a later one means the customer wrote during the hold, whatever its Date header says) and its status (a
+   * "send and resolve" goes ahead only while that is unchanged). Absent on rows held before these existed.
+   */
+  incomingCount?: number
+  startStatus?: string
   /** "Send as plain mail / support case": the type switch the reply asked for, applied at release. */
   behaviour?: 'mail' | 'helpdesk'
   /** Set at release when that switch changed the type: its `conversation_updated` rules are a follow-up. */

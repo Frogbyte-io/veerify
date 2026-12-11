@@ -3,7 +3,6 @@ import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { conversation, conversationMessage, supportOutboundDelivery } from '~/server/database/schema/support'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import { publishConversationEvent } from '~/server/utils/support-realtime'
 
 export const UNDO_ERRORS = { ALREADY_SENT: 'ALREADY_SENT' } as const
 
@@ -55,16 +54,10 @@ export async function undoConversationReply(input: {
       .for('update')
     if (!delivery) fail(409, UNDO_ERRORS.ALREADY_SENT, 'The reply was already sent')
 
-    // The outbox row goes with the message (cascade).
+    // The outbox row goes with the message (cascade). Nothing else changes and nobody else is told: only the author
+    // ever saw the reply, and their page refreshes itself.
     await tx.delete(conversationMessage).where(eq(conversationMessage.id, message.id))
-    await tx.update(conversation).set({ updatedAt: new Date() }).where(eq(conversation.id, conv.id))
     return { body: message.body ?? '', projectId: conv.projectId, inboxId: conv.inboxId }
   })
-  await publishConversationEvent({
-    type: 'conversation.updated',
-    projectId: result.projectId,
-    inboxId: result.inboxId,
-    conversationId: input.conversationId,
-  }).catch(() => {})
   return result
 }

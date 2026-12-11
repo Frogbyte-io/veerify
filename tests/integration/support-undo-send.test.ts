@@ -74,7 +74,7 @@ async function newConversation(values: Partial<typeof conversation.$inferInsert>
 }
 
 /** A customer email through real inbound intake, replying to `inReplyTo` (a stored Message-ID). */
-async function customerWrites(inReplyTo: string, body = 'One more thing') {
+async function customerWrites(inReplyTo: string, body = 'One more thing', receivedAt = new Date()) {
   const [inbox] = await db.select().from(supportInbox).where(eq(supportInbox.id, ids.inbox))
   return db.transaction((tx) =>
     fileInboundMessage(tx, {
@@ -94,7 +94,7 @@ async function customerWrites(inReplyTo: string, body = 'One more thing') {
         text: body,
         html: null,
         attachments: [],
-        receivedAt: new Date(),
+        receivedAt,
         rawHeaders: {},
         isSpam: false,
       },
@@ -219,21 +219,25 @@ describe('undo send (real Postgres)', () => {
     expect(committed.undo!.undoMs).toBeGreaterThan(15_000)
     expect(committed.undo!.undoMs).toBeLessThanOrEqual(20_000)
     expect(delivery).toMatchObject({ status: 'pending', attemptCount: 0, releasedAt: null })
-    expect(delivery.hold).toEqual({ resolve: false, automation: true })
+    expect(delivery.hold).toEqual({ resolve: false, automation: true, incomingCount: 1, startStatus: 'open' })
     expect(await rowOf(conversationId)).toMatchObject({
       firstResponseAt: null,
       lastAgentReplyAt: null,
       nextResponseDueAt: before.nextResponseDueAt,
       assigneeUserId: null,
       lastActivityAt: before.lastActivityAt,
+      // Not even its update time: nothing on the conversation changed.
+      updatedAt: before.updatedAt,
     })
   })
 
   it('undo removes the reply and returns the text', async () => {
     const conversationId = await newConversation()
     const { messageId } = await heldReply(conversationId)
+    const before = await rowOf(conversationId)
     const result = await undoConversationReply({ conversationId, messageId, userId: ids.user })
     expect(result.body).toBe('Sorry, wrong customer')
+    expect((await rowOf(conversationId)).updatedAt).toEqual(before.updatedAt)
     expect((await messagesOf(conversationId)).map((m) => m.id)).not.toContain(messageId)
     expect(
       await db.select().from(supportOutboundDelivery).where(eq(supportOutboundDelivery.messageId, messageId))
@@ -348,6 +352,31 @@ describe('undo send (real Postgres)', () => {
     expect((await rowOf(conversationId)).nextResponseDueAt).toEqual(deadline)
   })
 
+  it('delayed customer mail with a Date older than the reply still counts as written during the hold', async () => {
+    const conversationId = await newConversation({ firstResponseAt: new Date(Date.now() - 30_000) })
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    // Filed now, dated an hour ago (before the reply).
+    await customerWrites(`orig-${conversationId}@example.org`, 'Delayed', new Date(Date.now() - 3600_000))
+    const deadline = (await rowOf(conversationId)).nextResponseDueAt
+    expect(deadline).not.toBeNull()
+    expect(await release(delivery.id)).toBe(true)
+    // Its deadline stays, and send and resolve does not hide it.
+    expect((await rowOf(conversationId)).nextResponseDueAt).toEqual(deadline)
+    await followUps(delivery.id)
+    expect((await rowOf(conversationId)).status).toBe('open')
+  })
+
+  it('send and resolve resolves a snoozed conversation that is still snoozed', async () => {
+    const conversationId = await newConversation({
+      status: 'snoozed',
+      snoozedUntil: new Date(Date.now() + 3600_000),
+    })
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    expect(await release(delivery.id)).toBe(true)
+    await followUps(delivery.id)
+    expect((await rowOf(conversationId)).status).toBe('resolved')
+  })
+
   it('a type switch sent with the reply waits for the release', async () => {
     const conversationId = await newConversation()
     const { delivery } = await heldReply(conversationId, { behaviour: 'mail' })
@@ -439,6 +468,13 @@ describe('undo send (real Postgres)', () => {
     it('it was switched to plain mail', async () => {
       const row = await resolvedAfter((id) => patch(id, { behaviour: 'mail' }))
       expect(row.status).toBe('open')
+    })
+
+    it('someone snoozed it meanwhile', async () => {
+      const row = await resolvedAfter((id) =>
+        patch(id, { status: 'snoozed', snoozedUntil: new Date(Date.now() + 3600_000) })
+      )
+      expect(row.status).toBe('snoozed')
     })
 
     it('it was archived meanwhile', async () => {

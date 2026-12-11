@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import {
@@ -249,6 +249,15 @@ export interface CommitMessageWithAttachmentsInput {
   holdForUndo?: { ms: number } & SupportReplyHold
 }
 
+/** How many customer messages a conversation has (`support-reply-hold.ts` compares it at release). */
+export async function countIncoming(tx: Pick<typeof db, 'select'>, conversationId: string): Promise<number> {
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(conversationMessage)
+    .where(and(eq(conversationMessage.conversationId, conversationId), eq(conversationMessage.kind, 'incoming')))
+  return Number(row?.n ?? 0)
+}
+
 /** Insert the canonical message graph and consume the reservation atomically. */
 export async function commitMessageWithAttachments(
   input: CommitMessageWithAttachmentsInput
@@ -319,11 +328,7 @@ export async function commitMessageWithAttachments(
         )
       }
 
-      // A held reply is not activity yet (#38): `lastActivityAt` moves when it is released.
-      const conversationUpdates: Partial<typeof conversation.$inferInsert> = {
-        ...(hold ? {} : { lastActivityAt: now }),
-        updatedAt: now,
-      }
+      const conversationUpdates: Partial<typeof conversation.$inferInsert> = { lastActivityAt: now, updatedAt: now }
       if (input.outgoing && !hold) {
         conversationUpdates.lastAgentReplyAt = now
         conversationUpdates.nextResponseDueAt = null
@@ -348,7 +353,10 @@ export async function commitMessageWithAttachments(
           )
         }
       }
-      await tx.update(conversation).set(conversationUpdates).where(eq(conversation.id, input.conversationId))
+      // A held reply (#38) changes nothing on the conversation, not even its activity or update time, until released.
+      if (!hold) {
+        await tx.update(conversation).set(conversationUpdates).where(eq(conversation.id, input.conversationId))
+      }
       if (input.outgoing) {
         // The caller cannot smuggle request data into the durable outbox.
         // Rebuild the attachment references from the locked reservation.
@@ -367,7 +375,16 @@ export async function commitMessageWithAttachments(
           (await enqueueOutboundDelivery(tx, {
             messageId: message.id,
             payload: deliveryPayload,
-            ...(hold ? { hold } : {}),
+            ...(hold
+              ? {
+                  hold: {
+                    ...hold,
+                    // Under the conversation lock, which inbound intake also takes before filing a message.
+                    incomingCount: await countIncoming(tx, input.conversationId),
+                    startStatus: before.status,
+                  },
+                }
+              : {}),
           })) ?? undefined
       }
       for (const item of input.reservation) {
