@@ -253,6 +253,8 @@ test('the detail page renders the description as markdown and files the post on 
   await expect(github.getByTestId('feedback-detail-github-issue')).toHaveText(`#${issueTitled(title)!.number}`, {
     timeout: 30_000,
   })
+  // Linking the issue moved the post to In Progress; the page shows that without a reload
+  await expect(page.getByTestId('feedback-detail-status-select')).toHaveValue('in_progress')
 
   // On a phone the description and the issue link fit without sideways scrolling
   await page.setViewportSize({ width: 390, height: 844 })
