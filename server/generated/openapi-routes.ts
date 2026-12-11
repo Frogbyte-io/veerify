@@ -24848,6 +24848,58 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/user/password": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Set a first password",
+      "description": "For someone who signs in only with GitHub: adds a password login (email + this password), so GitHub can then be disconnected. Only when the account has no password yet; changing one goes through better-auth `change-password`. Needs a sign-in from the last 24 hours and a browser session (403 for personal API keys). The account's email is told.\n",
+      "operationId": "setFirstPassword",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "password"
+              ],
+              "properties": {
+                "password": {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Password set"
+        },
+        "400": {
+          "description": "Password too short or too long"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, cross-site request, or the sign-in is too old (`SESSION_NOT_FRESH`): sign in again"
+        },
+        "409": {
+          "description": "The account already has a password"
+        }
+      }
+    }
+  },
   "/api/user/profile": {
     "put": {
       "tags": [

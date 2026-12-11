@@ -57,9 +57,9 @@
           v-if="githubAccount"
           variant="outline"
           size="sm"
-          :disabled="busy || githubIsOnlySignIn"
+          :disabled="busy"
           data-testid="settings-github-disconnect"
-          @click="disconnect"
+          @click="startDisconnect"
         >
           Disconnect
         </Button>
@@ -68,28 +68,82 @@
           Connect GitHub
         </Button>
       </div>
-
-      <div
-        v-if="githubIsOnlySignIn"
-        class="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3"
-        data-testid="settings-github-only-sign-in"
-      >
-        <p class="min-w-0 flex-1 text-xs text-muted-foreground">
-          GitHub is the only way you sign in to this account. To disconnect it, add a password first: we email
-          {{ email }} a link to set one.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          :disabled="sendingPasswordLink || passwordLinkSent"
-          data-testid="settings-github-add-password"
-          @click="sendPasswordLink"
-        >
-          <Icon v-if="sendingPasswordLink" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-          {{ passwordLinkSent ? 'Link sent' : 'Email me a link' }}
-        </Button>
-      </div>
     </div>
+
+    <Dialog :open="showPasswordDialog" @update:open="onPasswordDialogToggle">
+      <DialogContent class="sm:max-w-[450px]" data-testid="settings-github-password-dialog">
+        <DialogHeader>
+          <DialogTitle>Set a password to disconnect GitHub</DialogTitle>
+          <DialogDescription>
+            GitHub is the only way you sign in to Veerify. Without it you could not sign in any more, so add a password
+            first. From then on you sign in with your email and this password.
+          </DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4 py-2" @submit.prevent="setPasswordAndDisconnect">
+          <div class="space-y-2">
+            <Label for="github-disconnect-email">Email (you sign in with this)</Label>
+            <Input
+              id="github-disconnect-email"
+              :model-value="email"
+              type="email"
+              autocomplete="username"
+              readonly
+              tabindex="-1"
+            />
+          </div>
+          <div class="space-y-2">
+            <Label for="github-disconnect-password">New password</Label>
+            <Input
+              id="github-disconnect-password"
+              v-model="newPassword"
+              type="password"
+              autocomplete="new-password"
+              placeholder="At least 8 characters"
+              data-testid="settings-github-password"
+              :disabled="busy"
+            />
+          </div>
+          <div class="space-y-2">
+            <Label for="github-disconnect-confirm">Confirm password</Label>
+            <Input
+              id="github-disconnect-confirm"
+              v-model="confirmPassword"
+              type="password"
+              autocomplete="new-password"
+              data-testid="settings-github-password-confirm"
+              :disabled="busy"
+            />
+          </div>
+          <div v-if="passwordError" class="space-y-2 text-sm text-destructive" role="alert">
+            <p>{{ passwordError }}</p>
+            <Button
+              v-if="needsFreshSignIn"
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="sendingPasswordLink || passwordLinkSent"
+              data-testid="settings-github-add-password"
+              @click="sendPasswordLink"
+            >
+              {{ passwordLinkSent ? 'Link sent' : 'Email me a link instead' }}
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" :disabled="busy" @click="onPasswordDialogToggle(false)">
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              :disabled="busy || !newPassword || !confirmPassword"
+              data-testid="settings-github-password-submit"
+            >
+              <Icon v-if="busy" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              Set password and disconnect
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
@@ -129,8 +183,9 @@ function describeLinkError(code) {
 
 /**
  * Settings → Integrations: the user's GitHub account (better-auth account linking, on the Veerify GitHub App's OAuth
- * client). Connect links it; Disconnect unlinks it. better-auth refuses to remove the last way to sign in, so a user
- * who only signs in with GitHub is offered a password link first (`/reset-password` creates the password login). A
+ * client). Connect links it; Disconnect unlinks it. better-auth refuses to remove the last way to sign in, so for a
+ * user who only signs in with GitHub, Disconnect first asks for a password in a dialog (`POST /api/user/password`;
+ * an email link to `/reset-password` when the sign-in is too old). A
  * GitHub account that belongs to another Veerify user can be moved here (`POST /api/user/github-move`, then a fresh
  * GitHub round trip; server/services/auth/github-move.ts).
  */
@@ -149,6 +204,11 @@ export default {
       linkProblem: null,
       sendingPasswordLink: false,
       passwordLinkSent: false,
+      showPasswordDialog: false,
+      newPassword: '',
+      confirmPassword: '',
+      passwordError: '',
+      needsFreshSignIn: false,
     }
   },
 
@@ -244,6 +304,63 @@ export default {
       } finally {
         this.sendingPasswordLink = false
       }
+    },
+
+    startDisconnect() {
+      if (!this.githubIsOnlySignIn) {
+        this.disconnect()
+        return
+      }
+      this.newPassword = ''
+      this.confirmPassword = ''
+      this.passwordError = ''
+      this.needsFreshSignIn = false
+      this.showPasswordDialog = true
+    },
+
+    onPasswordDialogToggle(open) {
+      if (this.busy && !open) return
+      this.showPasswordDialog = open
+      if (!open) {
+        this.newPassword = ''
+        this.confirmPassword = ''
+      }
+    },
+
+    /** GitHub is the only sign-in: add a password (`POST /api/user/password`), then unlink GitHub. */
+    async setPasswordAndDisconnect() {
+      this.passwordError = ''
+      this.needsFreshSignIn = false
+      if (this.newPassword.length < 8) {
+        this.passwordError = 'Use at least 8 characters.'
+        return
+      }
+      if (this.newPassword !== this.confirmPassword) {
+        this.passwordError = 'The passwords do not match.'
+        return
+      }
+      this.busy = true
+      try {
+        await $fetch('/api/user/password', { method: 'POST', body: { password: this.newPassword } })
+      } catch (err) {
+        const code = err?.data?.data?.error?.details?.code
+        if (code === 'SESSION_NOT_FRESH') {
+          this.needsFreshSignIn = true
+          this.passwordError =
+            'For your safety, setting a password needs a recent sign-in. Sign out and sign in with GitHub again, or get an email link to set it.'
+        } else if (code !== 'PASSWORD_ALREADY_SET') {
+          this.passwordError = err?.data?.data?.error?.message || 'Could not set the password.'
+        }
+        if (code !== 'PASSWORD_ALREADY_SET') {
+          this.busy = false
+          return
+        }
+      }
+      this.newPassword = ''
+      this.confirmPassword = ''
+      this.showPasswordDialog = false
+      this.busy = false
+      await this.disconnect()
     },
 
     async disconnect() {

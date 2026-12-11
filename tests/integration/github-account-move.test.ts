@@ -23,25 +23,33 @@ vi.mock('~/lib/email', async (orig) => {
 })
 
 type FakeEvent = {
-  session: { user: { id: string }; session: { id: string } }
-  headers: Record<string, string>
+  session: { user: { id: string; email?: string; name?: string }; session: { id: string } }
+  headers: Record<string, string> | Headers
+  body?: unknown
 }
+const headerOf = (event: FakeEvent, name: string) =>
+  event.headers instanceof Headers ? (event.headers.get(name) ?? undefined) : event.headers[name]
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
   Object.assign(new Error(input.statusMessage), input)
 )
-vi.stubGlobal('getHeader', (event: FakeEvent, name: string) => event.headers[name])
+vi.stubGlobal('getHeader', headerOf)
+vi.stubGlobal('readBody', async (event: FakeEvent) => event.body)
 vi.stubGlobal('getRequestURL', () => new URL('http://localhost:3000/api/user/github-move'))
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireInteractiveSession: async (event: FakeEvent) => event.session,
 }))
 
 const { auth, handleAuthRequest } = await import('../../lib/auth')
-const { sendPasswordResetEmail, sendGithubSignInMovedEmail } = await import('~/lib/email')
+const { sendPasswordResetEmail, sendGithubSignInMovedEmail, sendPasswordAddedEmail } = await import('~/lib/email')
 const { startGithubMove, GITHUB_MOVE_INTENT_TTL_MS } = await import('../../server/services/auth/github-move')
 const moveRoute = (await import('../../server/api/user/github-move.post')).default as unknown as (
   event: FakeEvent
 ) => Promise<{ success: boolean; data: { expiresAt: string } }>
+
+const passwordRoute = (await import('../../server/api/user/password.post')).default as unknown as (
+  event: FakeEvent
+) => Promise<{ success: boolean }>
 
 const baseURL = (process.env.BETTER_AUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
 const RETURN_PATH = '/settings?tab=integrations'
@@ -147,7 +155,8 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
       Object.assign(new Error(input.statusMessage), input)
     )
-    vi.stubGlobal('getHeader', (event: FakeEvent, name: string) => event.headers[name])
+    vi.stubGlobal('getHeader', headerOf)
+    vi.stubGlobal('readBody', async (event: FakeEvent) => event.body)
     vi.stubGlobal('getRequestURL', () => new URL('http://localhost:3000/api/user/github-move'))
   })
 
@@ -322,6 +331,60 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
         .select()
         .from(verification)
         .where(like(verification.identifier, `github-move:${work.user.id}`))
+    ).toHaveLength(0)
+  })
+
+  it('Disconnect’s password dialog: a GitHub-only user sets a password in Settings, then unlinks GitHub', async () => {
+    const github = newGithub('dialog')
+    const solo = await signUpWithGithub(github)
+    vi.mocked(sendPasswordAddedEmail).mockClear()
+    const sessionId = await sessionIdOf(solo.cookie)
+    const event = (password: unknown, headers: Record<string, string> = {}): FakeEvent => ({
+      session: { user: { id: solo.user.id, email: github.email, name: 'Solo' }, session: { id: sessionId } },
+      headers: new Headers({ cookie: solo.cookie, origin: baseURL, 'sec-fetch-site': 'same-origin', ...headers }),
+      body: { password },
+    })
+
+    await expect(passwordRoute(event('short'))).rejects.toMatchObject({ statusCode: 400 })
+    await expect(passwordRoute(event('a-long-password-123', { 'sec-fetch-site': 'cross-site' }))).rejects.toMatchObject(
+      { statusCode: 403 }
+    )
+
+    expect(await passwordRoute(event('a-dialog-password-1'))).toMatchObject({ success: true })
+    await vi.waitFor(() => expect(sendPasswordAddedEmail).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(sendPasswordAddedEmail).mock.calls[0][0]).toMatchObject({ to: github.email })
+    const signIn = await post('/sign-in/email', { email: github.email, password: 'a-dialog-password-1' })
+    expect(signIn.status).toBe(200)
+
+    // Only a first password: changing one needs the current password (better-auth change-password).
+    await expect(passwordRoute(event('another-password-12'))).rejects.toMatchObject({ statusCode: 409 })
+
+    const unlinked = await post('/unlink-account', { providerId: 'github', accountId: String(github.id) }, solo.cookie)
+    expect(unlinked.status, await unlinked.clone().text()).toBe(200)
+    expect(await githubOwner(github.id)).toEqual([])
+  })
+
+  it('setting a first password needs a recent sign-in', async () => {
+    const github = newGithub('stale')
+    const solo = await signUpWithGithub(github)
+    // Signed in two days ago (better-auth's fresh age is one day).
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 3600_000)
+    await db
+      .update(session)
+      .set({ createdAt: twoDaysAgo, updatedAt: twoDaysAgo })
+      .where(eq(session.userId, solo.user.id))
+    await expect(
+      passwordRoute({
+        session: { user: { id: solo.user.id, email: github.email }, session: { id: await sessionIdOf(solo.cookie) } },
+        headers: new Headers({ cookie: solo.cookie, origin: baseURL }),
+        body: { password: 'a-long-password-123' },
+      })
+    ).rejects.toMatchObject({ statusCode: 403, data: { error: { details: { code: 'SESSION_NOT_FRESH' } } } })
+    expect(
+      await db
+        .select()
+        .from(account)
+        .where(and(eq(account.userId, solo.user.id), eq(account.providerId, 'credential')))
     ).toHaveLength(0)
   })
 })

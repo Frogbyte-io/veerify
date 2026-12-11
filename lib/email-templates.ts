@@ -217,6 +217,42 @@ Sign in: ${signInUrl}
   return { subject, html, text }
 }
 
+interface PasswordAddedOptions {
+  name: string
+  email: string
+  addedAt: Date
+  resetUrl: string
+}
+
+/** After someone who signed in only with GitHub sets their first password in Settings (`/api/user/password`). */
+export function getPasswordAddedTemplate({ name, email, addedAt, resetUrl }: PasswordAddedOptions) {
+  const subject = 'A password was added to your Veerify account'
+  const when = addedAt.toUTCString()
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+      <h1 style="color: #333;">Password added</h1>
+      <p>Hi ${escapeHtml(name)},</p>
+      <p>A password was added to your Veerify account (${escapeHtml(when)}). You can now sign in with
+      ${escapeHtml(email)} and that password.</p>
+      <p><strong>If this wasn't you, reset the password now and sign out your other sessions.</strong></p>
+      <p><a href="${escapeHtml(resetUrl)}" style="color: #2563eb;">Reset password</a></p>
+    </div>
+  `
+
+  const text = `Password added
+
+Hi ${name},
+
+A password was added to your Veerify account (${when}). You can now sign in with ${email} and that password.
+
+If this wasn't you, reset the password now and sign out your other sessions:
+${resetUrl}
+`
+
+  return { subject, html, text }
+}
+
 export function getEmailVerificationTemplate({ name, verificationUrl }: EmailVerificationOptions) {
   const subject = 'Verify your email address'
 

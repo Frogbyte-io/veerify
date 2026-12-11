@@ -96,9 +96,10 @@ with "GitHub sign-in isn't available on this server".
   startup, so they can stay plaintext for a short while after the server is ready; idempotent; logs counts only).
 - A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
   themselves in Settings → Integrations. One GitHub account belongs to one Veerify user (unique index).
-- better-auth never removes someone's last way to sign in. Someone who signed up with GitHub adds a password first:
-  Settings → Integrations (or Security) emails a link to `/reset-password`, which creates the password login. Then
-  Disconnect works.
+- better-auth never removes someone's last way to sign in. When GitHub is someone's only sign-in, Disconnect opens a
+  dialog that sets a password first (`POST /api/user/password`: a sign-in from the last 24 hours, measured from the
+  session's creation; the account's email is told), then unlinks. With an older sign-in it offers the email link to
+  `/reset-password` instead, which also creates the password login.
 - Moving a GitHub account to another Veerify user (`server/services/auth/github-move.ts`): Connect GitHub on the target
   fails with `account_already_linked_to_different_user`, and Settings offers **Move GitHub to this account**. That
   records a request for this browser session (`POST /api/user/github-move`, 10 minutes, one use, in `verification`) and
