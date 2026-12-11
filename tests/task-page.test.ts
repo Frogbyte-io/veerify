@@ -38,7 +38,7 @@ describe('taskListQuery', () => {
 })
 
 describe('taskLoadMinimum', () => {
-  it('loads the whole list for column layouts and one page otherwise', () => {
+  it('caps column layouts at BOARD_TASK_LIMIT and loads one page otherwise', () => {
     expect(taskLoadMinimum('board')).toBe(BOARD_TASK_LIMIT)
     expect(taskLoadMinimum('people')).toBe(BOARD_TASK_LIMIT)
     expect(taskLoadMinimum('list')).toBe(TASK_PAGE_SIZE)
