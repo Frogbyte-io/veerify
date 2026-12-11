@@ -129,11 +129,16 @@ export async function moveGithubAccount(
       .update(user)
       .set({ githubId: null, githubLogin: null })
       .where(and(eq(user.id, row.userId), eq(user.githubId, input.githubId)))
+    // The identity moves with the row, even if the rest of the callback fails. The Tasks catch-up runs once, from the
+    // account update hook (lib/auth.ts) when better-auth stores the new tokens right after.
+    const login = recentGithubLogin(input.githubId)
+    await tx
+      .update(user)
+      .set({ githubId: input.githubId, ...(login ? { githubLogin: login } : {}) })
+      .where(eq(user.id, targetUserId))
     return { moved: true, fromUserId: row.userId, toUserId: targetUserId }
   })
 
-  // `user.githubId` / `githubLogin` and the Tasks catch-up follow from better-auth's token update on the moved row right
-  // after (the account update hook in lib/auth.ts), as for any Connect GitHub.
   if (result.moved) void notifyPreviousOwner(result.fromUserId, input.githubId, now)
   return result
 }
