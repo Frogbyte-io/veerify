@@ -46,6 +46,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
   const createResponse = await request.post('/api/projects', {
     headers: withAuthHeaders(sessionCookie),
     data: {
+      tools: ['feedbackEnabled'],
       name: 'E2E Project',
       slug: uniqueSlug,
       description: 'Created by Playwright API test',
@@ -81,6 +82,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
     const duplicateResponse = await request.post('/api/projects', {
       headers: withAuthHeaders(sessionCookie),
       data: {
+        tools: ['feedbackEnabled'],
         name: 'E2E Project Duplicate',
         slug: uniqueSlug,
         description: null,
@@ -100,7 +102,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
     const otherSlug = `${uniqueSlug}-domain-conflict`
     const otherResponse = await request.post('/api/projects', {
       headers: withAuthHeaders(sessionCookie),
-      data: { name: 'E2E Duplicate Domain Project', slug: otherSlug, description: null },
+      data: { tools: ['feedbackEnabled'], name: 'E2E Duplicate Domain Project', slug: otherSlug, description: null },
     })
     expect(otherResponse.status()).toBe(201)
     try {
@@ -471,6 +473,7 @@ test('project categories API supports create/update/reorder/delete with reassign
   const createProjectResponse = await request.post('/api/projects', {
     headers: withAuthHeaders(sessionCookie),
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Categories Project',
       slug: projectSlug,
       description: null,

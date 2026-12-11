@@ -95,7 +95,7 @@ async function setup(page: Page) {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   if (!projectId) {
     const created = await page.request.post('/api/projects', {
-      data: { name: `E2E Feedback GitHub ${RUN}`, slug: SLUG },
+      data: { tools: ['feedbackEnabled'], name: `E2E Feedback GitHub ${RUN}`, slug: SLUG },
     })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id

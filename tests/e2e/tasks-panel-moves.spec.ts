@@ -32,7 +32,7 @@ test.afterAll(async () => {
 })
 
 async function makeProject(page: Page, name: string, slug: string) {
-  const created = await page.request.post('/api/projects', { data: { name, slug } })
+  const created = await page.request.post('/api/projects', { data: { tools: ['feedbackEnabled'], name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const id = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })

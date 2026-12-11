@@ -60,7 +60,7 @@ test.beforeAll(async ({ browser }) => {
   try {
     await loginViaProgrammaticPage(page, owner)
     const created = await page.request.post('/api/projects', {
-      data: { name: `E2E Tasks Collab ${RUN}`, slug: PROJECT_SLUG },
+      data: { tools: ['feedbackEnabled'], name: `E2E Tasks Collab ${RUN}`, slug: PROJECT_SLUG },
     })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
@@ -292,7 +292,7 @@ async function routerPush(page: Page, url: string) {
 test('changing only ?project= on a task page loads that project task and saves there', async ({ page }) => {
   await login(page)
   const created = await page.request.post('/api/projects', {
-    data: { name: `E2E Tasks Collab B ${RUN}`, slug: OTHER_SLUG },
+    data: { tools: ['feedbackEnabled'], name: `E2E Tasks Collab B ${RUN}`, slug: OTHER_SLUG },
   })
   expect(created.status(), await created.text()).toBe(201)
   otherProjectId = (await created.json()).data.project.id as string
