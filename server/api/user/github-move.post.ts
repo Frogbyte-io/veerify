@@ -51,7 +51,8 @@ export default defineEventHandler(async (event) => {
   const { headers, response } = await auth.api.linkSocialAccount({
     body: {
       provider: 'github',
-      callbackURL: `${GITHUB_MOVE_RETURN_PATH}&github=moved`,
+      // `github=moved` is added only when the account actually moved (`finishGithubMoveCallback`).
+      callbackURL: GITHUB_MOVE_RETURN_PATH,
       errorCallbackURL: `${GITHUB_MOVE_RETURN_PATH}&github=link-failed`,
     },
     headers: event.headers,

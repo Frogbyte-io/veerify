@@ -235,6 +235,10 @@ export const auth = betterAuth({
       // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
       // differ from the Veerify email.
       allowDifferentEmails: true,
+      // A signed-in user's explicit Connect GitHub proves the GitHub account by OAuth, so its email needn't be
+      // verified. This only affects explicit links (implicit linking stays off above), and it means nothing after
+      // `mapProfileToUser` can refuse a Connect GitHub, which a GitHub move relies on (github-move.ts).
+      trustedProviders: ['github'],
     },
   },
   session: {

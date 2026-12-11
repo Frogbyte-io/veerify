@@ -24,7 +24,8 @@ const logger = createConsola().withTag('veerify').withTag('auth')
  *    `onVerifiedGithubProfile`, which moves the GitHub account row to the requesting user if that state has a request
  *    (`moveGithubAccount`).
  * 3. better-auth continues as for any Connect GitHub: the account now belongs to the linking user, so it stores the new
- *    tokens on it and redirects to Settings.
+ *    tokens on it and redirects to Settings (`finishGithubMoveCallback` adds `github=moved`). GitHub is a trusted
+ *    provider for explicit links (lib/auth.ts), so nothing after `mapProfileToUser` refuses the link.
  *
  * The callback is the proof: only someone signed in to GitHub as that account gets one, and that person could already
  * sign in to the other Veerify user with it. The other user is told by email and keeps signing in with an email link
@@ -159,24 +160,22 @@ async function notifyPreviousOwner(userId: string, githubId: string, movedAt: Da
 export const GITHUB_MOVE_RETURN_PATH = '/settings?tab=integrations'
 
 /**
- * Adjusts better-auth's answer to a GitHub callback that had a move request: a move refused because the target already
- * has another GitHub account gets its own error code, and a completed move always lands on the "moved" page, also if
- * better-auth refused the link afterwards for another reason.
+ * Adjusts better-auth's answer to a GitHub callback that had a move request: a completed move lands on Settings with
+ * `github=moved`, and a move refused because the target already has another GitHub account gets its own error code.
  */
 export function finishGithubMoveCallback(scope: GithubCallbackScope, response: Response): Response {
   const result = scope.moveResult
   if (!result || response.status !== 302) return response
   const location = response.headers.get('location')
   if (!location) return response
-  const target = new URL(location, 'http://placeholder.invalid')
-  if (!target.searchParams.get('error')) return response
-  const origin = target.origin === 'http://placeholder.invalid' ? '' : target.origin
-  if (result.moved) return redirectTo(`${origin}${GITHUB_MOVE_RETURN_PATH}&github=moved`, response)
-  if (result.reason === 'target_has_github') {
+  const placeholder = 'http://placeholder.invalid'
+  const target = new URL(location, placeholder)
+  const error = target.searchParams.get('error')
+  if (result.moved && !error) target.searchParams.set('github', 'moved')
+  else if (!result.moved && result.reason === 'target_has_github' && error)
     target.searchParams.set('error', 'target_has_github')
-    return redirectTo(origin ? target.toString() : `${target.pathname}${target.search}`, response)
-  }
-  return response
+  else return response
+  return redirectTo(target.origin === placeholder ? `${target.pathname}${target.search}` : target.toString(), response)
 }
 
 function redirectTo(location: string, original: Response): Response {

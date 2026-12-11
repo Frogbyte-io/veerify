@@ -306,6 +306,38 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     expect(newSession.userId).toBe(work.user.id)
   })
 
+  it('a move whose GitHub emails cannot be read still completes with the new tokens', async () => {
+    const github = newGithub('noemails')
+    const personal = await signUpWithGithub(github)
+    const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+    const started = await startMove(work.user, work.cookie)
+    mockGithubFetch({
+      'POST /login/oauth/access_token': {
+        body: { access_token: 'ghu_no_emails', token_type: 'bearer', scope: 'read:user,user:email' },
+      },
+      'GET /user': {
+        body: { id: github.id, login: github.login, name: github.login, email: null, avatar_url: null },
+      },
+      'GET /user/emails': { status: 500, body: { message: 'down' } },
+    })
+    const done = await callback(started.state, started.cookie)
+    const location = new URL(done.headers.get('location') ?? '', baseURL)
+    expect(location.searchParams.get('error')).toBeNull()
+    expect(location.searchParams.get('github')).toBe('moved')
+    expect(await githubOwner(github.id)).toEqual([work.user.id])
+    expect(await userRow(personal.user.id)).toMatchObject({ githubId: null })
+    const [row] = await db
+      .select()
+      .from(account)
+      .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(github.id))))
+    expect(
+      await decryptOAuthToken(
+        row.accessToken!,
+        (await auth.$context) as unknown as Parameters<typeof decryptOAuthToken>[1]
+      )
+    ).toBe('ghu_no_emails')
+  })
+
   it('a move request belongs to its own OAuth round trip: cancelled, expired or other ones never move anything', async () => {
     const github = newGithub('guarded')
     const personal = await signUpWithGithub(github)
@@ -347,6 +379,7 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     const other = newGithub('free')
     location = await returnFromGithub(free, other)
     expect(location.searchParams.get('error')).toBeNull()
+    expect(location.searchParams.get('github')).toBeNull()
     expect(await githubOwner(other.id)).toEqual([work.user.id])
     expect(await githubOwner(github.id)).toEqual([personal.user.id])
   })
