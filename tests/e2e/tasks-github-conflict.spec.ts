@@ -153,11 +153,11 @@ test('a task creates its GitHub issue from the task page and from quick-create',
     timeout: 90_000,
   })
 
-  // Quick-create with "Also create GitHub issue".
+  // Quick-create: "Create GitHub issue" is on by default.
   await openProjectTasks(page, projectId)
   await page.getByTestId('tasks-new').click({ timeout: 90_000 })
   await page.getByTestId('task-create-title').fill('Quick one with an issue')
-  await page.getByTestId('task-create-github-issue').check()
+  await expect(page.getByTestId('task-create-github-issue')).toHaveAttribute('aria-checked', 'true')
   await page.getByTestId('task-create-submit').click()
   await expect.poll(() => fakeIssue('Quick one with an issue'), { timeout: 90_000 }).not.toBeNull()
 })

@@ -113,6 +113,7 @@ import { authClient } from '~/lib/auth-client'
 import { forgetPushDevice } from '~/lib/push-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { forgetNavPreferences } from '~/lib/nav-preferences-client'
+import { USER_IMAGE_EVENT } from '~/lib/user-avatar'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -180,15 +181,25 @@ export default {
   },
 
   async mounted() {
+    if (import.meta.client) window.addEventListener(USER_IMAGE_EVENT, this.onUserImage)
     await this.initializeSession()
   },
 
   beforeUnmount() {
+    if (import.meta.client) window.removeEventListener(USER_IMAGE_EVENT, this.onUserImage)
     this.stopSessionWatcher?.()
     this.stopSessionWatcher = null
   },
 
   methods: {
+    /** The avatar changed in Settings → Profile. */
+    onUserImage(event) {
+      const image = event?.detail?.image ?? null
+      for (const session of [navUserCache.session, this.session]) {
+        if (session?.user) session.user = { ...session.user, image }
+      }
+      if (this.session) this.session = { ...this.session }
+    },
     /** Eye buttons in the sidebar (desktop) or the More sheet (phones); see lib/nav-preferences.ts. */
     customizeMenu() {
       mobileShell.navEditing = true

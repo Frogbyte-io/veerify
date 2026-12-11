@@ -820,6 +820,13 @@
       "when": 1796934495439,
       "tag": "0116_secret_sunset_bain",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1796998285655,
+      "tag": "0117_auto_import_scope",
+      "breakpoints": true
     }
   ]
 }

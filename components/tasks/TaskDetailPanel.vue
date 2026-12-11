@@ -45,6 +45,13 @@
                 </a>
               </DropdownMenuItem>
               <DropdownMenuItem
+                v-if="canCreateIssue"
+                data-testid="task-detail-github-create"
+                @select="openGithubCreate"
+              >
+                <Icon name="lucide:github" class="mr-2 h-4 w-4" />Create GitHub issue…
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 v-if="task && !loading"
                 data-testid="task-detail-move"
                 @select="$emit('move', moveTask)"
@@ -114,6 +121,16 @@
           />
         </div>
       </div>
+      <TaskGithubCreate
+        v-if="task && !loading && !isPersonal && !task.github && space"
+        ref="githubCreate"
+        :key="taskApi"
+        :project-id="space"
+        :api="taskApi"
+        :trigger="false"
+        @available="githubCreateAvailable = $event"
+        @created="onIssueCreated"
+      />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
         v-if="task && !loading && !error"
@@ -158,7 +175,7 @@ function fieldsOf(patch) {
  * A task opened from the Tasks page (Stage 11C): a panel on the right on desktop, full screen on a phone. Shows the
  * task with Mark done / Reopen, its fields as editable chips (`TaskDetailFields`) and its comments, with the comment
  * composer pinned to the bottom (above the on-screen keyboard on phones) (an Internal comment stays in Veerify, never on GitHub). The ⋯ menu
- * opens the full page and the linked GitHub issue. `taskKey` names it (`?task=` in the URL); `hint` is the row it
+ * opens the full page and the linked GitHub issue, or creates one (`TaskGithubCreate`). `taskKey` names it (`?task=` in the URL); `hint` is the row it
  * was opened from, when the list has it (its project tells where to read it).
  */
 export default {
@@ -185,6 +202,8 @@ export default {
       epics: [],
       /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
       busyFields: {},
+      /** The project has a repository a new issue can go to (reported by `TaskGithubCreate`). */
+      githubCreateAvailable: false,
       /** The visible viewport on phones (the on-screen keyboard shrinks it), so the composer stays above it. */
       viewport: null,
     }
@@ -236,6 +255,10 @@ export default {
     },
     githubUrl() {
       return this.task?.github?.url || ''
+    },
+    /** ⋯ → Create GitHub issue: a project task without an issue, in a project with a repository that takes one. */
+    canCreateIssue() {
+      return Boolean(this.task && !this.loading && !this.isPersonal && !this.task.github && this.githubCreateAvailable)
     },
     githubRef() {
       const github = this.task?.github
@@ -409,6 +432,28 @@ export default {
         this.busyFields = Object.fromEntries(
           Object.entries(this.busyFields).filter(([field]) => !fields.includes(field))
         )
+      }
+    },
+    openGithubCreate() {
+      // After the menu has closed and given focus back, so the dialog keeps it.
+      setTimeout(() => this.$refs.githubCreate?.openDialog(), 0)
+    },
+    async onIssueCreated() {
+      // The task now shows its pending issue (and "Open on GitHub" once it exists); the list hears about it too.
+      // Read quietly, not through load(): the panel stays up, so an unsent comment is kept.
+      const api = this.taskApi
+      const id = this.task?.id
+      try {
+        // A field save still queued reaches the server first, so this read never brings back an older value.
+        await taskSaveQueue.current
+        const response = await $fetch(api, { onResponse: noteServerClock })
+        if (this.task?.id !== id || this.taskApi !== api || !response?.data) return
+        this.task = response.data
+        this.$emit('changed', this.task)
+      } catch (err) {
+        // The issue is being created either way; say so, since the panel cannot show it yet (only for this task).
+        if (this.task?.id !== id || this.taskApi !== api) return
+        toast.error(apiErrorMessage(err, 'The issue is being created, but the task could not be refreshed'))
       }
     },
     onLabelCreated(label) {

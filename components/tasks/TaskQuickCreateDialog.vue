@@ -230,22 +230,45 @@
               </Button>
             </div>
 
-            <div v-if="githubConnections.length && !isPersonal" class="space-y-2" data-testid="task-create-github">
-              <label class="flex items-center gap-2 text-sm">
-                <input v-model="createIssue" type="checkbox" data-testid="task-create-github-issue" />
-                Also create GitHub issue
-              </label>
-              <select
-                v-if="createIssue && githubConnections.length > 1"
-                v-model="githubConnectionId"
-                :class="selectClass"
-                aria-label="Repository"
-                data-testid="task-create-github-repo"
-              >
-                <option v-for="item in githubConnections" :key="item.id" :value="item.id">
-                  {{ item.repoFullName }}
-                </option>
-              </select>
+            <!-- On by default when the project has a repository that takes new issues. -->
+            <div
+              v-if="githubConnections.length && !isPersonal"
+              class="flex items-center gap-2 border-t pt-3"
+              data-testid="task-create-github"
+            >
+              <Icon name="lucide:github" class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                <Label for="task-create-github-issue" class="text-[13px] font-normal">Create GitHub issue</Label>
+                <label
+                  v-if="createIssue && githubConnections.length > 1"
+                  :class="pillClass"
+                  data-testid="task-create-github-repo-pill"
+                >
+                  <span class="sr-only">Repository</span>
+                  <select
+                    v-model="githubConnectionId"
+                    :class="pillSelectClass"
+                    :disabled="saving"
+                    data-testid="task-create-github-repo"
+                  >
+                    <option v-for="item in githubConnections" :key="item.id" :value="item.id">
+                      {{ item.repoFullName }}
+                    </option>
+                  </select>
+                </label>
+                <span
+                  v-else-if="createIssue"
+                  class="truncate text-xs text-muted-foreground"
+                  data-testid="task-create-github-repo-name"
+                  >in {{ githubConnections[0].repoFullName }}</span
+                >
+              </div>
+              <Switch
+                id="task-create-github-issue"
+                v-model="createIssue"
+                :disabled="saving"
+                data-testid="task-create-github-issue"
+              />
             </div>
 
             <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
@@ -302,13 +325,11 @@ const PILL_CLASS =
 const PILL_SELECT_CLASS =
   'h-8 min-w-0 max-w-[12rem] truncate bg-transparent pr-1.5 text-[13px] text-foreground outline-none disabled:opacity-50'
 
-const SELECT_CLASS =
-  'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-
 /**
  * Quick-create, description first: the title is written from it (typed titles win). Full screen on phones. Type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
- * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Also
- * create GitHub issue" (07B) asks for an issue in one of the project's connected repositories right after.
+ * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Create
+ * GitHub issue" (07B, a switch that is on by default) asks for an issue in one of the project's connected repositories
+ * right after.
  *
  * With `projectChoices` the dialog has a Project field: `projectId` is only the first pick. `members`, `epics` and
  * `labels` belong to `listsProjectId` (default `projectId`); for any other project the dialog loads that project's
@@ -399,9 +420,10 @@ export default {
       saving: false,
       error: null,
       githubConnections: [],
+      /** The running (or last) repository load, which Create waits for. */
+      githubLoad: null,
       githubConnectionId: '',
-      createIssue: false,
-      selectClass: SELECT_CLASS,
+      createIssue: true,
       pillClass: PILL_CLASS,
       pillSelectClass: PILL_SELECT_CLASS,
       // Phones: the visible viewport (the keyboard leaves out its `inset`), so the dialog fits above the keyboard.
@@ -576,7 +598,7 @@ export default {
       this.epicId =
         this.usesPropLists && this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
       this.error = null
-      this.createIssue = false
+      this.createIssue = true
       this.loadGithub()
       this.loadLists()
       // Lists already loaded for this project: the defaults apply now.
@@ -608,15 +630,20 @@ export default {
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
-    async loadGithub() {
+    loadGithub() {
       const projectId = this.destination
       const request = ++this.githubRequest
       this.githubConnections = []
-      if (!projectId || projectId === 'personal' || projectId === 'none') return
-      const usable = usableGithubConnections(await loadGithubConnections(projectId))
-      if (request !== this.githubRequest || projectId !== this.destination) return
-      this.githubConnections = usable
-      this.githubConnectionId = rememberGithubConnection(projectId, usable)
+      this.githubConnectionId = ''
+      // Kept so Create can wait for it: the issue switch is on by default, and a fast Create must not skip the issue.
+      this.githubLoad = (async () => {
+        if (!projectId || projectId === 'personal' || projectId === 'none') return
+        const usable = usableGithubConnections(await loadGithubConnections(projectId))
+        if (request !== this.githubRequest || projectId !== this.destination) return
+        this.githubConnections = usable
+        this.githubConnectionId = rememberGithubConnection(projectId, usable)
+      })().catch(() => {})
+      return this.githubLoad
     },
     /** Only labels of the picked project are kept (a picker answer may land after a project switch). */
     onLabelsChanged(ids) {
@@ -637,7 +664,7 @@ export default {
     },
     /** Another project was picked: its own lists and repositories load, and choices it does not have are dropped. */
     onProjectChanged() {
-      this.createIssue = false
+      this.createIssue = true
       this.loadGithub()
       this.loadLists()
       this.dropMissingChoices()
@@ -832,7 +859,21 @@ export default {
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
       let destination = this.destination
-      const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
+      // The picked project's repositories, once loaded (asked now if nothing asked yet).
+      if (this.createIssue && destination !== 'personal' && destination !== 'none') {
+        await (this.githubLoad || this.loadGithub())
+        if (this.destination !== destination || !stillFor()) {
+          this.saving = false
+          return
+        }
+      }
+      // Only a repository offered for the picked project.
+      const issueConnectionId =
+        this.createIssue &&
+        destination !== 'personal' &&
+        this.githubConnections.some((item) => item.id === this.githubConnectionId)
+          ? this.githubConnectionId
+          : ''
       try {
         // No project is created the first time a task goes there (Stage 11).
         if (destination === 'none') {

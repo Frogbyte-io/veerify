@@ -24,17 +24,24 @@
             Import from GitHub
           </h3>
           <div class="divide-y rounded-md border">
-            <SettingsRow label-for="repo-settings-auto" description="Issues assigned to project members become tasks">
+            <SettingsRow label-for="repo-settings-auto" :description="autoImportDescription">
               <template #label>
                 <span class="inline-flex items-center gap-1.5">
                   Auto-import
                   <TaskGithubHelp topic="Auto-import">
                     <p>
-                      A new or updated open issue that comes to this project (see Routing) becomes a Backlog task once
-                      someone who can open the project is assigned to it on GitHub. Their GitHub account must be
-                      connected in Veerify.
+                      A new or updated open issue that comes to this project (see Routing) becomes a Backlog task by
+                      itself.
                     </p>
-                    <p>Unassigned issues are not imported automatically; use Import issues to pick them.</p>
+                    <p>
+                      <strong class="text-foreground">Assigned to project members:</strong> only once someone who can
+                      open the project is assigned to it on GitHub. Their GitHub account must be connected in Veerify.
+                    </p>
+                    <p>
+                      <strong class="text-foreground">All open issues:</strong> unassigned issues too. Assignees who are
+                      not in the project are left out.
+                    </p>
+                    <p>To add issues that are already open and not changing, use Import issues.</p>
                   </TaskGithubHelp>
                 </span>
               </template>
@@ -44,6 +51,17 @@
                 :disabled="!canManage || saving"
                 data-testid="task-github-repo-settings-auto"
               />
+            </SettingsRow>
+            <SettingsRow v-if="form.autoImport" label="Which issues" label-for="repo-settings-scope" stack>
+              <select
+                id="repo-settings-scope"
+                v-model="form.autoImportScope"
+                :class="selectClass"
+                :disabled="!canManage || saving"
+                data-testid="task-github-repo-settings-scope"
+              >
+                <option v-for="option in scopes" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
             </SettingsRow>
             <SettingsRow label-for="repo-settings-type" description="For issues without a type label" stack>
               <template #label>
@@ -250,6 +268,8 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import {
+  AUTO_IMPORT_SCOPE_LABELS,
+  AUTO_IMPORT_SCOPES,
   ONE_WAY_BACK_TO_TWO_WAY,
   ONE_WAY_NOT_SENT,
   PRIORITY_LABEL_ROWS,
@@ -291,6 +311,7 @@ export default {
       priorityRows: PRIORITY_LABEL_ROWS,
       notSent: ONE_WAY_NOT_SENT,
       backToTwoWay: ONE_WAY_BACK_TO_TWO_WAY,
+      scopes: AUTO_IMPORT_SCOPES.map((value) => ({ value, label: AUTO_IMPORT_SCOPE_LABELS[value] })),
       directions: [
         { value: 'both', label: SYNC_DIRECTION_LABELS.both },
         { value: 'from_github', label: SYNC_DIRECTION_LABELS.from_github },
@@ -298,6 +319,12 @@ export default {
     }
   },
   computed: {
+    autoImportDescription() {
+      if (!this.form.autoImport) return 'Off: import issues by picking them'
+      return this.form.autoImportScope === 'all'
+        ? 'Every open issue that comes here becomes a task'
+        : 'Issues assigned to project members become tasks'
+    },
     directionDescription() {
       return this.form.syncDirection === 'from_github' ? 'Veerify never writes to GitHub' : 'Changes sync both ways'
     },
@@ -340,6 +367,7 @@ export default {
     formFor(connection) {
       return {
         autoImport: connection?.autoImport === true,
+        autoImportScope: connection?.autoImportScope === 'all' ? 'all' : 'assigned',
         syncDirection: connection?.syncDirection || 'both',
         defaultType: connection?.defaultType || 'task',
         defaultPriority: connection?.defaultPriority || 'none',

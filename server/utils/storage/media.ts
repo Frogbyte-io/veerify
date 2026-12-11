@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { createErrorResponse, ErrorCode } from '../response'
 
-export type UploadAssetKind = 'logo' | 'banner'
+export type UploadAssetKind = 'logo' | 'banner' | 'avatar'
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const ALLOWED_SHARP_FORMATS = new Set(['jpeg', 'png', 'webp'])
@@ -9,11 +9,17 @@ const ALLOWED_SHARP_FORMATS = new Set(['jpeg', 'png', 'webp'])
 const MAX_BYTES_BY_KIND: Record<UploadAssetKind, number> = {
   logo: 2 * 1024 * 1024,
   banner: 8 * 1024 * 1024,
+  avatar: 2 * 1024 * 1024,
 }
 
 export const TEMP_UPLOAD_EXPIRES_SECONDS = 15 * 60
 export const TEMP_UPLOAD_PREFIX = 'tmp'
 export const FINAL_UPLOAD_PREFIX = 'projects'
+/**
+ * Personal avatars: `projects/user-avatars/<userId>/...`. Under `projects/` because that is the public-read branding
+ * prefix (bucket policy, `/api/uploads/object/projects/...`); `user-avatars` is never a project or workspace id.
+ */
+export const USER_AVATAR_PREFIX = `${FINAL_UPLOAD_PREFIX}/user-avatars`
 
 export function validateImageUploadInput(kind: UploadAssetKind, contentType: string, sizeBytes: number) {
   if (!ALLOWED_MIME_TYPES.has(contentType)) {
@@ -58,6 +64,21 @@ export function buildFinalObjectKey(projectId: string, kind: UploadAssetKind) {
   return `${FINAL_UPLOAD_PREFIX}/${projectId}/${kind}/${Date.now()}-${crypto.randomUUID()}.webp`
 }
 
+/** Where a user's avatar upload waits until `PUT /api/user/avatar` takes it. */
+export function buildUserTempObjectKey(userId: string, filename: string) {
+  const safeName = sanitizeFilename(filename)
+  return `${TEMP_UPLOAD_PREFIX}/user-avatars/${userId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`
+}
+
+export function buildUserAvatarKey(userId: string) {
+  return `${USER_AVATAR_PREFIX}/${userId}/${Date.now()}-${crypto.randomUUID()}.webp`
+}
+
+/** An avatar Veerify stored for this user (never an image URL from GitHub or another provider). */
+export function isManagedUserAvatarKey(userId: string, value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(`${USER_AVATAR_PREFIX}/${userId}/`)
+}
+
 function createValidationError(message: string): never {
   throw createError({
     statusCode: 400,
@@ -73,7 +94,9 @@ export async function transformImageForKind(buffer: Buffer, kind: UploadAssetKin
     createValidationError('Unsupported image format. Please upload JPEG, PNG, or WebP')
   }
 
-  if (kind === 'logo') {
+  if (kind === 'avatar') {
+    image.resize({ width: 256, height: 256, fit: 'cover', position: 'centre' })
+  } else if (kind === 'logo') {
     image.resize({
       width: 512,
       height: 512,
