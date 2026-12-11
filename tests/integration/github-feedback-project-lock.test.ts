@@ -4,24 +4,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 /**
  * Stage 07C2: one lock per project for where its feedback goes on GitHub (`feedback-lock.ts`), taken first by every
- * filing and destination change. Each path waits for it; an App filing, a settings change and the move run one after
- * the other instead of deadlocking; and the old integration, read-only now, answers 410 to filing and changes without
- * calling GitHub. Real Postgres; the App's GitHub is the in-memory fake, the old integration's `api.github.com` a stub
- * that records POSTs.
+ * filing and destination change. Each path waits for it, and an App filing and a settings change run one after the
+ * other instead of deadlocking. Real Postgres; the App's GitHub is the in-memory fake.
  */
-
-const state = vi.hoisted(() => ({
-  userId: '',
-  body: {} as unknown,
-  project: null as null | { id: string },
-  routeParam: '',
-}))
 
 function stubRouteGlobals() {
   vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
-  vi.stubGlobal('readBody', async () => state.body)
-  vi.stubGlobal('getRequestURL', () => new URL('http://localhost/api/github/issues'))
-  vi.stubGlobal('getRouterParam', () => state.routeParam)
   vi.stubGlobal('setResponseStatus', () => undefined)
   vi.stubGlobal('getCookie', () => undefined)
   vi.stubGlobal('deleteCookie', () => undefined)
@@ -30,32 +18,21 @@ function stubRouteGlobals() {
   )
 }
 stubRouteGlobals()
-vi.mock('~/server/utils/auth-middleware', () => ({
-  requireAuth: async () => ({ user: { id: state.userId } }),
-}))
-vi.mock('~/server/utils/rate-limit', () => ({ requireRateLimit: async () => undefined, rateLimits: {} }))
-vi.mock('~/server/utils/project-categories', () => ({
-  requireProjectCategoryAccess: async () => ({ project: state.project }),
-}))
 
 const { db } = await import('../../server/database/drizzle')
-const { feedback, githubIntegration } = await import('../../server/database/schema/feedback')
+const { feedback } = await import('../../server/database/schema/feedback')
 const { feedbackGithubIssue, feedbackGithubSettings, githubInstallation, githubRepoConnection } =
   await import('../../server/database/schema/github')
 const { readGithubAppConfig } = await import('../../server/services/github/config')
 const { fileFeedbackOnGithub, lockForAutoFiling, updateFeedbackGithubSettings } =
   await import('../../server/services/github/feedback-issues')
 const { lockFeedbackGithubProject } = await import('../../server/services/github/feedback-lock')
-const { migrateLegacyGithubIntegration } = await import('../../server/services/github/legacy-migration')
 const { findWorkspaceRepository } = await import('../../server/services/github/repos')
 const { clearEtagCache } = await import('../../server/services/github/issues-api')
 const { resetQuotas } = await import('../../server/services/github/quota')
 const { stubGithubEnv, TEST_GITHUB_ENV } = await import('../helpers/github-mock')
 const { fakeGithub } = await import('../helpers/github-fake')
 const { settleBlockedBehind, taskFixture } = await import('./task-fixtures')
-type Handler = (event: unknown) => Promise<{ data: Record<string, any> }>
-const legacyFiling = (await import('../../server/api/github/issues.post')).default as unknown as Handler
-const legacyPut = (await import('../../server/api/projects/[slug]/github.put')).default as unknown as Handler
 
 describe('The project lock for feedback on GitHub (real Postgres)', () => {
   const fx = taskFixture('gh_fb_lock')
@@ -63,12 +40,9 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
   const installationId = base
   const rowId = randomUUID()
   const repoId = base + 10
-  const integrationId = randomUUID()
   const connectionId = randomUUID()
   let config: NonNullable<ReturnType<typeof readGithubAppConfig>>
   let github: ReturnType<typeof fakeGithub>
-  /** The old integration's POSTs to api.github.com (read-only: there must be none). */
-  let legacyPosts: string[] = []
 
   async function post(title = `Post ${randomUUID().slice(0, 6)}`) {
     const [row] = await db
@@ -85,11 +59,6 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
       })
       .returning()
     return row!
-  }
-
-  const fileLegacy = (feedbackId: string) => {
-    state.body = { feedbackId, repo: 'acme/web' }
-    return legacyFiling({})
   }
 
   /** Waits until `count` sessions wait for the transaction of backend `holder` (the project lock it holds). */
@@ -109,8 +78,6 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
     stubGithubEnv()
     config = readGithubAppConfig(TEST_GITHUB_ENV)!
     await fx.setup()
-    state.userId = fx.ownerId
-    state.project = { id: fx.proj.id }
     await db.insert(githubInstallation).values({
       id: rowId,
       organizationId: fx.orgId,
@@ -128,26 +95,8 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
     github.addRepo({ id: repoId, full_name: 'acme/web', visibility: 'public' })
     resetQuotas()
     clearEtagCache()
-    const fakeFetch = globalThis.fetch
-    legacyPosts = []
-    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (!url.startsWith('https://api.github.com/')) return fakeFetch(input, init)
-      if (init?.method === 'POST') legacyPosts.push(url)
-      return new Response('{}', { status: 201 })
-    })
-    await db.delete(githubIntegration).where(eq(githubIntegration.projectId, fx.proj.id))
     await db.delete(feedbackGithubSettings).where(eq(feedbackGithubSettings.projectId, fx.proj.id))
     await db.delete(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
-    await db.insert(githubIntegration).values({
-      id: integrationId,
-      projectId: fx.proj.id,
-      owner: 'acme',
-      repo: 'web',
-      accessToken: 'old-token',
-      autoCreateIssues: true,
-      syncEnabled: true,
-    })
   })
 
   afterEach(() => vi.unstubAllGlobals())
@@ -235,43 +184,9 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
       // The next post reads it on.
       expect(await db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id))).toBe(true)
     })
-
-    it('the move: a move finished while a run waited to connect makes no connection at all', async () => {
-      const settled = await settleBlockedBehind(
-        holdProjectLock,
-        () => migrateLegacyGithubIntegration(config, fx.proj.id),
-        async (tx) => {
-          // Another run finished the move meanwhile (and an admin may have disconnected the repository since).
-          await tx
-            .update(githubIntegration)
-            .set({
-              accessToken: null,
-              settings: { appMigration: { status: 'migrated', at: new Date().toISOString(), linked: 4, missing: 0 } },
-            })
-            .where(eq(githubIntegration.id, integrationId))
-        }
-      )
-      expect(settled).toMatchObject({ status: 'fulfilled', value: { status: 'migrated', linked: 4 } })
-      expect(
-        await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
-      ).toHaveLength(0)
-    })
   })
 
-  it("the old integration's filing and PUT answer 410 and call nothing", async () => {
-    const row = await post()
-    await expect(fileLegacy(row.id)).rejects.toMatchObject({
-      statusCode: 410,
-      data: { error: { code: 'OLD_GITHUB_INTEGRATION_READ_ONLY' } },
-    })
-    state.body = { repoFullName: 'acme/web', autoCreateIssues: false }
-    await expect(legacyPut({})).rejects.toMatchObject({ statusCode: 410 })
-    expect(legacyPosts).toHaveLength(0)
-    const [old] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, integrationId))
-    expect(old).toMatchObject({ autoCreateIssues: true })
-  })
-
-  it('an App filing, a settings change and the move run one after the other', async () => {
+  it('an App filing and a settings change run one after the other', async () => {
     await connect()
     await db
       .insert(feedbackGithubSettings)
@@ -305,23 +220,19 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
         })
       )
     )
-    const move = keep(migrateLegacyGithubIntegration(config, fx.proj.id))
     try {
-      await waitForWaiters(pid, 3)
+      await waitForWaiters(pid, 2)
     } finally {
       release()
       await holding
     }
-    const [, filed, moved] = await Promise.all([settings, app, move])
+    const [, filed] = await Promise.all([settings, app])
     // No deadlock was broken, and nothing was refused.
     expect(errors).toEqual([])
     expect(filed).toMatchObject({ kind: 'issue' })
-    // The move ran too, after the others: the old integration (no links of its own) moved to the App.
-    expect(moved).toMatchObject({ status: 'migrated', linked: 0, missing: 0 })
     expect(await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, row.id))).toHaveLength(
       1
     )
-    expect(legacyPosts).toHaveLength(0)
   })
 
   it('the lookup past the listing cap mints a new narrowed token every time (a cached one proves nothing)', async () => {

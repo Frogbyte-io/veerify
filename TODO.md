@@ -15,6 +15,7 @@ MVP
 - [x] **Auto-create GitHub issues toggle** — UI toggle in GitHub product settings that sets `githubIntegration.autoCreateIssues`; wire up the feedback creation flow to create an issue automatically when enabled
 - [x] **Auto-add labels on GitHub issue close** — Finish `server/api/github/webhook.post.ts`: when an issue is closed, update feedback status to `completed` and add the configured label back to the issue if needed
   - Implemented `issues.closed` webhook handling in `server/api/github/webhook.post.ts`, with signature verification helpers in `server/utils/github-webhook.ts` and coverage in `tests/github-webhook-utils.test.ts`.
+  - Removed in Tasks 07D (#186): this old per-project OAuth integration (`github_integration`, `github_issue_link`, its routes and webhook) is gone; feedback is filed on GitHub through the GitHub App.
 
 ### Users (Public Board)
 
@@ -29,6 +30,7 @@ MVP
 
 - [x] **Anti-spam: cookie/localStorage vote tracking** — Supplement the anonymous session with a cookie/localStorage record on the client so a page refresh doesn't allow re-voting before the session expires
 - [x] **GitHub OAuth repo-selection flow** — In the GitHub product settings tab, trigger GitHub OAuth (with `repo` or `public_repo` scope), exchange for a token, and let the user pick which repo to link
+  - Removed in Tasks 07D (#186), with the rest of the old integration.
 - [x] **Iframe embed** — Generate an embeddable `<iframe>` snippet for the public board and display it in product settings (domain tab or a new "Embed" tab)
 
 ### Infrastructure

@@ -87,7 +87,7 @@ describe('OpenAPI route scanner', () => {
 
     expect(Object.keys(paths).length).toBeGreaterThanOrEqual(40)
     expect(paths['/api/auth/session']?.get).toBeDefined()
-    expect(paths['/api/github/issues']?.get).toBeDefined()
+    expect(paths['/api/projects/{slug}/feedback-github']?.get).toBeDefined()
     expect(paths['/api/support/conversations']?.get).toBeDefined()
     expect(paths['/api/support/conversations']?.post).toBeDefined()
     expect(paths['/api/system/tls-ask']?.get).toBeDefined()

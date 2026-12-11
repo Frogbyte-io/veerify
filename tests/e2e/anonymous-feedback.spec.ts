@@ -794,9 +794,7 @@ test.describe('Anonymous feedback sessions', () => {
     }
   })
 
-  test('feedback settings GitHub shows the GitHub app settings, and the old integration only for projects using it', async ({
-    page,
-  }) => {
+  test('feedback settings GitHub shows the GitHub app settings', async ({ page }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/feedback/settings?tab=github')
@@ -804,15 +802,5 @@ test.describe('Anonymous feedback sessions', () => {
     const appReady = page.getByTestId('feedback-github-mode')
     const appOff = page.getByTestId('feedback-github-app-off')
     await expect(appReady.or(appOff)).toBeVisible()
-    // The demo project never used the old OAuth integration (07C2: shown, read-only, only while a project still uses it).
-    await expect(page.getByTestId('feedback-github-legacy')).toHaveCount(0)
-  })
-
-  test('the old GitHub integration can no longer be connected (07C2: read-only)', async ({ page }) => {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    await activateDemoProject(page)
-    const response = await page.request.get('/api/projects/demo/github/connect')
-    expect(response.status()).toBe(410)
-    expect((await response.json()).data.error.code).toBe('OLD_GITHUB_INTEGRATION_READ_ONLY')
   })
 })

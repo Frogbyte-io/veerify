@@ -18,8 +18,8 @@ import { task, taskComment, taskLabel } from './tasks'
 
 /**
  * The Veerify GitHub App (Stage 06, `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code lives in
- * `server/services/github/`. The old per-project OAuth integration (`github_integration`) is in `feedback.ts` until
- * Stage 06C removes it.
+ * `server/services/github/`. The old per-project OAuth integration (`github_integration`, `github_issue_link`) was
+ * removed in 07D (#186).
  */
 
 /**

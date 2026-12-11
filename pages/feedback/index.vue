@@ -864,7 +864,6 @@ export default {
       scopeLoaded: false,
       scopeReady: false,
       selectedProjectIds: [],
-      githubIntegrations: {},
       // Feedback on the GitHub App per project (07C2): `{ mode, connection, appConfigured }`.
       githubApps: {},
       githubApp: null,
@@ -876,7 +875,6 @@ export default {
       feedbackItems: [],
       categories: [],
       dialogCategories: [],
-      githubIntegration: null,
       creatingGithubIssueFeedbackIds: [],
       statusCounts: { open: 0, in_progress: 0, completed: 0 },
 
@@ -1011,9 +1009,13 @@ export default {
       return Boolean(this.project) && this.products.length > 0
     },
     showGithubIssueColumn() {
-      const has = (item) => this.hasGithubIntegration(item) || Boolean(this.githubAppFor(item))
-      if (this.isAll) return this.viewProjectIds.some((id) => has({ project: { id } }))
-      return has()
+      // Projects whose posts already have (or are getting) an issue keep the column on every page, even while they no
+      // longer file new ones; the current page's posts cover an issue filed since the settings loaded.
+      if (this.feedbackItems.some((item) => item.githubIssue || item.githubPending)) return true
+      const app = (id) => (this.isAll ? this.githubApps[id] : this.githubApp)
+      const has = (id) => Boolean(this.githubAppFor({ project: { id } }) || app(id)?.hasIssues)
+      if (this.isAll) return this.viewProjectIds.some(has)
+      return has(this.project?.id)
     },
     selectedFeedbackType() {
       return this.feedbackTypeOptions.find((type) => type.value === this.createForm.feedbackType) || null
@@ -1211,7 +1213,7 @@ export default {
 
     async onFilterScopeChange() {
       this.pagination.page = 1
-      await Promise.all([this.loadFeedback(), this.loadCategories(), this.loadGithubIntegration()])
+      await Promise.all([this.loadFeedback(), this.loadCategories(), this.loadGithubApp()])
     },
 
     /** `silent` (background refresh): no skeleton and no error state; the list stays as it is until the answer. */
@@ -1305,38 +1307,6 @@ export default {
         return
       }
       this.githubApp = this.project?.slug ? await load(this.project.slug) : null
-    },
-
-    async loadGithubIntegration() {
-      void this.loadGithubApp()
-      if (this.isAll) {
-        // One integration per project; "Create Issue" uses the item's own project's repository
-        this.githubIntegration = null
-        const entries = await Promise.all(
-          this.scopeProjectList.map(async (p) => {
-            try {
-              const response = await $fetch(`/api/projects/${p.slug}/github`)
-              return [p.id, response?.data || null]
-            } catch {
-              return [p.id, null]
-            }
-          })
-        )
-        this.githubIntegrations = Object.fromEntries(entries)
-        return
-      }
-      if (!this.project?.slug) {
-        this.githubIntegration = null
-        return
-      }
-
-      try {
-        const response = await $fetch(`/api/projects/${this.project.slug}/github`)
-        this.githubIntegration = response?.data || null
-      } catch {
-        // Members cannot read the integration; the GitHub column then stays hidden
-        this.githubIntegration = null
-      }
     },
 
     async moveToProduct(item, productId) {
@@ -1433,17 +1403,7 @@ export default {
       this.createForm = { title: '', body: '', categoryId: null, productId: '', projectId: '', feedbackType: '' }
     },
 
-    // The GitHub integration of the item's project (All projects) or of the active project
-    githubIntegrationFor(item) {
-      return this.isAll ? this.githubIntegrations[item?.project?.id] : this.githubIntegration
-    },
-
-    hasGithubIntegration(item) {
-      const integration = this.githubIntegrationFor(item)
-      return Boolean(integration?.repoFullName && integration?.hasAccessToken)
-    },
-
-    /** The project's feedback → GitHub on the App when it files posts (07C2); it takes over from the old integration. */
+    /** The project's feedback → GitHub on the App when it files posts (07C2), for the item's project (All projects). */
     githubAppFor(item) {
       const app = this.isAll ? this.githubApps[item?.project?.id] : this.githubApp
       // A repository that cannot take issues now (the server would refuse with 409) does not count.
@@ -1456,7 +1416,7 @@ export default {
       return app?.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
     },
 
-    /** Only through the GitHub App (07C2): the old integration is read-only and no longer creates issues. */
+    /** Only through the GitHub App (07C2). */
     canCreateGithubIssue(item) {
       // On its way: nothing to do. Stopped with a reason: filing again resumes it.
       if (item.githubIssue || (item.githubPending && !item.githubPending.error)) return false
@@ -1617,7 +1577,8 @@ export default {
         await $fetch(`/api/feedback/${this.feedbackToDelete.id}`, { method: 'DELETE' })
         this.showDeleteDialog = false
         this.feedbackToDelete = null
-        await this.loadFeedback()
+        // The GitHub settings too: `hasIssues` may have changed with this post (the column hides when no issue is left).
+        await Promise.all([this.loadFeedback(), this.loadGithubApp()])
       } catch (err) {
         console.error('Error deleting feedback:', err)
         alert(err?.data?.error?.message || 'Failed to delete feedback')

@@ -221,7 +221,6 @@ export default {
   props: {
     project: { type: Object, required: true },
   },
-  emits: ['loaded', 'failed'],
   data() {
     return {
       isLoading: true,
@@ -281,7 +280,6 @@ export default {
     apply(view) {
       this.view = view
       this.form = { mode: view.mode, connectionId: view.connectionId || '', autoCreate: view.autoCreate }
-      this.$emit('loaded', view)
     },
     async load() {
       this.isLoading = true
@@ -291,7 +289,6 @@ export default {
         this.apply(response.data)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the GitHub settings')
-        this.$emit('failed')
       } finally {
         this.isLoading = false
       }
