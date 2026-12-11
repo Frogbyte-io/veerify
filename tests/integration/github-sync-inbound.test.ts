@@ -318,11 +318,14 @@ describe('GitHub inbound sync (real Postgres)', () => {
         await issuesEvent('opened', outsider)
         await issuesEvent('opened', mixed)
         await issuesEvent('opened', closed)
-        await issuesEvent('opened', newIssue(), repo.manual)
+        // A repository with auto-import off takes nothing, whatever the scope.
+        const manual = newIssue()
+        await issuesEvent('opened', manual, repo.manual)
         expect(await taskOf(unassigned)).toMatchObject({ projectId: fx.proj.id, status: 'backlog', assigneeIds: [] })
         expect((await taskOf(outsider))?.assigneeIds).toEqual([])
         expect((await taskOf(mixed))?.assigneeIds).toEqual([fx.memberId])
         expect(await linkOf(closed)).toBeNull()
+        expect(await linkOf(manual)).toBeNull()
       } finally {
         await db.update(githubRepoConnection).set({ autoImportScope: 'assigned' }).where(web)
       }

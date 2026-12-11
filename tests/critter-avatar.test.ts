@@ -19,6 +19,22 @@ describe('critter avatars', () => {
     expect(critterSvg('abcd1234', 'clay')).not.toBe(critterSvg('abcd1234', 'vinyl'))
   })
 
+  it('draws the same creature in every finish', () => {
+    // Spots, the mouth and the eye whites' positions do not depend on the finish's paint.
+    const features = (svg: string) =>
+      [
+        ...svg.matchAll(
+          /<circle cx="[\d.]+" cy="[\d.]+" r="\d" fill="#[0-9a-f]{6}" opacity=".7"\/>|<path d="M4[2-5] [^"]+"/g
+        ),
+      ].map((m) => m[0])
+    for (let i = 0; i < 200; i++) {
+      const seed = randomCritterSeed()
+      const flat = features(critterSvg(seed, 'flat'))
+      expect(features(critterSvg(seed, 'clay'))).toEqual(flat)
+      expect(features(critterSvg(seed, 'vinyl'))).toEqual(flat)
+    }
+  })
+
   it('always draws a well-formed picture', () => {
     for (let i = 0; i < 300; i++) {
       const seed = randomCritterSeed()

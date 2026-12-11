@@ -41,7 +41,7 @@
               ref="avatarInput"
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              class="sr-only"
+              class="hidden"
               data-testid="settings-avatar-input"
               @change="onAvatarFile"
             />
@@ -243,6 +243,8 @@ export default {
         // Watch for changes
         watch(session, (newSession) => {
           this.session = newSession
+          // The session now reports the avatar itself (also a change made in another tab).
+          this.avatarOverride = undefined
           if (newSession?.user) {
             this.formData = {
               name: newSession.user.name || '',
@@ -357,7 +359,8 @@ export default {
     async onAvatarFile(event) {
       const file = event?.target?.files?.[0]
       if (event?.target) event.target.value = ''
-      if (!file) return
+      // The Avatar label opens the picker too, past the disabled buttons.
+      if (!file || this.avatarBusy) return
       const problem = avatarFileProblem(file)
       if (problem) {
         toast.error(problem)

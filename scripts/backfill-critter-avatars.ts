@@ -13,12 +13,18 @@ async function main() {
   const client = new Client(clientConfig)
   await client.connect()
   try {
-    const result = await client.query(
-      `UPDATE "user"
-          SET image = '/api/avatars/critter/flat/' || substr(md5('critter:' || id), 1, 10) || '.svg'
-        WHERE image IS NULL`
-    )
-    if (result.rowCount) console.log(`[critters] gave ${result.rowCount} user(s) a critter avatar`)
+    // In batches, so no deploy holds many user rows locked at once.
+    let total = 0
+    while (true) {
+      const result = await client.query(
+        `UPDATE "user"
+            SET image = '/api/avatars/critter/flat/' || substr(md5('critter:' || id), 1, 10) || '.svg'
+          WHERE id IN (SELECT id FROM "user" WHERE image IS NULL LIMIT 500 FOR UPDATE SKIP LOCKED)`
+      )
+      total += result.rowCount || 0
+      if (!result.rowCount) break
+    }
+    if (total) console.log(`[critters] gave ${total} user(s) a critter avatar`)
   } finally {
     await client.end()
   }

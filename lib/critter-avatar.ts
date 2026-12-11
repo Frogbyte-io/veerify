@@ -155,7 +155,7 @@ function blobPath(R: Rng, cx: number, cy: number, r: number, n: number, jitter: 
 export function critterSvg(seed: string, finish: CritterFinish = 'flat') {
   const R = makeRng(`critter:${seed}`)
   const pal = R.shuffle(PALETTES[Math.floor(R.f() * PALETTES.length)]!)
-  const { defs, body } = drawCritter(R, pal, finish)
+  const { defs, body } = drawCritter(R, pal, finish, 1 + (hash(`grain:${seed}`) % 99))
   return (
     '<svg viewBox="0 0 100 100" width="256" height="256" xmlns="http://www.w3.org/2000/svg">' +
     `<defs><clipPath id="c"><circle cx="50" cy="50" r="50"/></clipPath>${defs}</defs>` +
@@ -163,7 +163,8 @@ export function critterSvg(seed: string, finish: CritterFinish = 'flat') {
   )
 }
 
-function drawCritter(R: Rng, pal: string[], finish: CritterFinish) {
+/** `grain` is the clay noise seed: taken outside `R`, so every finish draws the same random stream (same creature). */
+function drawCritter(R: Rng, pal: string[], finish: CritterFinish, grain: number) {
   const solid = finish === 'flat'
   const bg = pal[0]!
   const skin = pal[1]!
@@ -242,7 +243,7 @@ function drawCritter(R: Rng, pal: string[], finish: CritterFinish) {
   else head = `<path d="${blobPath(R, 50, cy + 2, w, 7, 0.1)}" fill="${headFill}"/>`
   if (finish === 'clay') {
     // A fine grain, like fingerprinted modelling clay.
-    defs += `<filter id="cl" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="${R.int(1, 99)}" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .16 0" result="d"/><feComposite in="d" in2="SourceGraphic" operator="in" result="g"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="g"/></feMerge></filter>`
+    defs += `<filter id="cl" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="${grain}" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .16 0" result="d"/><feComposite in="d" in2="SourceGraphic" operator="in" result="g"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="g"/></feMerge></filter>`
     head = `<g filter="url(#cl)">${head}</g>`
   }
   s += head

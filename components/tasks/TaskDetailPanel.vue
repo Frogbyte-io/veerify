@@ -440,8 +440,17 @@ export default {
     },
     async onIssueCreated() {
       // The task now shows its pending issue (and "Open on GitHub" once it exists); the list hears about it too.
-      await this.load()
-      if (this.task) this.$emit('changed', this.task)
+      // Read quietly, not through load(): the panel stays up, so an unsent comment is kept.
+      const api = this.taskApi
+      const id = this.task?.id
+      try {
+        const response = await $fetch(api, { onResponse: noteServerClock })
+        if (this.task?.id !== id || this.taskApi !== api || !response?.data) return
+        this.task = response.data
+        this.$emit('changed', this.task)
+      } catch {
+        // The issue is being created either way; the next open shows it.
+      }
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]

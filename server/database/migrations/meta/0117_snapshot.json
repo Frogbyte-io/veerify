@@ -1,5 +1,5 @@
 {
-  "id": "041e30c0-21ec-4d28-a14d-db101d150a65",
+  "id": "393e335a-ebd4-4160-b9fe-bf2fc7ff9749",
   "prevId": "9bb34d4f-67b5-40fc-a622-d92d16e7bf08",
   "version": "7",
   "dialect": "postgresql",
@@ -20351,6 +20351,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "github_repo_connection_auto_import_scope_check": {
+          "name": "github_repo_connection_auto_import_scope_check",
+          "value": "\"github_repo_connection\".\"auto_import_scope\" in ('assigned','all')"
+        },
         "github_repo_connection_direction_check": {
           "name": "github_repo_connection_direction_check",
           "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"

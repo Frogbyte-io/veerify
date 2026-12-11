@@ -338,10 +338,18 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
   it('stores which issues auto-import takes, assigned by default', async () => {
     const [mine] = await listConnections(fx.proj.id)
     expect(mine.autoImportScope).toBe('assigned')
+    const swept = new Date('2026-12-01T00:00:00Z')
+    const sweptAt = async () =>
+      (await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, mine.id)))[0]!.sinceSweptAt
+    await db.update(githubRepoConnection).set({ sinceSweptAt: swept }).where(eq(githubRepoConnection.id, mine.id))
+    await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: true })
+    expect(await sweptAt()).toEqual(swept)
     await expect(
       updateConnection(proj(), fx.ownerId, mine.id, { autoImport: true, autoImportScope: 'all' })
     ).resolves.toMatchObject({ autoImport: true, autoImportScope: 'all' })
     expect((await listConnections(fx.proj.id))[0].autoImportScope).toBe('all')
+    // Widening starts the sweep over, so issues skipped as unassigned come in too.
+    expect(await sweptAt()).toBeNull()
     await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false, autoImportScope: 'assigned' })
   })
 

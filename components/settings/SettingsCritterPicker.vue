@@ -19,6 +19,7 @@
               role="radio"
               :variant="finish === option.value ? 'secondary' : 'ghost'"
               :aria-checked="finish === option.value ? 'true' : 'false'"
+              :disabled="isSaving"
               :data-testid="`critter-finish-${option.value}`"
               @click="finish = option.value"
             >
@@ -36,6 +37,7 @@
           role="radio"
           :aria-checked="seed === selected ? 'true' : 'false'"
           :aria-label="`Critter ${index + 1}`"
+          :disabled="isSaving"
           :class="
             cn(
               'rounded-full p-0.5 outline-none ring-offset-background transition-shadow focus-visible:ring-2 focus-visible:ring-ring',

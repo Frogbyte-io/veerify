@@ -607,6 +607,9 @@ export async function updateConnection(
         ...(changes.isDefault ? { isDefault: true } : {}),
         ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
         ...(changes.autoImportScope !== undefined ? { autoImportScope: changes.autoImportScope } : {}),
+        // Widening to every open issue starts the sweep over like a new connection's, so open issues it skipped while
+        // only assigned ones were imported come in too.
+        ...(changes.autoImportScope === 'all' && autoImportScopeOf(connection) !== 'all' ? { sinceSweptAt: null } : {}),
         ...(changes.syncDirection !== undefined && changes.syncDirection !== syncDirectionOf(connection)
           ? {
               syncDirection: changes.syncDirection,

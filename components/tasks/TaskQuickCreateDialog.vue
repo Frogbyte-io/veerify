@@ -420,6 +420,8 @@ export default {
       saving: false,
       error: null,
       githubConnections: [],
+      /** The running (or last) repository load, which Create waits for. */
+      githubLoad: null,
       githubConnectionId: '',
       createIssue: true,
       pillClass: PILL_CLASS,
@@ -628,16 +630,20 @@ export default {
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
-    async loadGithub() {
+    loadGithub() {
       const projectId = this.destination
       const request = ++this.githubRequest
       this.githubConnections = []
       this.githubConnectionId = ''
-      if (!projectId || projectId === 'personal' || projectId === 'none') return
-      const usable = usableGithubConnections(await loadGithubConnections(projectId))
-      if (request !== this.githubRequest || projectId !== this.destination) return
-      this.githubConnections = usable
-      this.githubConnectionId = rememberGithubConnection(projectId, usable)
+      // Kept so Create can wait for it: the issue switch is on by default, and a fast Create must not skip the issue.
+      this.githubLoad = (async () => {
+        if (!projectId || projectId === 'personal' || projectId === 'none') return
+        const usable = usableGithubConnections(await loadGithubConnections(projectId))
+        if (request !== this.githubRequest || projectId !== this.destination) return
+        this.githubConnections = usable
+        this.githubConnectionId = rememberGithubConnection(projectId, usable)
+      })().catch(() => {})
+      return this.githubLoad
     },
     /** Only labels of the picked project are kept (a picker answer may land after a project switch). */
     onLabelsChanged(ids) {
@@ -853,7 +859,15 @@ export default {
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
       let destination = this.destination
-      // Only a repository offered for the picked project (none while they are still loading).
+      // The picked project's repositories, once loaded (asked now if nothing asked yet).
+      if (this.createIssue && destination !== 'personal' && destination !== 'none') {
+        await (this.githubLoad || this.loadGithub())
+        if (this.destination !== destination || !stillFor()) {
+          this.saving = false
+          return
+        }
+      }
+      // Only a repository offered for the picked project.
       const issueConnectionId =
         this.createIssue &&
         destination !== 'personal' &&

@@ -182,6 +182,10 @@ export const githubRepoConnection = pgTable(
       .where(sql`${table.isDefault}`),
     repoIdx: index('github_repo_connection_repo_idx').on(table.repoId),
     installationIdx: index('github_repo_connection_installation_idx').on(table.installationRowId),
+    autoImportScopeCheck: check(
+      'github_repo_connection_auto_import_scope_check',
+      sql`${table.autoImportScope} in ('assigned','all')`
+    ),
     directionCheck: check(
       'github_repo_connection_direction_check',
       sql`${table.syncDirection} in ('both','from_github')`

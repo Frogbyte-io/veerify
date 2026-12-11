@@ -89,6 +89,8 @@ staging.
      through `/api/uploads/object/projects/...`, so the bucket may not need public read at all.
      The Coolify setup step confirms which way `NUXT_STORAGE_PUBLIC_BASE_URL` should point before
      the policy is final.
+   - Avatars are personal data, readable by anyone who has the URL (like they are on GitHub). That is
+     accepted: the key holds a random part, nothing lists them, and a replaced or removed photo is deleted.
    - Never grant public access to the whole bucket. The local MinIO bootstrap does this, so don't
      copy it.
 3. Turn on versioning, and a lifecycle rule that removes expired temporary uploads.
