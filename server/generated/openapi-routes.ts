@@ -19380,6 +19380,35 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/github-account": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Whether to ask the caller to connect GitHub",
+      "description": "For the Tasks page's \"Connect GitHub\" prompt: whether GitHub sign-in is available on this server, whether the caller has a GitHub account connected, and how many repositories are connected to Tasks in the projects of the active workspace they can open (Tasks on). Issues assigned to someone on GitHub reach their tasks only once their GitHub account is connected. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskGithubAccount",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ available, linked, connectedRepositories }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/tasks/images/{imageId}": {
     "get": {
       "tags": [
@@ -20304,7 +20333,7 @@ export const openapiPaths = {
                 "appendToDescription": {
                   "type": "string",
                   "maxLength": 2000,
-                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                  "description": "A line added at the end of the description as it is when the write runs (not with description); 400 when the result would exceed 50000 characters"
                 },
                 "expectAssigned": {
                   "type": "string",
@@ -23124,7 +23153,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Import picked GitHub issues as tasks",
-      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the key when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the task's key and projectId when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "importTaskGithubIssues",
       "security": [
         {
@@ -23174,7 +23203,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "results[] ({ number, outcome, task? })"
+          "description": "results[] ({ number, outcome, task? }); task is { id, key } for imported and { key, projectId } (or null) for already_linked"
         },
         "400": {
           "description": "Validation failed"
@@ -24760,6 +24789,38 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/user/github-move": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Move a GitHub sign-in to this account",
+      "description": "Starts Connect GitHub for the caller with a move request: when GitHub sends this browser back (within 10 minutes) and the GitHub account signs in to another Veerify user, it moves to the caller and that user is told by email. Returns the GitHub URL to open. Only this OAuth round trip can move the account; a cancelled one leaves nothing behind that a later Connect GitHub could use. Browser session only (403 for personal API keys).\n",
+      "operationId": "startGithubMove",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data.url` is the GitHub authorization page to open in this browser"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, or a cross-site request"
+        },
+        "409": {
+          "description": "This account already has a GitHub account connected"
+        },
+        "503": {
+          "description": "GitHub sign-in is not set up on this server"
+        }
+      }
+    }
+  },
   "/api/user/navigation": {
     "get": {
       "tags": [
@@ -24837,6 +24898,58 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/user/password": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Set a first password",
+      "description": "For someone who signs in only with GitHub: adds a password login (email + this password), so GitHub can then be disconnected. Only when the account has no password yet; changing one goes through better-auth `change-password`. Needs a sign-in from the last 24 hours and a browser session (403 for personal API keys). The account's email is told.\n",
+      "operationId": "setFirstPassword",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "password"
+              ],
+              "properties": {
+                "password": {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Password set"
+        },
+        "400": {
+          "description": "Password too short or too long"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, cross-site request, or the sign-in is too old (`SESSION_NOT_FRESH`): sign in again"
+        },
+        "409": {
+          "description": "The account already has a password"
         }
       }
     }

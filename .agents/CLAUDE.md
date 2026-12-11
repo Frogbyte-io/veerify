@@ -190,6 +190,10 @@ Better-Auth (lib/auth.ts)
 - `emailAndPassword` enabled with hooks for `sendVerificationEmail` and `sendResetPassword`
 - GitHub sign-in runs on the Veerify GitHub App's OAuth client (`GITHUB_APP_*`, `docs/github-app.md`); without a valid
   App config the provider is off and the button is disabled. OAuth tokens are stored encrypted (`encryptOAuthTokens`).
+- Every `/api/auth/*` request goes through `handleAuthRequest` (`lib/auth.ts`), not `auth.handler`: it lets a refused
+  Connect GitHub become a requested move of that GitHub account to the signed-in user (`server/services/auth/github-move.ts`,
+  `docs/github-app.md`). A GitHub-only user sets a password in Disconnect's dialog (`POST /api/user/password`, sign-in under 24 h old) or
+  through the reset email (`/reset-password`) before unlinking.
 - Plugins: `organization` and `twoFactor`
 
 ### Client Side — `lib/auth-client.ts`
@@ -344,6 +348,10 @@ integration (`github_integration`, Feedback settings → GitHub) is read-only si
   delivery's transaction. The old integration (`github_integration`) is read-only: it keeps syncing the issues it
   linked, but its filing, PUT, connect and OAuth return answer 410 / save nothing and nothing creates issues through
   it. Moving off it: `legacy-migration.ts` (report on the old row's `settings.appMigration`).
+- Linking a GitHub account later (`recordGithubIdentity` → `link-catchup.ts`) drops the person's id from the merge base
+  of tasks that do not have them and queues quiet reads (they are added, not notified) and pushes (Veerify-only
+  assignments go to GitHub). Without it the next sync would unassign them on GitHub. `/tasks` asks people without
+  GitHub to connect it (`TaskGithubConnectBanner`, `GET /api/tasks/github-account`).
 - Label mapping (08B, `labels.ts`, `github_label_mapping`; Repository settings → Labels, `TaskGithubLabelMapping.vue`):
   one GitHub label per Tasks label per connection, stored by GitHub id and node id; `type:*`, `priority:*` and routing
   labels are reserved. Mapped labels merge as sets (`mergeLabels`), both ways on two-way repositories (one-way ones send
@@ -684,6 +692,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/orgs/[slug]/signup-domains` (+ `/[domainId]`, `/settings`)                                       | Required | Owners/admins, keys too: claim, list, remove email domains; `PUT /settings` `{ notifyAdmins }`. Public providers refused. POST also needs the caller's own verified email on that domain (else 403 `DOMAIN_NOT_YOURS`) |
 | `GET /api/onboarding/joinable-workspace`                                                               | Required | Browser session only; workspace claiming your email domain, or `workspace: null` (none claims it, in a workspace, removed from it); `requiresVerification` if unverified, `isFull` at the member cap                   |
 | `POST /api/onboarding/join`                                                                            | Required | Browser session only, verified email, not in any workspace yet; 50-member cap; refused after removal (`organization_signup_block`)                                                                                     |
+| `POST /api/user/password`                                                                              | Required | Browser session only, same origin, signed in within 24 h: set a first password (GitHub-only users, before Disconnect); 409 if one exists                                                                               |
+| `POST /api/user/github-move`                                                                           | Required | Browser session only, same origin: request moving a GitHub account here; the next Connect GitHub of this session (10 min) moves it                                                                                     |
 | `/api/user/api-keys` (+ `/[keyId]`)                                                                    | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user                                                                                                                 |
 | `POST /api/device/code`, `POST /api/device/token`                                                      | Public   | Device login start and poll; rate limited per IP; errors are RFC 8628 bodies                                                                                                                                           |
 | `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                              | Required | Browser session only; approving mints a 90-day personal key                                                                                                                                                            |

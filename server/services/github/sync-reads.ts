@@ -70,7 +70,8 @@ async function issueGone(sync: SyncLink, error: GithubApiError): Promise<OpOutco
 async function readIssue(
   config: GithubAppConfig,
   sync: SyncLink,
-  read: CallContext
+  read: CallContext,
+  quietAssigneeIds: string[] = []
 ): Promise<{ issue: GithubIssuePayload; repository: VerifiedRepository } | { outcome: OpOutcome }> {
   const { link } = sync
   try {
@@ -80,6 +81,7 @@ async function readIssue(
     const { repository } = confirmed
     await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => {
       ctx.readBasedOn = { remoteUpdatedAt: link.remoteUpdatedAt, remoteState: link.remoteState }
+      ctx.quietAssigneeIds = quietAssigneeIds
       return applyIssueRead(tx, ctx)
     })
     return { issue, repository }
@@ -103,11 +105,15 @@ async function readableLink(config: GithubAppConfig, op: SyncOpRow): Promise<{ s
   return { sync }
 }
 
-/** `issue_read`: the issue as it is on GitHub now, merged with the task. */
+/**
+ * `issue_read`: the issue as it is on GitHub now, merged with the task. Its `actorUserId` is set only by the catch-up
+ * after someone links GitHub (`link-catchup.ts`): that person is not notified of being added to the task.
+ */
 export async function readIssueOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const readable = await readableLink(config, op)
   if ('kind' in readable) return readable
-  const result = await readIssue(config, readable.sync, await readContext(config, readable.sync.link))
+  const quiet = op.actorUserId ? [op.actorUserId] : []
+  const result = await readIssue(config, readable.sync, await readContext(config, readable.sync.link), quiet)
   return 'outcome' in result ? result.outcome : DONE
 }
 

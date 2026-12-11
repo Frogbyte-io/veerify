@@ -49,7 +49,7 @@
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }
  *               removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Unassigns these people from the current set (not with assigneeIds)" }
- *               appendToDescription: { type: string, maxLength: 2000, description: "A line added at the end of the description as it is when the write runs (not with description)" }
+ *               appendToDescription: { type: string, maxLength: 2000, description: "A line added at the end of the description as it is when the write runs (not with description); 400 when the result would exceed 50000 characters" }
  *               expectAssigned: { type: string, description: "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown" }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400" }
  *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
