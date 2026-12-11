@@ -211,6 +211,15 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await result.click()
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}`), { timeout: 60_000 })
 
+  // Closed with a query typed and reopened at once (still closing): the palette starts empty.
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill(`palette task ${RUN}`)
+  await page.keyboard.press('ControlOrMeta+k')
+  await openWithShortcut(page)
+  await expect(page.getByTestId('command-palette-input')).toHaveValue('')
+  await page.keyboard.press('Escape')
+
   // Nothing matches: "Create task" opens New task with what was typed as the description.
   await page.locator('body').click()
   await openWithShortcut(page)

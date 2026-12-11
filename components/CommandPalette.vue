@@ -8,7 +8,8 @@
         <DialogTitle>Command palette</DialogTitle>
         <DialogDescription>Search for an action, a page or a project, then press Enter.</DialogDescription>
       </DialogHeader>
-      <Command data-testid="command-palette">
+      <!-- A new key on each open: a palette reopened while still closing starts empty, input included. -->
+      <Command :key="session" data-testid="command-palette">
         <CommandInput
           placeholder="Search or run a command…"
           class="pr-8"
@@ -138,6 +139,8 @@ export default {
       hasActiveOrganization: useState('hasActiveOrganization', () => null),
       // An action that opens a page dialog runs once the palette has closed, so focus goes to that dialog.
       pendingDialogRun: null,
+      /** Bumped on each open; keys the command list so it starts empty. */
+      session: 0,
       switching: false,
       altLabel: 'Alt',
       kbdClass: 'rounded border border-b-2 bg-background px-1 font-mono text-[10px] leading-4 text-muted-foreground',
@@ -205,6 +208,7 @@ export default {
         this.resetSearch()
         return
       }
+      this.session++
       // Refresh the tool switches if they are stale (a cached answer costs nothing).
       loadActiveProject().catch(() => {})
       // Reopened while still closing, the dialog keeps its content and skips the input's autofocus.
