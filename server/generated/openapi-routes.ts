@@ -15902,7 +15902,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Write an agent reply or an internal note to a conversation",
-      "description": "Only `outgoing` (customer-visible reply) and `note` (internal-only) kinds may be created here - `incoming` is written by the mail pipeline and `activity` by the system, never by an agent directly. `isPrivate` is derived from `kind` server-side and is never taken from the request body, since a private note rendered as a public reply is the worst failure mode in a support tool. An `outgoing` message atomically claims an unassigned conversation for the replying agent, writes the matching activity, and enqueues the durable outbox delivery in the same transaction; a `note` never claims or dispatches mail.\nThree optional fields apply to `outgoing` messages only (400 for a note). `fromAddressId` sends the reply from one of the inbox's own addresses instead of the default (see `canSendFrom` on `GET /api/support/inboxes/{id}/addresses`); the project sender policy still applies. `behaviour` turns the conversation into plain mail or a support case in the same transaction as the message, with the effects of `PATCH /api/support/conversations/{id}`; if the reply is rejected the type is not changed. `resolve` sets the status to `resolved` after the message is committed, as that PATCH would. The response carries `resolved: true` when it did, and `false` when `resolve` was not requested, the conversation was already resolved, or resolving failed (the message is sent either way).\n",
+      "description": "Only `outgoing` (customer-visible reply) and `note` (internal-only) kinds may be created here - `incoming` is written by the mail pipeline and `activity` by the system, never by an agent directly. `isPrivate` is derived from `kind` server-side and is never taken from the request body, since a private note rendered as a public reply is the worst failure mode in a support tool. An `outgoing` message atomically claims an unassigned conversation for the replying agent, writes the matching activity, and enqueues the durable outbox delivery in the same transaction; a `note` never claims or dispatches mail.\nThree optional fields apply to `outgoing` messages only (400 for a note). `fromAddressId` sends the reply from one of the inbox's own addresses instead of the default (see `canSendFrom` on `GET /api/support/inboxes/{id}/addresses`); the project sender policy still applies. `behaviour` turns the conversation into plain mail or a support case in the same transaction as the message, with the effects of `PATCH /api/support/conversations/{id}`; if the reply is rejected the type is not changed. `resolve` sets the status to `resolved` after the message is committed, as that PATCH would. The response carries `resolved: true` when it did, and `false` when `resolve` was not requested, the conversation was already resolved, or resolving failed (the message is sent either way). A reply sent with a browser session and no attachments is held for Undo: `undoUntil` and `undoMs` say when the hold ends, and until then the reply changes nothing else on the conversation; its resolve (`resolved` is then false) and its reply times, auto-claim and rules apply when the hold ends.\n",
       "operationId": "createSupportConversationMessage",
       "parameters": [
         {
@@ -15978,7 +15978,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "Message created: `{ message, resolved }`"
+          "description": "Message created: `{ message, resolved, undoUntil?, undoMs? }`"
         },
         "400": {
           "description": "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note"
@@ -16045,7 +16045,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Undo a reply that is still waiting to be sent",
-      "description": "A reply sent from the Inbox waits 20 seconds before it goes out. Within that time its author can take it back: the message is removed, and what it changed on the conversation (first reply time, next-reply deadline, a resolve sent with it) goes back to how it was. A reply with a later reply after it cannot be undone. Answers the reply's text so it can be edited again. Replies with attachments, and replies sent with a personal API key, are sent at once and cannot be undone. Requires a session cookie or a personal API key.\n",
+      "description": "A reply sent from the Inbox waits 20 seconds before it goes out (`undoUntil` on the reply). Until then it changes nothing else on the conversation, and its author can take it back: the message is removed and its text is answered so it can be edited again. Its reply times, auto-claim, rules and a resolve sent with it apply only when the hold ends. Replies with attachments, and replies sent with a personal API key, are sent at once and cannot be undone. Requires a session cookie or a personal API key.\n",
       "operationId": "undoSupportReply",
       "security": [
         {
@@ -16081,14 +16081,13 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this conversation",
-          "or not your reply": null
+          "description": "No access to this conversation, or not your reply"
         },
         "404": {
           "description": "Conversation or message not found"
         },
         "409": {
-          "description": "Already sent (`ALREADY_SENT`), or a later reply was sent after it (`LATER_REPLY`)"
+          "description": "Already sent or released (`ALREADY_SENT`)"
         }
       }
     }
