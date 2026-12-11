@@ -24735,6 +24735,38 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/user/github-move": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Move a GitHub sign-in to this account",
+      "description": "Starts Connect GitHub for the caller with a move request: when GitHub sends this browser back (within 10 minutes) and the GitHub account signs in to another Veerify user, it moves to the caller and that user is told by email. Returns the GitHub URL to open. Only this OAuth round trip can move the account; a cancelled one leaves nothing behind that a later Connect GitHub could use. Browser session only (403 for personal API keys).\n",
+      "operationId": "startGithubMove",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data.url` is the GitHub authorization page to open in this browser"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, or a cross-site request"
+        },
+        "409": {
+          "description": "This account already has a GitHub account connected"
+        },
+        "503": {
+          "description": "GitHub sign-in is not set up on this server"
+        }
+      }
+    }
+  },
   "/api/user/navigation": {
     "get": {
       "tags": [
@@ -24812,6 +24844,58 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/user/password": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Set a first password",
+      "description": "For someone who signs in only with GitHub: adds a password login (email + this password), so GitHub can then be disconnected. Only when the account has no password yet; changing one goes through better-auth `change-password`. Needs a sign-in from the last 24 hours and a browser session (403 for personal API keys). The account's email is told.\n",
+      "operationId": "setFirstPassword",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "password"
+              ],
+              "properties": {
+                "password": {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Password set"
+        },
+        "400": {
+          "description": "Password too short or too long"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, cross-site request, or the sign-in is too old (`SESSION_NOT_FRESH`): sign in again"
+        },
+        "409": {
+          "description": "The account already has a password"
         }
       }
     }
