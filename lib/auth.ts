@@ -15,6 +15,7 @@ import {
   rememberGithubProfile,
 } from '../server/services/auth/github-identity'
 import {
+  allowGithubAccountCreate,
   finishGithubMoveCallback,
   onVerifiedGithubProfile,
   runInGithubCallbackScope,
@@ -196,7 +197,11 @@ export const auth = betterAuth({
     // used last. server/utils/project-context.ts validates and repairs it on first use.
     // `user.githubId` follows the user's GitHub account row (server/services/auth/github-identity.ts).
     account: {
-      create: { after: async (account) => recordGithubIdentity(account) },
+      // One GitHub account per user (server/services/auth/github-move.ts).
+      create: {
+        before: async (account) => ((await allowGithubAccountCreate(account)) ? undefined : false),
+        after: async (account) => recordGithubIdentity(account),
+      },
       update: {
         after: async (account) => {
           if (account.providerId && account.accountId && account.userId) await recordGithubIdentity(account)

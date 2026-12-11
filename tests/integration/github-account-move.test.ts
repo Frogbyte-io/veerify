@@ -409,6 +409,42 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
     expect(await githubOwner(existing.id)).toEqual([work.user.id])
   })
 
+  it('one GitHub account per user: a second Connect GitHub (another tab, or a move round trip) is refused', async () => {
+    const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+    const first = newGithub('first')
+    const second = newGithub('second')
+    createdEmails.push(first.email, second.email)
+
+    // Two tabs both showed "Connect GitHub"; the first one links.
+    const tabOne = await post(
+      '/link-social',
+      { provider: 'github', callbackURL: RETURN_PATH, errorCallbackURL: `${RETURN_PATH}&github=link-failed` },
+      work.cookie
+    )
+    const tabOneState = new URL(((await tabOne.json()) as { url: string }).url).searchParams.get('state') ?? ''
+    const pendingMove = await startMove(work.user, work.cookie)
+    expect((await connectGithub(work.cookie, first)).searchParams.get('error')).toBeNull()
+
+    // The second tab comes back with another GitHub account.
+    fakeGithub(second)
+    const late = await callback(tabOneState, [work.cookie, cookiesOf(tabOne)].join('; '))
+    const lateLocation = new URL(late.headers.get('location') ?? '', baseURL)
+    expect(lateLocation.searchParams.get('github')).toBe('link-failed')
+    expect(lateLocation.searchParams.get('error')).toBe('target_has_github')
+
+    // A move round trip started earlier, returning with a free GitHub account, is refused the same way.
+    const third = newGithub('third')
+    const moveLocation = await returnFromGithub(pendingMove, third)
+    expect(moveLocation.searchParams.get('error')).toBe('target_has_github')
+
+    const rows = await db
+      .select({ accountId: account.accountId })
+      .from(account)
+      .where(and(eq(account.userId, work.user.id), eq(account.providerId, 'github')))
+    expect(rows).toEqual([{ accountId: String(first.id) }])
+    expect(await userRow(work.user.id)).toMatchObject({ githubId: String(first.id) })
+  })
+
   it('the move request route refuses cross-site requests', async () => {
     const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
     await expect(

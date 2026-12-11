@@ -169,7 +169,7 @@ function describeLinkError(code) {
   if (code === 'target_has_github') {
     return {
       title: 'This account already has a GitHub account',
-      body: 'Disconnect the GitHub account on this Veerify account first, then move the other one here.',
+      body: 'A Veerify account has one GitHub account. Disconnect the one it has first, then connect the other.',
     }
   }
   if (code === 'access_denied') {

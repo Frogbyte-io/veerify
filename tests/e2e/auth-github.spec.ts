@@ -81,7 +81,7 @@ test('the GitHub button stays disabled when the server cannot say whether GitHub
   await expect(page.getByTestId('auth-github-button')).toBeDisabled()
 })
 
-test('Settings → Security connects and disconnects GitHub', async ({ page }) => {
+test('Settings → Integrations connects and disconnects GitHub', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   const [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, TEST_EMAIL))
   testUserId = me.id
@@ -208,6 +208,17 @@ test('a GitHub account that belongs to another Veerify account: Settings explain
     .where(eq(verification.identifier, `github-move:${state}`))
   expect(requests).toEqual([{ value: me.id }])
   await db.delete(verification).where(eq(verification.identifier, `github-move:${state}`))
+})
+
+test('a second GitHub account for one Veerify account is explained', async ({ page }) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await page.goto('/settings?tab=integrations&github=link-failed&error=target_has_github', {
+    waitUntil: 'domcontentloaded',
+  })
+  const problem = page.getByTestId('settings-github-link-problem')
+  await expect(problem).toContainText('This account already has a GitHub account', { timeout: 90_000 })
+  await expect(problem).toContainText('Disconnect the one it has first')
+  await expect(problem.getByTestId('settings-github-move')).toHaveCount(0)
 })
 
 test('the password link from email sets a password on /reset-password', async ({ page }) => {
