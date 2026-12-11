@@ -10,10 +10,11 @@
  *   extension, `dom.push.connection.enabled` off, or a stale push record in the profile);
  *   `NetworkError: Push service unreachable.`; `InvalidAccessError: Invalid raw ECDSA P-256 public key.`;
  *   `InvalidStateError: A subscription with a different application server key already exists.`
- * - Chromium: `AbortError: Registration failed - push service not available` / `- push service error` /
- *   `- could not connect to push server` (Brave with Google push services off, ungoogled-chromium and other
- *   builds without FCM), `- no active Service Worker`, `- storage error`, `- A subscription with a
- *   different applicationServerKey … already exists`, `InvalidAccessError: … applicationServerKey is not valid`.
+ * - Chromium: `AbortError: Registration failed - push service not available` / `- push service error` (Brave
+ *   with Google push services off, ungoogled-chromium and other builds without FCM), `- could not connect to
+ *   push server` (network or firewall; also possible without FCM, so it gets a hint for both),
+ *   `- no active Service Worker`, `- storage error`, `- A subscription with a different applicationServerKey
+ *   … already exists`, `InvalidAccessError: … applicationServerKey is not valid`.
  * - Safari: `NotAllowedError: Push notification prompting can only be done from a user gesture.`
  */
 

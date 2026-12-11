@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PushSubscribeError } from '~/lib/push-errors'
 import {
   detectPushSupport,
@@ -60,6 +60,10 @@ describe('subscribeWithRecovery', () => {
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('subscribes directly when nothing fails', async () => {
