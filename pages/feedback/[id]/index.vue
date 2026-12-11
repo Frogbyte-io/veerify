@@ -634,6 +634,13 @@
 <script>
 import { toast } from 'vue-sonner'
 
+/** Whether timestamp `a` is later than `b` (either may be missing). */
+function isNewer(a, b) {
+  const at = a ? Date.parse(a) : NaN
+  const bt = b ? Date.parse(b) : NaN
+  return Number.isFinite(at) && (!Number.isFinite(bt) || at > bt)
+}
+
 export default {
   name: 'FeedbackDetailPage',
 
@@ -646,6 +653,10 @@ export default {
       // Bumped to stop a running watch (unmount, or a new watch); a poll in flight then schedules nothing
       githubPendingRun: 0,
       githubPendingWatching: false,
+      // False before mount and after unmount: responses that arrive then change nothing and start no polling
+      pageActive: false,
+      // Bumped when a full load applies; a GitHub check that started before it is older and is dropped
+      itemLoadGeneration: 0,
       item: null,
       comments: [],
       categories: [],
@@ -757,10 +768,12 @@ export default {
     useHead({ title: () => this.item?.title || 'Feedback' })
   },
   async mounted() {
+    this.pageActive = true
     await this.loadFeedback()
   },
 
   beforeUnmount() {
+    this.pageActive = false
     if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
     this.githubPendingRun++
   },
@@ -784,6 +797,7 @@ export default {
       this.isFilingGithub = true
       try {
         const response = await $fetch(`/api/feedback/${this.item.id}/github-issue`, { method: 'POST', body: {} })
+        if (!this.pageActive) return
         this.item = { ...this.item, githubPending: { error: null } }
         toast.success(
           response?.data?.kind === 'task'
@@ -800,6 +814,7 @@ export default {
 
     /** Checks every 5 s, for up to a minute, while the post's GitHub issue is on its way. */
     watchGithubPending() {
+      if (!this.pageActive) return
       if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
       this.githubPendingTimer = null
       const run = ++this.githubPendingRun
@@ -822,12 +837,22 @@ export default {
       check()
     },
 
-    /** Updates only the post's GitHub issue state; a failed check leaves the page as it is. */
+    /**
+     * Updates the post's GitHub issue state, plus its status when the server's copy is newer (the worker moves an open
+     * post to In Progress as it links the issue). A failed check, or one a full load overtook, changes nothing.
+     */
     async refreshGithubState() {
+      const generation = this.itemLoadGeneration
       const response = await $fetch(`/api/feedback/${this.feedbackId}`).catch(() => null)
       const fresh = response?.data
+      if (!this.pageActive || generation !== this.itemLoadGeneration) return
       if (!fresh || !this.item || fresh.id !== this.item.id) return
-      this.item = { ...this.item, githubIssue: fresh.githubIssue ?? null, githubPending: fresh.githubPending ?? null }
+      const next = { ...this.item, githubIssue: fresh.githubIssue ?? null, githubPending: fresh.githubPending ?? null }
+      if (!this.isUpdatingStatus && isNewer(fresh.updatedAt, this.item.updatedAt)) {
+        next.status = fresh.status
+        next.updatedAt = fresh.updatedAt
+      }
+      this.item = next
     },
 
     async loadFeedback() {
@@ -836,12 +861,15 @@ export default {
       this.error = null
       try {
         const response = await $fetch(`/api/feedback/${this.feedbackId}`)
+        if (!this.pageActive) return
+        this.itemLoadGeneration++
         this.item = response?.data || null
         if (!this.item) {
           this.error = 'Feedback not found'
           return
         }
         await Promise.all([this.loadComments(), this.loadProjectControls(), this.loadGithubApp()])
+        if (!this.pageActive) return
         // Opened (or reloaded) while its GitHub issue is still being created: follow it until it lands
         if (this.item.githubPending && !this.item.githubPending.error && !this.githubPendingWatching) {
           this.watchGithubPending()
