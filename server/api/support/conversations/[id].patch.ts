@@ -48,7 +48,7 @@
  *               deleted: { type: boolean, description: Move to Trash (true) or restore (false) }
  *     responses:
  *       200: { description: Conversation updated }
- *       400: { description: assigneeUserId does not belong to this project }
+ *       400: { description: "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days" }
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }
  *       409: { description: snoozedUntil without status on a conversation that is no longer snoozed }

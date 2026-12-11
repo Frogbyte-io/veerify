@@ -16225,7 +16225,7 @@ export const openapiPaths = {
           "description": "Conversation updated"
         },
         "400": {
-          "description": "assigneeUserId does not belong to this project"
+          "description": "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days"
         },
         "403": {
           "description": "Not a member of this inbox or a project admin"
