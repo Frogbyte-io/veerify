@@ -46,6 +46,49 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/avatars/critter/{finish}/{seed}.svg": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Critter avatar image",
+      "description": "The critter drawn from a seed, as a 256×256 SVG clipped to a circle. The same seed and finish always give the same image, so responses are cached for a year. This is the `user.image` of everyone without a photo.\n",
+      "operationId": "getCritterAvatar",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "finish",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "flat",
+              "clay",
+              "vinyl"
+            ]
+          }
+        },
+        {
+          "in": "path",
+          "name": "seed",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{4,24}$"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The avatar (image/svg+xml)"
+        },
+        "404": {
+          "description": "Unknown finish or invalid seed"
+        }
+      }
+    }
+  },
   "/api/changelog/combined": {
     "get": {
       "tags": [
@@ -22562,7 +22605,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost, autoImport, visibility, contentShared, syncDirection, defaultType, defaultPriority })"
+          "description": "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost, autoImport, autoImportScope, visibility, contentShared, syncDirection, defaultType, defaultPriority })"
         },
         "401": {
           "description": "Not authenticated"
@@ -22583,7 +22626,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Connect a GitHub repository to the project",
-      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project and assigned to someone who can open it become tasks by themselves. A private or internal repository syncs only with `confirmPrivate: true`, the admin's confirmation that its issue titles, bodies and comments become visible to everyone who can open the project; without it the repository connects but nothing of it syncs until confirmed (PATCH). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project become tasks by themselves; `autoImportScope` says which: `assigned` (the default: assigned to someone who can open the project) or `all` (every open issue, also unassigned ones). A private or internal repository syncs only with `confirmPrivate: true`, the admin's confirmation that its issue titles, bodies and comments become visible to everyone who can open the project; without it the repository connects but nothing of it syncs until confirmed (PATCH). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "connectTaskGithubRepository",
       "security": [
         {
@@ -22619,7 +22662,15 @@ export const openapiPaths = {
                 },
                 "autoImport": {
                   "type": "boolean",
-                  "description": "Import routed issues assigned to project members automatically"
+                  "description": "Import routed issues automatically"
+                },
+                "autoImportScope": {
+                  "type": "string",
+                  "enum": [
+                    "assigned",
+                    "all"
+                  ],
+                  "description": "Which open issues auto-import takes (default assigned)"
                 },
                 "confirmPrivate": {
                   "type": "boolean",
@@ -22718,7 +22769,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a GitHub repository connection",
-      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. `syncDirection` is `both` (two-way) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository). `defaultType` and `defaultPriority` are what imported issues without a `type:*` / `priority:*` label get. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed issues on or off (`autoImport`). `autoImportScope` picks which open issues it takes: `assigned` (to someone who can open the project) or `all` (also unassigned ones). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. `syncDirection` is `both` (two-way) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository). `defaultType` and `defaultPriority` are what imported issues without a `type:*` / `priority:*` label get. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskGithubConnection",
       "security": [
         {
@@ -22766,6 +22817,13 @@ export const openapiPaths = {
                 },
                 "autoImport": {
                   "type": "boolean"
+                },
+                "autoImportScope": {
+                  "type": "string",
+                  "enum": [
+                    "assigned",
+                    "all"
+                  ]
                 },
                 "confirmPrivate": {
                   "type": "boolean",
@@ -24597,6 +24655,211 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Key not found, not yours, or already revoked"
+        }
+      }
+    }
+  },
+  "/api/user/avatar": {
+    "delete": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Remove my photo",
+      "description": "Removes the caller's photo and goes back to their default critter. An uploaded avatar is deleted; an image from GitHub sign-in is only unlinked. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "removeUserAvatar",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ user: { id, name, email, image } }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Set my avatar",
+      "description": "Makes an upload from POST /api/user/avatar/presign the caller's avatar, cropped to a 256×256 square. A previous uploaded avatar is deleted; an image from GitHub sign-in is only replaced. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setUserAvatar",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "uploadId"
+              ],
+              "properties": {
+                "uploadId": {
+                  "type": "string",
+                  "maxLength": 3000,
+                  "description": "uploadId from the presign endpoint"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ user: { id, name, email, image } }"
+        },
+        "400": {
+          "description": "Invalid, expired or foreign upload, or not an image"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/user/avatar/critter": {
+    "put": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Use a critter as my avatar",
+      "description": "Makes the critter drawn from `seed` in `finish` the caller's avatar (Settings → Profile → Pick a critter). A previous uploaded photo is deleted; an image from GitHub sign-in is only replaced. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setUserCritterAvatar",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "seed"
+              ],
+              "properties": {
+                "seed": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]{4,24}$",
+                  "description": "Any 4 to 24 lowercase letters and digits"
+                },
+                "finish": {
+                  "type": "string",
+                  "enum": [
+                    "flat",
+                    "clay",
+                    "vinyl"
+                  ],
+                  "default": "flat"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ user: { id, name, email, image } }"
+        },
+        "400": {
+          "description": "Invalid seed or finish"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/user/avatar/presign": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Presign my avatar upload",
+      "description": "Creates a short-lived upload target for the caller's avatar (JPEG, PNG or WebP, at most 2 MB). Upload the file to `uploadUrl` with the returned method and headers, then pass `uploadId` to PUT /api/user/avatar. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "presignUserAvatar",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "filename",
+                "contentType",
+                "sizeBytes"
+              ],
+              "properties": {
+                "filename": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "contentType": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "image/jpeg, image/png or image/webp"
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "At most 2 MB"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ uploadId, uploadUrl, method, headers, expiresAt }"
+        },
+        "400": {
+          "description": "Validation failed or unsupported image type or size"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }

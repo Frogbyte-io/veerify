@@ -53,6 +53,7 @@ import { DONE, deferFor, GITHUB_TITLE_MAX, OneWayError, PAUSED_RETRY_MS, type Op
 export type FeedbackGithubMode = 'off' | 'task_and_issue' | 'issue_only'
 export const FEEDBACK_GITHUB_MODES = ['off', 'task_and_issue', 'issue_only'] as const
 
+type Db = typeof db
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 const logger = createLogger('github')
@@ -859,13 +860,13 @@ function chunksOf(ids: string[]): string[][] {
   return chunks
 }
 
-async function pendingOfChunk(feedbackIds: string[], pending: Map<string, string | null>) {
-  const direct = await db
+async function pendingOfChunk(feedbackIds: string[], pending: Map<string, string | null>, exec: Db | Tx = db) {
+  const direct = await exec
     .select({ feedbackId: feedbackGithubIssue.feedbackId, error: feedbackGithubIssue.syncError })
     .from(feedbackGithubIssue)
     .where(and(inArray(feedbackGithubIssue.feedbackId, feedbackIds), eq(feedbackGithubIssue.state, 'pending_create')))
   for (const row of direct) pending.set(row.feedbackId, row.error)
-  const viaTasks = await db
+  const viaTasks = await exec
     .select({ feedbackId: taskFeedbackLink.feedbackId, error: taskGithubIssue.syncError })
     .from(taskFeedbackLink)
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
@@ -889,10 +890,33 @@ export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map
   return found
 }
 
-async function issuesOfChunk(feedbackIds: string[], found: Map<string, FeedbackGithubIssueRef>) {
+/**
+ * A post's shown issue and its pending creation, read in one snapshot: the issue's creation commits both at once
+ * (pending → linked), so separate reads could see neither and a page polling for it would stop without the link.
+ */
+export async function githubStateOfFeedback(feedbackIds: string[]): Promise<{
+  issues: Map<string, FeedbackGithubIssueRef>
+  pending: Map<string, string | null>
+}> {
+  const issues = new Map<string, FeedbackGithubIssueRef>()
+  const pending = new Map<string, string | null>()
+  if (!feedbackIds.length) return { issues, pending }
+  await db.transaction(
+    async (tx) => {
+      for (const chunk of chunksOf(feedbackIds)) {
+        await issuesOfChunk(chunk, issues, tx)
+        await pendingOfChunk(chunk, pending, tx)
+      }
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  )
+  return { issues, pending }
+}
+
+async function issuesOfChunk(feedbackIds: string[], found: Map<string, FeedbackGithubIssueRef>, exec: Db | Tx = db) {
   const webUrl = readGithubAppConfig()?.webUrl ?? 'https://github.com'
   const url = (repo: string, number: number) => `${webUrl}/${repo}/issues/${number}`
-  const direct = await db
+  const direct = await exec
     .select()
     .from(feedbackGithubIssue)
     .where(and(inArray(feedbackGithubIssue.feedbackId, feedbackIds), eq(feedbackGithubIssue.state, 'linked')))
@@ -904,7 +928,7 @@ async function issuesOfChunk(feedbackIds: string[], found: Map<string, FeedbackG
       issueState: row.issueOpen ? 'open' : 'closed',
     })
   }
-  const viaTasks = await db
+  const viaTasks = await exec
     .select({
       feedbackId: taskFeedbackLink.feedbackId,
       repoFullName: taskGithubIssue.repoFullName,

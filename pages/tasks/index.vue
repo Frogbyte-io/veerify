@@ -548,7 +548,14 @@ import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
 import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
-import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
+import {
+  groupTasksForView,
+  listQueryKey,
+  projectFilterLabel,
+  taskListQuery,
+  taskLoadMinimum,
+  TASK_PAGE_SIZE,
+} from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
@@ -1121,9 +1128,18 @@ export default {
       this.error = null
       this.moreError = null
       try {
-        const response = await $fetch('/api/tasks/list', { query: this.listQuery(0), onResponse: noteServerClock })
+        // Board and People read the whole list: their columns count what is loaded.
+        const data = await rereadTaskPages(
+          (offset, limit) =>
+            $fetch('/api/tasks/list', {
+              query: this.listQuery(offset, limit),
+              ...(offset === 0 ? { onResponse: noteServerClock } : {}),
+            }).then((r) => r.data),
+          0,
+          taskLoadMinimum(this.state.layout)
+        )
         if (request !== this.request) return
-        this.apply(response.data)
+        this.apply(data)
         this.refreshError = null
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Could not load tasks')
@@ -1176,7 +1192,7 @@ export default {
         const data = await rereadTaskPages(
           (offset, limit) => $fetch('/api/tasks/list', { query: this.listQuery(offset, limit) }).then((r) => r.data),
           this.tasks.length,
-          TASK_PAGE_SIZE
+          taskLoadMinimum(this.state.layout)
         )
         if (request !== this.request) return
         if (this.taskWritesInFlight) {

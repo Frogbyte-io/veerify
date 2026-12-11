@@ -282,6 +282,12 @@ line 2`)
       expect(html).not.toContain('javascript:')
     })
 
+    it('keeps single line breaks only when asked', () => {
+      expect(renderMarkdown('line one\nline two')).not.toContain('<br')
+      expect(renderMarkdown('line one\nline two', { breaks: true })).toContain('line one<br />line two')
+      expect(renderMarkdown('- a\n- b', { breaks: true })).toContain('<li>a</li>')
+    })
+
     it('blocks base tag', () => {
       const html = renderMarkdown('<base href="https://evil.com">')
       expect(html).not.toContain('<base>')

@@ -1,5 +1,5 @@
 {
-  "id": "7f32db9e-bc7e-41f8-9b21-504bd81cba40",
+  "id": "393e335a-ebd4-4160-b9fe-bf2fc7ff9749",
   "prevId": "9bb34d4f-67b5-40fc-a622-d92d16e7bf08",
   "version": "7",
   "dialect": "postgresql",
@@ -10267,12 +10267,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "undo_state": {
-          "name": "undo_state",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_error": {
           "name": "last_error",
           "type": "text",
@@ -20141,6 +20135,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "auto_import_scope": {
+          "name": "auto_import_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'assigned'"
+        },
         "repo_visibility": {
           "name": "repo_visibility",
           "type": "text",
@@ -20350,6 +20351,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "github_repo_connection_auto_import_scope_check": {
+          "name": "github_repo_connection_auto_import_scope_check",
+          "value": "\"github_repo_connection\".\"auto_import_scope\" in ('assigned','all')"
+        },
         "github_repo_connection_direction_check": {
           "name": "github_repo_connection_direction_check",
           "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"
