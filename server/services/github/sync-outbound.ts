@@ -786,11 +786,21 @@ async function writeIssueFields(
   const sent = new Set<string>()
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     let latest = issue
+    // A label field counts as sent once GitHub's label set holds its value, even if a later label write stops.
+    const markLabelsAtTarget = () => {
+      const names = labelNames(latest)
+      for (const prefix of ['type', 'priority'] as const) {
+        if (!pushed.includes(prefix) || sent.has(prefix)) continue
+        const left = labelChanges(names, prefix, push[prefix]!)
+        if (!left.add.length && !left.remove.length) sent.add(prefix)
+      }
+    }
     // The new label first, then the old ones: a failure in between leaves both, never neither (which would read as a
     // change on GitHub). The label set GitHub answers is the one written back.
     if (labelOps.add.length) {
       const labels = await addLabels(ctx, link.repoId, link.issueNumber!, labelOps.add)
       if (Array.isArray(labels)) latest = { ...latest, labels }
+      markLabelsAtTarget()
     }
     for (const name of labelOps.remove) {
       try {
@@ -799,7 +809,13 @@ async function writeIssueFields(
       } catch (error) {
         // Removed meanwhile; a person's token may only not see it.
         if (!goneForInstallation(error, as)) throw error
+        // Not on the issue any more: the label set written back must not keep it either.
+        latest = {
+          ...latest,
+          labels: (latest.labels ?? []).filter((label) => labelNames({ labels: [label] })[0] !== name),
+        }
       }
+      markLabelsAtTarget()
     }
     for (const prefix of ['type', 'priority'] as const) if (pushed.includes(prefix)) sent.add(prefix)
     if (addLogins.length) latest = await addAssignees(ctx, link.repoId, link.issueNumber!, addLogins)
