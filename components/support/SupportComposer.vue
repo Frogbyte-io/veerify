@@ -766,7 +766,8 @@ export default {
         this.clearDraft(submitConversationId, submitMode)
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         this.clearAttachmentTimers()
-        this.draft = ''
+        // The composer stays mounted after a send: open the draft that is left (a reply draft after sending a note).
+        this.restoreDraftForConversation()
         this.attachments = []
         this.$emit('posted', {
           resolved: resolve,
