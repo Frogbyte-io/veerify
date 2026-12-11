@@ -43,11 +43,7 @@ import { conversation } from '~/server/database/schema/support'
 import { requirePublicFeedback } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
 import { renderMarkdown } from '~/server/utils/markdown'
-import {
-  githubIssuesOfFeedback,
-  pendingGithubIssuesOfFeedback,
-  type FeedbackGithubIssueRef,
-} from '~/server/services/github/feedback-issues'
+import { githubStateOfFeedback, type FeedbackGithubIssueRef } from '~/server/services/github/feedback-issues'
 
 export default defineEventHandler(async (event) => {
   const session = await optionalAuth(event)
@@ -199,10 +195,7 @@ export default defineEventHandler(async (event) => {
     | null = null
   let githubPending: { error: string | null } | null = null
   if (isTeamMember) {
-    const [appIssues, appPending] = await Promise.all([
-      githubIssuesOfFeedback([item.feedback.id]),
-      pendingGithubIssuesOfFeedback([item.feedback.id]),
-    ])
+    const { issues: appIssues, pending: appPending } = await githubStateOfFeedback([item.feedback.id])
     githubIssue = appIssues.get(item.feedback.id) ?? null
     if (appPending.has(item.feedback.id)) githubPending = { error: appPending.get(item.feedback.id) ?? null }
   }
