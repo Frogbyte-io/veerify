@@ -11,6 +11,7 @@ import {
   evaluateDomainRdap,
   evaluateHeartbeat,
   evaluateHttpResponse,
+  heartbeatResumedAt,
   evaluateMailDelivery,
   evaluateStatuspage,
   statuspageJsonUrl,
@@ -85,6 +86,7 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
             createdAt: monitor.createdAt,
             intervalSeconds: monitor.intervalSeconds,
             graceSeconds: config.graceSeconds,
+            resumedAt: heartbeatResumedAt(monitor, now),
           },
           now
         )

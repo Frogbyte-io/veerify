@@ -7,6 +7,8 @@ import {
   evaluateMailDelivery,
   evaluateStatuspage,
   formatDuration,
+  heartbeatResumedAt,
+  RUNNER_GAP_MS,
   statuspageJsonUrl,
 } from '~/server/services/status/evaluate'
 
@@ -170,6 +172,41 @@ describe('evaluateHeartbeat', () => {
     expect(
       evaluateHeartbeat({ lastHeartbeatAt: null, createdAt, intervalSeconds: 3600, graceSeconds: 0 }, now).ok
     ).toBe(false)
+  })
+})
+
+describe('heartbeats across a Veerify outage', () => {
+  const createdAt = new Date(now.getTime() - 3 * DAY)
+  const base = { createdAt, intervalSeconds: 300, graceSeconds: 60 }
+  const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000)
+
+  it('does not count a ping that fell due while Veerify was down', () => {
+    // Last ping 17 min ago, due 11 min ago; Veerify came back just now.
+    const result = evaluateHeartbeat({ ...base, lastHeartbeatAt: minutesAgo(17), resumedAt: now }, now)
+    expect(result).toMatchObject({ ok: false, inconclusive: true })
+    expect(result.message).toContain('Veerify was unavailable until')
+  })
+
+  it('counts it once the job had a full interval after Veerify came back', () => {
+    const resumedAt = minutesAgo(7)
+    const result = evaluateHeartbeat({ ...base, lastHeartbeatAt: minutesAgo(24), resumedAt }, now)
+    expect(result.ok).toBe(false)
+    expect(result.inconclusive).toBeUndefined()
+  })
+
+  it('counts a ping that fell due after Veerify came back', () => {
+    const result = evaluateHeartbeat({ ...base, lastHeartbeatAt: minutesAgo(8), resumedAt: minutesAgo(5) }, now)
+    expect(result.ok).toBe(false)
+    expect(result.inconclusive).toBeUndefined()
+  })
+
+  it('detects a gap in checking from the last check time', () => {
+    const stored = minutesAgo(60)
+    expect(heartbeatResumedAt({ lastCheckedAt: minutesAgo(1), heartbeatResumedAt: stored }, now)).toBe(stored)
+    expect(heartbeatResumedAt({ lastCheckedAt: minutesAgo(1), heartbeatResumedAt: null }, now)).toBeNull()
+    expect(heartbeatResumedAt({ lastCheckedAt: null, heartbeatResumedAt: null }, now)).toBeNull()
+    const afterGap = new Date(now.getTime() - RUNNER_GAP_MS - 1000)
+    expect(heartbeatResumedAt({ lastCheckedAt: afterGap, heartbeatResumedAt: stored }, now)).toBe(now)
   })
 })
 
