@@ -2,7 +2,7 @@
 
 Veerify talks to GitHub through one GitHub App. A workspace admin installs it on a GitHub account or organization from
 **Workspace settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
-issues (Stage 07). "Sign in with GitHub" and Settings → Security → Connected accounts run on this App too.
+issues (Stage 07). "Sign in with GitHub" and Settings → Integrations → Connected accounts run on this App too.
 
 Plan and decisions: `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`. Code: `server/services/github/`.
 
@@ -84,7 +84,7 @@ goes through (the install flow expires after 15 minutes).
 
 ## Sign in with GitHub
 
-The login and signup pages and **Settings → Security → Connected accounts** use the App's OAuth client (better-auth's
+The login and signup pages and **Settings → Integrations → Connected accounts** use the App's OAuth client (better-auth's
 GitHub provider, callback `/api/auth/callback/github`). Without a valid App config the GitHub button stays, disabled,
 with "GitHub sign-in isn't available on this server".
 
@@ -95,7 +95,16 @@ with "GitHub sign-in isn't available on this server".
   stored in plaintext before are encrypted by a background job each server start launches (it does not hold up
   startup, so they can stay plaintext for a short while after the server is ready; idempotent; logs counts only).
 - A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
-  themselves in Settings → Security. One GitHub account belongs to one Veerify user (unique index).
+  themselves in Settings → Integrations. One GitHub account belongs to one Veerify user (unique index).
+- better-auth never removes someone's last way to sign in. Someone who signed up with GitHub adds a password first:
+  Settings → Integrations (or Security) emails a link to `/reset-password`, which creates the password login. Then
+  Disconnect works.
+- Moving a GitHub account to another Veerify user (`server/services/auth/github-move.ts`): Connect GitHub on the target
+  fails with `account_already_linked_to_different_user`, and Settings offers **Move GitHub to this account**. That
+  records a request for this browser session (`POST /api/user/github-move`, 10 minutes, one use, in `verification`) and
+  runs Connect GitHub again. When better-auth's callback refuses the link, `handleAuthRequest` (`lib/auth.ts`) checks
+  the GitHub id that callback verified on github.com and the session's request, then moves the account row and emails
+  the previous user, who can still sign in by email link or password reset. Without both, nothing moves.
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
 

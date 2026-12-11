@@ -15,6 +15,11 @@ import {
   rememberGithubProfile,
 } from '../server/services/auth/github-identity'
 import {
+  handleGithubMoveCallback,
+  noteVerifiedGithubProfile,
+  runInGithubCallbackScope,
+} from '../server/services/auth/github-move'
+import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
   sendOrganizationInvitationEmail,
@@ -224,7 +229,8 @@ export const auth = betterAuth({
       enabled: true,
       // Never link a GitHub identity to an existing user because the emails match (an account pre-registered under
       // someone's email would otherwise receive their GitHub sign-in). Linking only happens explicitly, by the
-      // signed-in user, from Settings → Security (better-auth `linkSocial`).
+      // signed-in user, from Settings → Integrations (better-auth `linkSocial`). A GitHub account that belongs to
+      // another user moves only after a fresh GitHub callback (server/services/auth/github-move.ts).
       disableImplicitLinking: true,
       // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
       // differ from the Veerify email.
@@ -275,6 +281,7 @@ export const auth = betterAuth({
           // login for the account hooks of that callback, which have no profile.
           mapProfileToUser: (profile) => {
             rememberGithubProfile(profile)
+            noteVerifiedGithubProfile(profile)
             return { githubId: String(profile.id), githubLogin: profile.login }
           },
         },
@@ -339,3 +346,15 @@ export const auth = betterAuth({
     ...(process.env.NODE_ENV !== 'production' ? [testUtils()] : []),
   ],
 })
+
+/**
+ * Every HTTP request to better-auth goes through here (`server/api/auth/[...all].ts`). It gives the request a scope in
+ * which the GitHub provider notes the GitHub id it verified, so a refused Connect GitHub can become a requested move
+ * of that GitHub account to the signed-in user (`server/services/auth/github-move.ts`).
+ */
+export function handleAuthRequest(request: Request): Promise<Response> {
+  return runInGithubCallbackScope(async () => {
+    const response = await auth.handler(request)
+    return handleGithubMoveCallback(request, response, (headers) => auth.api.getSession({ headers }))
+  })
+}

@@ -176,6 +176,47 @@ ${settingsUrl}
   return { subject, html, text }
 }
 
+interface GithubSignInMovedOptions {
+  name: string
+  githubLogin: string | null
+  movedAt: Date
+  signInUrl: string
+}
+
+/** To the Veerify account that just lost its GitHub sign-in to another Veerify account (`github-move.ts`). */
+export function getGithubSignInMovedTemplate({ name, githubLogin, movedAt, signInUrl }: GithubSignInMovedOptions) {
+  const subject = 'GitHub sign-in moved to another Veerify account'
+  const when = movedAt.toUTCString()
+  const which = githubLogin ? `The GitHub account ${githubLogin}` : 'Your GitHub account'
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+      <h1 style="color: #333;">GitHub sign-in moved</h1>
+      <p>Hi ${escapeHtml(name)},</p>
+      <p>${escapeHtml(which)} was moved to another Veerify account (${escapeHtml(when)}). Someone signed in to GitHub
+      as that account confirmed the move. Signing in with GitHub no longer opens this account.</p>
+      <p>You can still sign in to this account with an email link or a password sent to this address.</p>
+      <p><strong>If this wasn't you, secure your GitHub account first, then contact your workspace admin.</strong></p>
+      <p><a href="${escapeHtml(signInUrl)}" style="color: #2563eb;">Sign in to Veerify</a></p>
+    </div>
+  `
+
+  const text = `GitHub sign-in moved
+
+Hi ${name},
+
+${which} was moved to another Veerify account (${when}). Someone signed in to GitHub as that account confirmed the move. Signing in with GitHub no longer opens this account.
+
+You can still sign in to this account with an email link or a password sent to this address.
+
+If this wasn't you, secure your GitHub account first, then contact your workspace admin.
+
+Sign in: ${signInUrl}
+`
+
+  return { subject, html, text }
+}
+
 export function getEmailVerificationTemplate({ name, verificationUrl }: EmailVerificationOptions) {
   const subject = 'Verify your email address'
 

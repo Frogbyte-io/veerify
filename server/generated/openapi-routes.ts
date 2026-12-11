@@ -24735,6 +24735,38 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/user/github-move": {
+    "post": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Ask to move a GitHub sign-in to this account",
+      "description": "Starts moving a GitHub account that signs in to another Veerify user to the caller. Nothing moves yet: the caller then connects GitHub (better-auth `link-social`) within 10 minutes, in the same browser session, and the GitHub callback moves the account if it belongs to another user. The other user is told by email. Browser session only (403 for personal API keys).\n",
+      "operationId": "startGithubMove",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Move requested; `data.expiresAt` is when the request lapses"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API key, or a cross-site request"
+        },
+        "409": {
+          "description": "This account already has a GitHub account connected"
+        },
+        "503": {
+          "description": "GitHub sign-in is not set up on this server"
+        }
+      }
+    }
+  },
   "/api/user/navigation": {
     "get": {
       "tags": [
