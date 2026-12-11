@@ -119,6 +119,10 @@ The latter is an alternative scheduler, not needed for this initial single-proce
    as a one-off release operation with database access, and require success before starting traffic.
    This runs Drizzle migrations and the idempotent domain backfill. Do not run seed/reset commands.
    Test the actual Coolify release-hook/container mechanism before relying on it.
+   Production (2026-12-11) builds the repository `Dockerfile` from `main` (Coolify source: public
+   GitHub, `/Dockerfile`) with runtime `MIGRATE_ON_START=true`, so each start migrates before the
+   server listens, and build-only `SMTP_AUTH_PLACEHOLDERS=true` for the Mail placeholders below. Its
+   earlier inline Dockerfile drifted from the repository and crash-looped a release.
 6. **Storage privacy:** the existing Compose bootstrap grants public access to the whole MinIO
    bucket. Do not copy that policy. All `support/` objects (attachments/raw inbound payloads) must
    be private, including when the object key is known. Public branding objects need narrowly scoped

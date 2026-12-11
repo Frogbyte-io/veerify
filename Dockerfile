@@ -18,7 +18,14 @@ COPY . .
 # Compile only. Database migration remains an explicit runtime operation in
 # docker-entrypoint.sh; no image-build or install hook mutates a database.
 # The default heap is no longer enough for the client and server bundles.
-RUN NODE_OPTIONS=--max-old-space-size=6144 yarn build
+# SMTP_AUTH_PLACEHOLDERS=true builds Nodemailer's `auth` keys with placeholder values, so
+# NUXT_NODEMAILER_AUTH_USER / _PASS can set the real login at runtime without baking secrets into the
+# image (docs/plans/2026-09-21-coolify-deployment.md, Mail). Production on Coolify sets it.
+ARG SMTP_AUTH_PLACEHOLDERS=
+RUN if [ "$SMTP_AUTH_PLACEHOLDERS" = "true" ]; then \
+      export SMTP_USER=runtime-config-placeholder SMTP_PASS=runtime-config-placeholder; \
+    fi; \
+    NODE_OPTIONS=--max-old-space-size=6144 yarn build
 
 # ---- runtime -----------------------------------------------------------------
 FROM node:22-alpine AS runtime
