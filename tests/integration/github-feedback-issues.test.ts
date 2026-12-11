@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { db } from '../../server/database/drizzle'
 import { account, user } from '../../server/database/schema/auth'
-import { feedback, project } from '../../server/database/schema/feedback'
+import { feedback, product, project } from '../../server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -872,6 +872,46 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       const view = await feedbackGithubView({ id: fx.proj.id, settings: { tasksEnabled: true } }, false)
       expect(view).toMatchObject({ mode: 'off', hasIssues: true })
       expect((await feedbackGithubView({ id: randomUUID(), settings: {} }, false)).hasIssues).toBe(false)
+    })
+
+    it('a broken "issue only" link alone does not count as an issue', async () => {
+      const projectId = randomUUID()
+      const productId = randomUUID()
+      await db.insert(project).values({
+        id: projectId,
+        organizationId: fx.orgId,
+        name: 'Broken only',
+        slug: `broken-only-${projectId.slice(0, 8)}`,
+      })
+      try {
+        await db.insert(product).values({ id: productId, projectId, name: 'Main', slug: 'main' })
+        const feedbackId = randomUUID()
+        await db.insert(feedback).values({
+          id: feedbackId,
+          projectId,
+          productId,
+          title: 'Broken link only',
+          status: 'open',
+          voteCount: 0,
+          commentCount: 0,
+        })
+        const linkId = randomUUID()
+        await db.insert(feedbackGithubIssue).values({
+          id: linkId,
+          feedbackId,
+          repoId,
+          repoFullName: 'acme/web',
+          issueNumber: 999_001,
+          issueNodeId: `I_broken_${linkId}`,
+          state: 'broken',
+        })
+        const view = () => feedbackGithubView({ id: projectId, settings: {} }, false)
+        expect((await view()).hasIssues).toBe(false)
+        await db.update(feedbackGithubIssue).set({ state: 'linked' }).where(eq(feedbackGithubIssue.id, linkId))
+        expect((await view()).hasIssues).toBe(true)
+      } finally {
+        await db.delete(project).where(eq(project.id, projectId))
+      }
     })
   })
 

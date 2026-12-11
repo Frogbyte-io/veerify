@@ -125,13 +125,16 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
   hasIssues: boolean
 }
 
-/** Whether any post of the project has a GitHub issue on the App: its own ("issue only") or a linked task's. */
+/**
+ * Whether any post of the project shows a GitHub issue on the App, as the list and CSV do: its own ("issue only")
+ * link while linked or being created (a broken one shows nothing), or a linked task's issue in any state.
+ */
 async function projectHasGithubIssues(projectId: string): Promise<boolean> {
   const [direct] = await db
     .select({ id: feedbackGithubIssue.id })
     .from(feedbackGithubIssue)
     .innerJoin(feedback, eq(feedback.id, feedbackGithubIssue.feedbackId))
-    .where(eq(feedback.projectId, projectId))
+    .where(and(eq(feedback.projectId, projectId), inArray(feedbackGithubIssue.state, ['linked', 'pending_create'])))
     .limit(1)
   if (direct) return true
   const [viaTask] = await db
