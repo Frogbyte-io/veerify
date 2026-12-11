@@ -442,7 +442,7 @@
           aria-label="Resize the task pane"
           :aria-valuenow="paneWidth"
           :aria-valuemin="paneMinWidth"
-          :aria-valuemax="paneMaxWidth"
+          :aria-valuemax="paneFittedMax"
           tabindex="0"
           title="Drag to resize · double-click to reset"
           class="group/resize absolute -left-3 top-0 bottom-0 z-10 flex w-3 cursor-col-resize touch-none justify-center focus-visible:outline-none"
@@ -810,6 +810,10 @@ export default {
       return this.paneCanDock && !this.panePrefs.hidden
     },
     /** Its drawn width: the chosen one, narrowed so the list keeps its room; during a drag, under the pointer. */
+    /** The widest the pane can be here (the list keeps its minimum). */
+    paneFittedMax() {
+      return fittedPaneWidth(this.paneMaxWidth, this.paneRoom)
+    },
     paneWidth() {
       if (this.paneDrag) {
         const limit = this.paneRoom > 0 ? Math.max(PANE_MIN_WIDTH, this.paneRoom - PANE_LIST_MIN_WIDTH) : PANE_MAX_WIDTH

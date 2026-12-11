@@ -467,6 +467,9 @@ export default {
     onRowDoubleClick(event) {
       if (this.selectMode) return
       if (event.target?.closest?.('button, input, select, textarea, [role="checkbox"]')) return
+      // Links other than the title (GitHub) keep their own behaviour.
+      const link = event.target?.closest?.('a')
+      if (link && link.dataset?.rowTitle !== 'true') return
       // The double-click's text selection is not what the person wanted.
       window.getSelection?.()?.removeAllRanges?.()
       this.$emit('open-full', this.task)

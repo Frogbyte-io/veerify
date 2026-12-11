@@ -332,6 +332,7 @@ export async function pullRequestsOfTasks(
         repoVisibility: githubRepoConnection.repoVisibility,
         contentSharedAt: githubRepoConnection.contentSharedAt,
         organizationId: githubInstallation.organizationId,
+        suspendedAt: githubInstallation.suspendedAt,
       })
       .from(githubRepoConnection)
       .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
@@ -349,6 +350,7 @@ export async function pullRequestsOfTasks(
         item.repoId === row.repoId &&
         item.organizationId === proj.organizationId &&
         !item.accessLostAt &&
+        !item.suspendedAt &&
         connectionSharesContent(item)
     )
     if (!shared) continue

@@ -454,8 +454,8 @@ export default {
       if (value) this.customize = false
     },
     reloadToken() {
-      // Also after an error: a deleted task may be back (Undo).
-      if (this.open && (this.task || this.error)) this.load({ quiet: true })
+      // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
+      if (this.open && this.taskKey) this.load({ quiet: true })
     },
     taskProject() {
       if (this.open) this.load()

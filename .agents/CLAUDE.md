@@ -365,7 +365,8 @@ feedback reaches GitHub only through the App.
   `label` webhook stores renames and drops deleted labels' mappings.
 - Pull requests (#230, `pull-requests.ts`, `task_github_pull_request`): `pull_request` deliveries are matched to tasks
   of projects connected to the repository that may share its content (linked issue closed or referred to in the
-  title / body, or the task key in the title or branch), under the same locks as issue deliveries; the task DTO's
+  title / body, or the task key in the title or branch), under the workspace repository lock, the installation share
+  locks and the repository's connection rows (no issue or task-space locks: only link rows change); the task DTO's
   `pullRequests`. Read-only: never written to GitHub. Needs the App's Pull requests: Read-only permission.
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.

@@ -22,10 +22,15 @@ function readUrl(route) {
 export default {
   name: 'TaskPage',
   data() {
-    return { url: readUrl(this.$route) || { taskKey: '', projectRef: '', from: '' } }
+    return {
+      url: readUrl(this.$route) || { taskKey: '', projectRef: '', from: '' },
+      routeName: this.$route.name,
+    }
   },
   watch: {
     $route(route) {
+      // Only this page's own route: another one with a key (an epic) is where the app is going.
+      if (route.name !== this.routeName) return
       const next = readUrl(route)
       if (next) this.url = next
     },
