@@ -21,6 +21,7 @@ import { evaluateAutomationConditions, type AutomationConversationContext } from
 import { applyConversationStatusTransition } from '~/server/utils/conversation-activity'
 import { postWebhookJson } from '~/server/utils/webhook-url'
 import { helpdeskAppliesTo, helpdeskConversationFilter } from '~/server/utils/conversation-behaviour'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 
 export const DEFAULT_AUTOMATION_CASCADE_DEPTH = 3
 
@@ -122,7 +123,8 @@ async function loadConversationState(
     .where(
       and(
         eq(conversationMessage.conversationId, conversationId),
-        messageId ? eq(conversationMessage.id, messageId) : undefined
+        // The event's own message; otherwise the newest one, never a reply still held for Undo (#38).
+        messageId ? eq(conversationMessage.id, messageId) : notHeldForUndo()
       )
     )
     .orderBy(desc(conversationMessage.createdAt), desc(conversationMessage.id))
