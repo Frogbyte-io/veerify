@@ -1,7 +1,7 @@
 import { enableProjectSupport } from './helpers/support-project'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from './helpers/db'
 import { ensureVerifiedSendingDomain } from './helpers/sending-domains'
 import {
@@ -137,23 +137,25 @@ test('the Undo offer closes before the hold ends, even while hovered', async ({ 
   test.setTimeout(90_000)
   const { conversationId, cleanup } = await openConversation(page, request)
   try {
-    const startedAt = Date.now()
     await sendReply(page, conversationId, 'This one goes out.')
     const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
     await expect(toast).toBeVisible()
     // Sonner pauses a hovered toast; the offer still ends on time.
     await toast.hover()
     await expect(toast).toHaveCount(0, { timeout: 25_000 })
-    expect(Date.now() - startedAt).toBeLessThan(20_000)
+    // Gone while the server still held the reply: no Undo was ever offered after the server would refuse it.
     const [message] = await db
       .select({ id: conversationMessage.id })
       .from(conversationMessage)
       .where(eq(conversationMessage.conversationId, conversationId))
     const [delivery] = await db
-      .select({ id: supportOutboundDelivery.id })
+      .select({
+        releasedAt: supportOutboundDelivery.releasedAt,
+        stillHeld: sql<boolean>`${supportOutboundDelivery.nextAttemptAt} > now()`,
+      })
       .from(supportOutboundDelivery)
       .where(eq(supportOutboundDelivery.messageId, message!.id))
-    expect(delivery).toBeTruthy()
+    expect(delivery).toMatchObject({ releasedAt: null, stillHeld: true })
   } finally {
     await cleanup()
   }
