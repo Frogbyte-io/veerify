@@ -33,7 +33,7 @@ import {
 } from '~/server/database/schema/support'
 import { emailDomain, parseReferences } from '~/server/services/support-channels/types'
 import { buildOutgoingReply } from '~/server/utils/outbound-reply'
-import { runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
+import { notHeldForUndo, runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
 import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { isSenderAllowedForProject } from '~/server/utils/sender-enforcement'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
@@ -148,6 +148,9 @@ async function recordAppMessageActivity(
 export async function createConversationReply(params: CreateConversationReplyParams): Promise<{
   message: typeof conversationMessage.$inferSelect
   resolved: boolean
+  /** A reply held for Undo (#38): when its hold ends (database clock) and how long that was from the commit. */
+  undoUntil?: string
+  undoMs?: number
 }> {
   const { actor, body, existing, sentVia } = params
   const session = { user: actor }
@@ -247,7 +250,9 @@ export async function createConversationReply(params: CreateConversationReplyPar
         and(
           eq(conversationMessage.conversationId, conversationId),
           inArray(conversationMessage.kind, ['incoming', 'outgoing']),
-          isNotNull(conversationMessage.channelMessageId)
+          isNotNull(conversationMessage.channelMessageId),
+          // A reply still held for Undo may never be sent: never quote it or thread on it.
+          notHeldForUndo()
         )
       )
       .orderBy(desc(conversationMessage.createdAt))
@@ -303,7 +308,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
     }
   }
 
-  const created = await commitMessageWithAttachments({
+  const { undo, ...created } = await commitMessageWithAttachments({
     reservation,
     conversationId,
     userId: session.user.id,
@@ -317,7 +322,10 @@ export async function createConversationReply(params: CreateConversationReplyPar
       if (sentVia) await recordAppMessageActivity(tx, conversationId, body.kind, sentVia, actor)
     },
     beforeCommit: params.beforeCommit,
-    holdForUndo: params.holdForUndo && isOutgoing ? { ms: UNDO_SEND_MS, resolve: Boolean(body.resolve) } : undefined,
+    holdForUndo:
+      params.holdForUndo && isOutgoing
+        ? { ms: UNDO_SEND_MS, resolve: Boolean(body.resolve), automation: !params.skipAutomation }
+        : undefined,
     message: {
       id: newMessageId,
       kind: body.kind,
@@ -343,10 +351,15 @@ export async function createConversationReply(params: CreateConversationReplyPar
     conversationId,
     messageId: created.id,
   })
-  if (behaviourSwitch && !body.resolve) await announceConversationUpdated(existing, session.user.id)
-  // A reply held for Undo (#38) runs its `message_created` rules when the outbox releases it
-  // (`runHeldReplyAutomation`), so rules never act on a reply its author takes back.
-  const held = Boolean(params.holdForUndo && isOutgoing && reservation.length === 0)
+  // Off the response path: its rules may call webhooks, and a held reply's Undo window is already running.
+  if (behaviourSwitch && !body.resolve) {
+    void announceConversationUpdated(existing, session.user.id).catch((error) => {
+      logger.error('Announcing the type switch failed', { error: error instanceof Error ? error.message : error })
+    })
+  }
+  // A reply held for Undo (#38) runs its rules and its resolve when the hold is released
+  // (`server/utils/support-reply-hold.ts`), so neither acts on a reply its author takes back.
+  const held = Boolean(undo)
   if (!params.skipAutomation && !held) {
     await triggerAutomationEvent({
       conversationId,
@@ -359,7 +372,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // reply is already sent, so a failure here is logged rather than turned into
   // an error a client would answer by sending the reply again.
   let resolved = false
-  if (isOutgoing && body.resolve) {
+  if (isOutgoing && body.resolve && !held) {
     try {
       const [fresh] = await db.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1)
       if (fresh) {
@@ -389,9 +402,13 @@ export async function createConversationReply(params: CreateConversationReplyPar
         })
       })
     // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
-    if (held) setTimeout(runWorker, UNDO_SEND_MS + 1000).unref?.()
+    if (undo) setTimeout(runWorker, undo.undoMs + 1000).unref?.()
     else runWorker()
   }
 
-  return { message: created, resolved }
+  return {
+    message: created,
+    resolved,
+    ...(undo ? { undoUntil: undo.undoUntil.toISOString(), undoMs: undo.undoMs } : {}),
+  }
 }

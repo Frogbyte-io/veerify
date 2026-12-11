@@ -5,11 +5,11 @@
  *     tags: [Support]
  *     summary: Undo a reply that is still waiting to be sent
  *     description: >
- *       A reply sent from the Inbox waits 20 seconds before it goes out. Within that time its author can take it back:
- *       the message is removed, and what it changed on the conversation (first reply time, next-reply deadline, a
- *       resolve sent with it) goes back to how it was. A reply with a later reply after it cannot be undone. Answers the reply's text so it can be edited again. Replies
- *       with attachments, and replies sent with a personal API key, are sent at once and cannot be undone. Requires a
- *       session cookie or a personal API key.
+ *       A reply sent from the Inbox waits 20 seconds before it goes out (`undoUntil` on the reply). Until then it
+ *       changes nothing else on the conversation, and its author can take it back: the message is removed and its
+ *       text is answered so it can be edited again. Its reply times, auto-claim, rules and a resolve sent with it
+ *       apply only when the hold ends. Replies with attachments, and replies sent with a personal API key, are sent
+ *       at once and cannot be undone. Requires a session cookie or a personal API key.
  *     operationId: undoSupportReply
  *     security:
  *       - cookieAuth: []
@@ -26,9 +26,9 @@
  *     responses:
  *       200: { description: "`{ body }`: the reply's text" }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this conversation, or not your reply }
+ *       403: { description: "No access to this conversation, or not your reply" }
  *       404: { description: Conversation or message not found }
- *       409: { description: "Already sent (`ALREADY_SENT`), or a later reply was sent after it (`LATER_REPLY`)" }
+ *       409: { description: "Already sent or released (`ALREADY_SENT`)" }
  */
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { createSuccessResponse } from '~/server/utils/response'

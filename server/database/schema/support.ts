@@ -846,17 +846,13 @@ export const supportEmailEvent = pgTable(
 )
 
 /**
- * What an agent reply changed on its conversation, as it was just before the reply (#38). ISO strings or null.
- * `resolve` is whether the reply was sent with "send and resolve"; `resolvedAt` keeps the resolution time of a
- * conversation that was already closed.
+ * An agent reply held for Undo (#38). While held, the reply changes nothing else on its conversation; what it would
+ * change is applied when the hold is released (`server/utils/support-reply-hold.ts`): the reply times and deadline,
+ * the auto-claim, then (as follow-ups) its `message_created` rules (`automation`) and "send and resolve" (`resolve`).
  */
-export interface SupportReplyUndoState {
-  firstResponseAt: string | null
-  nextResponseDueAt: string | null
-  lastAgentReplyAt: string | null
-  status: string
-  resolvedAt: string | null
+export interface SupportReplyHold {
   resolve: boolean
+  automation: boolean
 }
 
 // Durable outbound-delivery outbox (Stage 04, delta D-21). Message insertion
@@ -889,10 +885,13 @@ export const supportOutboundDelivery = pgTable(
     leaseExpiresAt: timestamp('lease_expires_at'),
     nextAttemptAt: timestamp('next_attempt_at'),
     /**
-     * An agent reply held for Undo (#38, `next_attempt_at` is the end of the hold): the conversation fields the reply
-     * changed, as they were before it, so Undo can put them back.
+     * An agent reply held for Undo (#38): `next_attempt_at` is the end of the hold, and the row is not claimed for
+     * sending until `released_at` is set. Held means `hold` set and `released_at` null.
      */
-    undoState: jsonb('undo_state').$type<SupportReplyUndoState | null>(),
+    hold: jsonb('hold').$type<SupportReplyHold | null>(),
+    releasedAt: timestamp('released_at'),
+    /** When the released reply's follow-ups (its rules, a resolve) are due; null once they ran. */
+    followUpDueAt: timestamp('follow_up_due_at'),
     lastError: text('last_error'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -907,6 +906,12 @@ export const supportOutboundDelivery = pgTable(
     uniqueMessageKind: uniqueIndex('support_outbound_delivery_message_kind_idx').on(table.messageId, table.kind),
     uniqueIdempotencyKey: uniqueIndex('support_outbound_delivery_idempotency_key_idx').on(table.idempotencyKey),
     statusIdx: index('support_outbound_delivery_status_idx').on(table.status),
+    heldIdx: index('support_outbound_delivery_held_idx')
+      .on(table.nextAttemptAt)
+      .where(sql`${table.hold} IS NOT NULL AND ${table.releasedAt} IS NULL`),
+    followUpIdx: index('support_outbound_delivery_follow_up_idx')
+      .on(table.followUpDueAt)
+      .where(sql`${table.followUpDueAt} IS NOT NULL`),
   })
 )
 
@@ -1156,11 +1161,16 @@ export const automationRuleRun = pgTable(
     matchedConditions: jsonb('matched_conditions').$type<AutomationConditionGroup>().notNull(),
     appliedActions: jsonb('applied_actions').$type<AutomationRuleAction[]>().notNull(),
     error: text('error'),
+    /** The event a rule ran for, when it must run once per event (a released reply: `message_created:<id>`). */
+    eventKey: text('event_key'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
   },
   (table) => ({
+    uniqueRuleEvent: uniqueIndex('automation_rule_run_rule_event_idx')
+      .on(table.ruleId, table.eventKey)
+      .where(sql`${table.eventKey} IS NOT NULL`),
     ruleCreatedAtIdx: index('automation_rule_run_rule_created_at_idx').on(table.ruleId, table.createdAt),
     conversationCreatedAtIdx: index('automation_rule_run_conversation_created_at_idx').on(
       table.conversationId,
