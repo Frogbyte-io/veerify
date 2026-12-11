@@ -64,8 +64,24 @@ describe('PUT /api/user/avatar/critter', () => {
   it('saves the critter for the caller', async () => {
     state.body = { seed: 'k3x9q2', finish: 'vinyl' }
     const response = await (setHandler as (e: unknown) => Promise<{ data: unknown }>)({})
+    expect(mocks.requireAuth).toHaveBeenCalled()
+    expect(mocks.requireRateLimit).toHaveBeenCalled()
     expect(mocks.setUserCritterAvatar).toHaveBeenCalledWith('u1', 'k3x9q2', 'vinyl')
     expect(response.data).toEqual({ user: { id: 'u1', image: '/api/avatars/critter/vinyl/k3x9q2.svg' } })
+  })
+
+  it('refuses a caller who is not signed in', async () => {
+    mocks.requireAuth.mockRejectedValue(Object.assign(new Error('Unauthorized'), { statusCode: 401 }))
+    state.body = { seed: 'k3x9q2' }
+    await expect((setHandler as (e: unknown) => Promise<unknown>)({})).rejects.toMatchObject({ statusCode: 401 })
+    expect(mocks.setUserCritterAvatar).not.toHaveBeenCalled()
+  })
+
+  it('stops at the rate limit', async () => {
+    mocks.requireRateLimit.mockRejectedValueOnce(Object.assign(new Error('Too many'), { statusCode: 429 }))
+    state.body = { seed: 'k3x9q2' }
+    await expect((setHandler as (e: unknown) => Promise<unknown>)({})).rejects.toMatchObject({ statusCode: 429 })
+    expect(mocks.setUserCritterAvatar).not.toHaveBeenCalled()
   })
 
   it('defaults to the flat finish', async () => {

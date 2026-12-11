@@ -85,15 +85,17 @@ staging.
    - Everything under `support/` (support attachments and raw inbound mail) and
      `feedback-attachments/` must be private, even if someone knows the object key.
    - Branding images (logos, banners) and personal avatars (`projects/user-avatars/`) live under
-     `projects/`. The app can also serve them itself
-     through `/api/uploads/object/projects/...`, so the bucket may not need public read at all.
-     The Coolify setup step confirms which way `NUXT_STORAGE_PUBLIC_BASE_URL` should point before
-     the policy is final.
+     `projects/`, which needs public read (objects only, no listing). With S3 the app stores their
+     direct URLs (`NUXT_STORAGE_PUBLIC_BASE_URL`, or the bucket's own URL); `/api/uploads/object/...`
+     serves files only in local storage mode, so it is no fallback here.
    - Avatars are personal data, readable by anyone who has the URL (like they are on GitHub). That is
-     accepted: the key holds a random part, nothing lists them, and a replaced or removed photo is deleted.
+     accepted: the key holds a random part and nothing lists them. A replaced or removed photo is
+     deleted, which on this versioned bucket only hides it: the lifecycle rule in step 3 must also
+     expire noncurrent versions under `projects/user-avatars/` (for example after 30 days).
    - Never grant public access to the whole bucket. The local MinIO bootstrap does this, so don't
      copy it.
-3. Turn on versioning, and a lifecycle rule that removes expired temporary uploads.
+3. Turn on versioning, and lifecycle rules that remove expired temporary uploads and noncurrent
+   versions under `projects/user-avatars/` (replaced or removed photos).
 4. Create an access key limited to this bucket.
 
 **Hand back** (put the secrets into Coolify yourself, or tell me which secret store they're in):

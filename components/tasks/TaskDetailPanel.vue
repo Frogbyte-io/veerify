@@ -444,12 +444,15 @@ export default {
       const api = this.taskApi
       const id = this.task?.id
       try {
+        // A field save still queued reaches the server first, so this read never brings back an older value.
+        await taskSaveQueue.current
         const response = await $fetch(api, { onResponse: noteServerClock })
         if (this.task?.id !== id || this.taskApi !== api || !response?.data) return
         this.task = response.data
         this.$emit('changed', this.task)
-      } catch {
-        // The issue is being created either way; the next open shows it.
+      } catch (err) {
+        // The issue is being created either way; say so, since the panel cannot show it yet.
+        toast.error(apiErrorMessage(err, 'The issue is being created, but the task could not be refreshed'))
       }
     },
     onLabelCreated(label) {

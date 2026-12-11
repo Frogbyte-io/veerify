@@ -20,11 +20,11 @@ describe('critter avatars', () => {
   })
 
   it('draws the same creature in every finish', () => {
-    // Spots, the mouth and the eye whites' positions do not depend on the finish's paint.
+    // Spots, the mouth and the eye whites' positions and sizes do not depend on the finish's paint.
     const features = (svg: string) =>
       [
         ...svg.matchAll(
-          /<circle cx="[\d.]+" cy="[\d.]+" r="\d" fill="#[0-9a-f]{6}" opacity=".7"\/>|<path d="M4[2-5] [^"]+"/g
+          /<circle cx="[\d.]+" cy="[\d.]+" r="\d" fill="#[0-9a-f]{6}" opacity=".7"\/>|<path d="M4[2-5] [^"]+"|<circle cx="[\d.]+" cy="[\d.]+" r="(?:7\.5|7|11)"/g
         ),
       ].map((m) => m[0])
     for (let i = 0; i < 200; i++) {
