@@ -165,6 +165,12 @@
             </Button>
           </EmptyContent>
         </Empty>
+        <OverviewSetupChecklist
+          v-if="openSetupSteps.length"
+          :project-name="context.project?.name || 'this project'"
+          :steps="openSetupSteps"
+          :total="setupTotal"
+        />
         <OverviewNeedsYou
           :todos="todos"
           :projects="scopeList"
@@ -193,6 +199,7 @@ import {
   getCachedDashboardBootstrap,
 } from '~/lib/dashboard-bootstrap-client'
 import { buildTodos } from '~/lib/overview'
+import { openSetupSteps } from '~/lib/project-setup'
 import {
   findScopeProject,
   isAllProjects,
@@ -219,6 +226,8 @@ export default {
       selectedIds: [],
       overview: null,
       overviewLoading: false,
+      // `{ [tool]: done }` for the active project's tools (GET /api/projects/:slug/setup); null hides the checklist
+      setupDone: null,
       overviewError: '',
       noProject: false,
       busyKey: '',
@@ -243,6 +252,13 @@ export default {
     projectHasNoTools() {
       if (this.allProjects || !this.context?.modules) return false
       return !Object.values(this.context.modules).some(Boolean)
+    },
+    // First steps of the tools that are on, still to do (one project in view only)
+    openSetupSteps() {
+      return this.allProjects ? [] : openSetupSteps(this.setupDone)
+    },
+    setupTotal() {
+      return Object.keys(this.setupDone || {}).length
     },
     canPickTools() {
       return this.context?.project?.role === 'admin'
@@ -367,8 +383,22 @@ export default {
       this.loadOverview()
     },
 
+    // Best effort: without it the dashboard simply shows no checklist.
+    async loadSetup() {
+      const slug = !this.allProjects && this.context?.project?.slug
+      this.setupDone = null
+      if (!slug) return
+      try {
+        const response = await $fetch(`/api/projects/${slug}/setup`)
+        if (this.context?.project?.slug === slug) this.setupDone = response?.data?.done || null
+      } catch {
+        this.setupDone = null
+      }
+    },
+
     async loadOverview() {
       const request = ++this.overviewRequest
+      this.loadSetup()
       // Never show the previous scope's numbers under the new selection.
       this.overview = null
       this.overviewLoading = true

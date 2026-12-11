@@ -65,6 +65,21 @@
             site. There will be no way to view the {{ disableFeatureDataLabel }} until this tool is switched back on.
           </DialogDescription>
         </DialogHeader>
+        <!-- What is still connected to the tool and stops working -->
+        <div v-if="connectionsLoading" class="space-y-2" data-testid="project-tools-connections-loading">
+          <Skeleton class="h-4 w-2/3" />
+          <Skeleton class="h-4 w-1/2" />
+        </div>
+        <div
+          v-else-if="connections.length"
+          class="space-y-1.5 rounded-md bg-warning/10 px-3 py-2 text-sm"
+          data-testid="project-tools-connections"
+        >
+          <p class="font-medium">Still connected</p>
+          <ul class="list-disc space-y-1 pl-5 text-[13px] text-muted-foreground">
+            <li v-for="line in connections" :key="line">{{ line }}</li>
+          </ul>
+        </div>
         <DialogFooter class="flex-row justify-end gap-2 sm:gap-2">
           <Button variant="outline" @click="cancelDisable">Cancel</Button>
           <Button variant="destructive" @click="confirmDisable">Disable</Button>
@@ -77,6 +92,8 @@
 <script>
 import { toast } from 'vue-sonner'
 import { MODULES, hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
+import { toolConnections } from '~/lib/tool-connections'
+import { setupStepFor, toolLabel } from '~/lib/project-setup'
 
 export default {
   name: 'ProjectSettingsTools',
@@ -96,6 +113,8 @@ export default {
       savingFeature: null,
       showDisableDialog: false,
       pendingDisableFeature: null,
+      connections: [],
+      connectionsLoading: false,
       pendingEnableFeature: null,
       pendingIsPublic: true,
       localFeatures: resolveProjectModules(this.project?.settings),
@@ -136,6 +155,7 @@ export default {
       if (!value) {
         this.pendingDisableFeature = feature
         this.showDisableDialog = true
+        this.loadConnections(feature)
         return
       }
       const module = MODULES.find((m) => m.key === feature)
@@ -164,9 +184,43 @@ export default {
       this.saveFeature(feature, false)
     },
 
+    // Best effort: each list the caller cannot read (or that fails) is simply left out.
+    async loadConnections(feature) {
+      this.connections = []
+      this.connectionsLoading = false
+      if (this.project?.role !== 'admin') return
+      this.connectionsLoading = true
+      const slug = this.project.slug
+      const get = (url) =>
+        $fetch(url)
+          .then((response) => response?.data)
+          .catch(() => null)
+      const keysTool = feature === 'supportEnabled' || feature === 'newsletterEnabled'
+      const [webhooks, appKeys, serverKeys, forms, lists] = await Promise.all([
+        get(`/api/projects/${slug}/discord-webhooks`),
+        feature === 'feedbackEnabled' ? get(`/api/projects/${slug}/api-keys?kind=app`) : null,
+        keysTool ? get(`/api/projects/${slug}/api-keys?kind=server`) : null,
+        feature === 'supportEnabled' ? get(`/api/support/projects/${this.project.id}/forms`) : null,
+        feature === 'newsletterEnabled' ? get(`/api/projects/${slug}/newsletter/lists`) : null,
+      ])
+      // Ignore a late answer for a dialog that was closed or reopened for another tool
+      if (this.pendingDisableFeature !== feature) return
+      const otherKeysTool = feature === 'supportEnabled' ? 'newsletterEnabled' : 'supportEnabled'
+      this.connections = toolConnections(feature, {
+        webhooks: Array.isArray(webhooks) ? webhooks : [],
+        appKeys: Array.isArray(appKeys) ? appKeys : [],
+        serverKeys: Array.isArray(serverKeys) ? serverKeys : [],
+        forms: forms?.forms || [],
+        lists: lists?.lists || [],
+        otherServerKeyToolOn: this.localFeatures[otherKeysTool] === true,
+      })
+      this.connectionsLoading = false
+    },
+
     cancelDisable() {
       this.showDisableDialog = false
       this.pendingDisableFeature = null
+      this.connectionsLoading = false
     },
 
     async saveFeature(feature, value, extra = {}) {
@@ -187,6 +241,14 @@ export default {
 
         this.$emit('updated', response?.data || response)
         if (import.meta.client) window.dispatchEvent(new CustomEvent('veerify:project-modules-changed'))
+        // Switched on: point at the tool's first step
+        const step = value ? setupStepFor(feature) : null
+        if (step) {
+          toast.success(`${toolLabel(feature)} is on`, {
+            description: step.title,
+            action: { label: step.action, onClick: () => navigateTo(step.href) },
+          })
+        }
       } catch (err) {
         // Revert optimistic update
         this.localFeatures[feature] = !value

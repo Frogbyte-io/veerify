@@ -99,6 +99,20 @@ test('onboarding creates the workspace together with its first project', async (
     // Next the project's tools: nothing is picked up front, and the visibility question only follows a public tool.
     const tools = page.getByTestId('onboarding-tools')
     await expect(tools).toBeVisible({ timeout: 30_000 })
+    // Back only edits the project name: the workspace already exists.
+    await page.getByTestId('onboarding-tools-back').click()
+    await expect(page.getByLabel('Workspace name')).toHaveCount(0)
+    await page.getByTestId('onboarding-project-name').fill(projectName)
+    await page.getByRole('button', { name: 'Next' }).click()
+    await expect(tools).toBeVisible()
+    // A preset fills the picks; Roadmap without Feedback offers to add Feedback.
+    await tools.getByTestId('project-tool-preset-internal-team').click()
+    await expect(tools.getByTestId('project-tool-tasksEnabled')).toHaveAttribute('aria-checked', 'true')
+    await tools.getByTestId('project-tool-tasksEnabled').click()
+    await tools.getByTestId('project-tool-roadmapEnabled').click()
+    await expect(tools.getByTestId('project-tool-missing')).toBeVisible()
+    await tools.getByTestId('project-tool-roadmapEnabled').click()
+    await expect(tools.getByTestId('project-tool-missing')).toHaveCount(0)
     await expect(tools.getByTestId('project-tool-feedbackEnabled')).toHaveAttribute('aria-checked', 'false')
     await expect(tools.getByTestId('project-visibility-choice')).toHaveCount(0)
     await tools.getByTestId('project-tool-tasksEnabled').click()
