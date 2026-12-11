@@ -108,9 +108,10 @@ const MARKDOWN_POLICY: sanitizeHtml.IOptions = {
  * - Input cap: 100KB max
  *
  * @param source Markdown source text
+ * @param options.breaks Keep single line breaks (for text people write as plain text, such as feedback)
  * @returns Sanitized HTML
  */
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string, options: { breaks?: boolean } = {}): string {
   if (!source || !source.trim()) return ''
 
   // Cap input length
@@ -120,7 +121,7 @@ export function renderMarkdown(source: string): string {
   // Render with marked (GFM enabled by default in v5+)
   let html: string
   try {
-    html = marked.parse(capped) as string
+    html = marked.parse(capped, { breaks: options.breaks === true }) as string
   } catch {
     // If parsing fails, return empty to prevent rendering untrusted content
     return ''

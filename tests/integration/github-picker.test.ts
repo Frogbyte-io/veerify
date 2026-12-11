@@ -258,7 +258,10 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
 
     // Importing again is "already a task", with its key.
     const again = await importNumbers([assigned.number])
-    expect(again[0]).toMatchObject({ outcome: 'already_linked', task: { key: expect.any(String) } })
+    expect(again[0]).toMatchObject({
+      outcome: 'already_linked',
+      task: { key: expect.any(String), projectId: fx.proj.id },
+    })
   })
 
   it('one task per issue when a webhook imports the same issue at the same moment', async () => {

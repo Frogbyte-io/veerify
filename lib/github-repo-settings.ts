@@ -48,6 +48,27 @@ export function writesToGithub(row: { syncDirection?: string | null }): boolean 
   return syncDirectionOf(row) === 'both'
 }
 
+/**
+ * Which routed open issues auto-import takes: `assigned` (at least one assignee can open the project) or `all` (also
+ * unassigned issues, and issues assigned only to people outside the project).
+ */
+export const AUTO_IMPORT_SCOPES = ['assigned', 'all'] as const
+export type AutoImportScope = (typeof AUTO_IMPORT_SCOPES)[number]
+
+export const AUTO_IMPORT_SCOPE_LABELS: Record<AutoImportScope, string> = {
+  assigned: 'Assigned to project members',
+  all: 'All open issues',
+}
+
+export function isAutoImportScope(value: unknown): value is AutoImportScope {
+  return typeof value === 'string' && (AUTO_IMPORT_SCOPES as readonly string[]).includes(value)
+}
+
+/** A stored scope; anything unknown counts as `assigned` (the narrower one). */
+export function autoImportScopeOf(row: { autoImportScope?: string | null }): AutoImportScope {
+  return row.autoImportScope === 'all' ? 'all' : 'assigned'
+}
+
 /** The type and priority an imported issue gets when its labels do not say (`null` = `task` / `none`). */
 export function importDefaultsOf(row: { defaultType?: string | null; defaultPriority?: string | null }): {
   type: TaskType
@@ -71,6 +92,8 @@ export const PRIORITY_LABEL_ROWS = TASK_PRIORITIES.filter((priority) => priority
 
 interface ConnectionLike {
   autoImport: boolean | null
+  /** Older servers leave it out: `assigned`. */
+  autoImportScope?: AutoImportScope
   syncDirection: SyncDirection
   labelFilter: string | null
 }
@@ -79,7 +102,11 @@ interface ConnectionLike {
 export function connectionSummary(connection: ConnectionLike): string {
   const parts = [
     SYNC_DIRECTION_LABELS[connection.syncDirection] ?? SYNC_DIRECTION_LABELS.both,
-    connection.autoImport === true ? 'imports assigned issues' : 'no automatic import',
+    connection.autoImport !== true
+      ? 'no automatic import'
+      : autoImportScopeOf(connection) === 'all'
+        ? 'imports all open issues'
+        : 'imports assigned issues',
   ]
   if (connection.labelFilter) parts.push(`label filter “${connection.labelFilter}”`)
   return parts.join(' · ')
@@ -87,6 +114,7 @@ export function connectionSummary(connection: ConnectionLike): string {
 
 export interface RepoSettingsForm {
   autoImport: boolean
+  autoImportScope: AutoImportScope
   syncDirection: SyncDirection
   defaultType: TaskType
   defaultPriority: TaskPriority
@@ -105,6 +133,7 @@ export function repoSettingsChanges(
 ): Record<string, unknown> {
   const changes: Record<string, unknown> = {}
   if (form.autoImport !== (connection.autoImport === true)) changes.autoImport = form.autoImport
+  if (form.autoImportScope !== autoImportScopeOf(connection)) changes.autoImportScope = form.autoImportScope
   if (form.syncDirection !== connection.syncDirection) changes.syncDirection = form.syncDirection
   if (form.defaultType !== connection.defaultType) changes.defaultType = form.defaultType
   if (form.defaultPriority !== connection.defaultPriority) changes.defaultPriority = form.defaultPriority

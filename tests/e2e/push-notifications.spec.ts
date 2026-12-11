@@ -34,7 +34,8 @@ test('user can enable, test and turn off push notifications on a device', async 
         return current
       },
     }
-    const registration = { pushManager }
+    // Already active: enablePush waits for an active worker (lib/push-client.ts waitForActive).
+    const registration = { pushManager, active: { state: 'activated' } }
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: {

@@ -95,4 +95,21 @@ describe('GitHub issue links (real Postgres)', () => {
     const [row] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, id))
     expect(row.autoImport).toBeNull()
   })
+
+  it("holds a connection's default type and priority to the task values", async () => {
+    const connection = (repoOffset: number, overrides: Partial<typeof githubRepoConnection.$inferInsert>) =>
+      db.insert(githubRepoConnection).values({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        installationRowId,
+        repoId: base + repoOffset,
+        repoFullName: `acme/web-${repoOffset}`,
+        ...overrides,
+      })
+    const violates = { cause: expect.objectContaining({ code: '23514' }) }
+    await expect(connection(10, { defaultType: 'epic' })).rejects.toMatchObject(violates)
+    await expect(connection(11, { defaultPriority: 'critical' })).rejects.toMatchObject(violates)
+    await connection(12, { defaultType: 'bug', defaultPriority: 'urgent' })
+    await connection(13, { defaultType: null, defaultPriority: null })
+  })
 })

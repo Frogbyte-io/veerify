@@ -1093,6 +1093,69 @@ describe('GitHub outbound sync (real Postgres)', () => {
       ).toEqual(['priority:high', 'type:task'])
     })
 
+    it('a disconnect partway through a push keeps the marker of what was sent, so a later edit is not a conflict', async () => {
+      const { taskId, issue } = await linkedTask()
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { type: 'bug', title: 'Renamed in Veerify' })
+      // The repository is disconnected right after the label swap went out, before the title is sent.
+      github.afterApplied(
+        (call) => call.method === 'DELETE' && call.path.includes('/labels/'),
+        async () => {
+          await db
+            .update(githubRepoConnection)
+            .set({ repoId: repoId + 1_000_000 })
+            .where(eq(githubRepoConnection.id, connectionId))
+        }
+      )
+      try {
+        await runWorker()
+        const fake = repo.issues.get(issue.number)!
+        expect(fake.labels.map((label) => label.name)).toEqual(['type:bug'])
+        expect(fake.title).not.toBe('Renamed in Veerify')
+        // The type went out, the title did not: only the type's marker stays.
+        expect((await linkOfTask(taskId))!.pushInFlight).toEqual({ type: 'bug' })
+      } finally {
+        await db.update(githubRepoConnection).set({ repoId }).where(eq(githubRepoConnection.id, connectionId))
+      }
+      // Changed again in Veerify while paused: GitHub's type:bug is our own write, not a change on GitHub.
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { type: 'story' })
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, taskId))
+      await runWorker()
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row).toMatchObject({ conflict: null, type: 'story' })
+      const fake = repo.issues.get(issue.number)!
+      expect(fake.labels.map((label) => label.name)).toEqual(['type:story'])
+      expect(fake.title).toBe('Renamed in Veerify')
+    })
+
+    it('a disconnect between label removals keeps the marker of a label field already at its value', async () => {
+      const { taskId, issue } = await linkedTask({ labels: ['type:task', 'priority:high'] })
+      await db.update(taskGithubIssue).set({ snapPriorityLabel: 'high' }).where(eq(taskGithubIssue.taskId, taskId))
+      await db.update(task).set({ priority: 'high' }).where(eq(task.id, taskId))
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { type: 'bug', priority: 'low' })
+      // Both new labels went out, then type:task was removed; disconnected before priority:high is removed.
+      github.afterApplied(
+        (call) => call.method === 'DELETE' && call.path.includes('/labels/'),
+        async () => {
+          await db
+            .update(githubRepoConnection)
+            .set({ repoId: repoId + 1_000_000 })
+            .where(eq(githubRepoConnection.id, connectionId))
+        }
+      )
+      try {
+        await runWorker()
+        const fake = repo.issues.get(issue.number)!
+        expect(fake.labels.map((label) => label.name).sort()).toEqual(['priority:high', 'priority:low', 'type:bug'])
+        // The type is at its value on GitHub; the priority is not.
+        expect((await linkOfTask(taskId))!.pushInFlight).toEqual({ type: 'bug' })
+      } finally {
+        await db.update(githubRepoConnection).set({ repoId }).where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
+
     it('B14: a comment missing from a listing is deleted only when GitHub says it is gone', async () => {
       const { taskId, issue } = await linkedTask()
       const kept = github.addComment(repo, issue.number, 'Still here', 'outsider-gh')

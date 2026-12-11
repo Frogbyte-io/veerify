@@ -24,7 +24,7 @@ test('user can create, use and revoke a personal API key', async ({ page, reques
   const fullKey = ((await secret.textContent()) || '').trim()
   expect(fullKey.startsWith('vfy_usr_')).toBe(true)
   await expect(page.getByTestId('user-api-key-mcp-line')).toContainText(
-    `claude mcp add --transport http veerify ${new URL(page.url()).origin}/mcp --header "Authorization: Bearer ${fullKey}"`
+    `claude mcp add --scope user --transport http veerify ${new URL(page.url()).origin}/mcp --header "Authorization: Bearer ${fullKey}"`
   )
   await expect(page.getByText("Copy this key now. You won't be able to see it again.")).toBeVisible()
 

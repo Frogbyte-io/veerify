@@ -27,6 +27,7 @@ import {
   markFeedbackIssueRefused,
   markFeedbackIssueStopped,
   pendingGithubIssuesOfFeedback,
+  githubStateOfFeedback,
   reconcileFeedbackIssues,
   updateFeedbackGithubSettings,
 } from '../../server/services/github/feedback-issues'
@@ -882,6 +883,22 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       const ids = [...Array.from({ length: 70_000 }, () => randomUUID()), row.id]
       expect((await githubIssuesOfFeedback(ids)).get(row.id)).toMatchObject({ issueState: 'open' })
       expect((await pendingGithubIssuesOfFeedback(ids)).size).toBe(0)
+      const state = await githubStateOfFeedback(ids)
+      expect(state.issues.get(row.id)).toMatchObject({ issueState: 'open' })
+      expect(state.pending.size).toBe(0)
+    })
+
+    it('the detail lookup reads the issue and its pending creation together', async () => {
+      const row = await post('One snapshot')
+      await file(row, 'issue_only')
+      const before = await githubStateOfFeedback([row.id])
+      expect(before.issues.has(row.id)).toBe(false)
+      expect(before.pending.get(row.id)).toBeNull()
+      await runWorker()
+      const after = await githubStateOfFeedback([row.id])
+      expect(after.issues.get(row.id)).toMatchObject({ issueState: 'open' })
+      expect(after.pending.has(row.id)).toBe(false)
+      expect((await githubStateOfFeedback([])).issues.size).toBe(0)
     })
   })
 

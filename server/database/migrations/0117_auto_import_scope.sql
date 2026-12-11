@@ -1,0 +1,2 @@
+ALTER TABLE "github_repo_connection" ADD COLUMN "auto_import_scope" text DEFAULT 'assigned' NOT NULL;--> statement-breakpoint
+ALTER TABLE "github_repo_connection" ADD CONSTRAINT "github_repo_connection_auto_import_scope_check" CHECK ("github_repo_connection"."auto_import_scope" in ('assigned','all'));

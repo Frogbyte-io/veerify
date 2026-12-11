@@ -78,6 +78,7 @@ export default {
       try {
         await authClient.requestPasswordReset({
           email: this.email,
+          redirectTo: '/reset-password',
         })
 
         this.success = "If an account with that email exists, we've sent you a password reset link."

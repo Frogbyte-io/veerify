@@ -26,7 +26,7 @@ import {
 } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import { LABELS_PER_TASK } from '~/lib/task-labels'
-import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
+import { autoImportScopeOf, importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
 import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
@@ -144,6 +144,8 @@ export interface DeliveryContext {
    * history and notify nobody.
    */
   readingComments?: boolean
+  /** Veerify users this read adds as assignees without notifying them (the catch-up after linking GitHub). */
+  quietAssigneeIds?: string[]
   /**
    * For a read: the issue state the link had applied when the read was sent to GitHub. When a delivery applied
    * something else meanwhile (even with the same `updated_at`), the read may be older than it: it is not applied and
@@ -1323,7 +1325,10 @@ async function applyIssueState(
     : []
   ctx.after.push(async () => {
     if (changedTask) await publishTasksChanged(space)
-    if (added.length) await notifyTaskAssigned({ task: ref, projectId, assigneeIds: added, actor: notifyAs })
+    const notifyAdded = added.filter((id) => !ctx.quietAssigneeIds?.includes(id))
+    if (notifyAdded.length) {
+      await notifyTaskAssigned({ task: ref, projectId, assigneeIds: notifyAdded, actor: notifyAs })
+    }
     if (mentioned.length) {
       await notifyTaskMentioned({
         task: ref,
@@ -1394,7 +1399,8 @@ async function notifySyncConflict(input: {
 
 /**
  * An unlinked issue: it becomes a task in Backlog when it routes to a project whose connection imports automatically
- * (`auto_import` true, not unanswered), it is open, and at least one assignee is someone who can open that project.
+ * (`auto_import` true, not unanswered), it is open, and (scope `assigned`, the default) at least one assignee is someone
+ * who can open that project. Scope `all` imports it unassigned too, with the assignees who can open the project.
  */
 async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePayload, repo: Repository, sender: Sender) {
   if (issue.state === 'closed') return
@@ -1403,6 +1409,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   const [connection] = await tx
     .select({
       autoImport: githubRepoConnection.autoImport,
+      autoImportScope: githubRepoConnection.autoImportScope,
       repoVisibility: githubRepoConnection.repoVisibility,
       contentSharedAt: githubRepoConnection.contentSharedAt,
       defaultType: githubRepoConnection.defaultType,
@@ -1420,7 +1427,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   if (!deliverySharesContent(connection, repo.visibility)) return
   const projectId = route.connection.projectId
   const mapped = await projectUsersByGithubId(tx, projectId, issueToFields(issue).assignees)
-  if (!mapped.size) return
+  if (!mapped.size && autoImportScopeOf(connection) !== 'all') return
   const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
   await createTaskFromIssue(tx, ctx, {
     issue,

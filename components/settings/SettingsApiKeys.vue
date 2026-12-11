@@ -220,7 +220,7 @@ export default {
   },
   computed: {
     mcpLine() {
-      return `claude mcp add --transport http veerify ${this.origin}/mcp --header "Authorization: Bearer ${this.createdKey}"`
+      return `claude mcp add --scope user --transport http veerify ${this.origin}/mcp --header "Authorization: Bearer ${this.createdKey}"`
     },
   },
   async mounted() {
