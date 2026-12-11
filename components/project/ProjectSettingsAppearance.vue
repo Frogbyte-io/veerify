@@ -423,7 +423,11 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { resolveProjectModules } from '~/lib/modules'
+import { MODULE_KEYS, resolveProjectModules } from '~/lib/modules'
+
+function withoutToolSwitches(settings) {
+  return Object.fromEntries(Object.entries(settings || {}).filter(([key]) => !MODULE_KEYS.includes(key)))
+}
 
 const IMAGE_RULES = {
   logo: {
@@ -773,7 +777,8 @@ export default {
         }
 
         const settingsPayload = {
-          ...existingSettings,
+          // Tool switches are left out (the server keeps them), so this copy can never switch a tool back
+          ...withoutToolSwitches(existingSettings),
           accentColor: this.form.accentColor,
           showPoweredBy: this.form.showPoweredBy,
           showGithubFooter: this.form.showGithubFooter,

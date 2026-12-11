@@ -9411,7 +9411,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -12666,6 +12666,141 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or status not found"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/tools": {
+    "get": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "List project tools",
+      "description": "Every tool (Feedback, Roadmap, Changelog, Inbox, Marketing, Status, Newsletter, Tasks) with whether it is on for the project, whether it has public pages, the tools it builds on (`requires`), its settings page and its first setup step. Also the project's public-site flag. Any project member. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listProjectTools",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ isPublic, hasPublicSite, tools: [{ key, label, description, enabled, publicSite, requires, settingsUrl, firstStep }] }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Switch project tools on or off",
+      "description": "Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateProjectTools",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "tools": {
+                  "type": "object",
+                  "description": "Tool key → on (true) or off (false); tools not listed stay as they are",
+                  "properties": {
+                    "feedbackEnabled": {
+                      "type": "boolean"
+                    },
+                    "roadmapEnabled": {
+                      "type": "boolean"
+                    },
+                    "changelogEnabled": {
+                      "type": "boolean"
+                    },
+                    "supportEnabled": {
+                      "type": "boolean",
+                      "description": "Inbox"
+                    },
+                    "marketingEnabled": {
+                      "type": "boolean"
+                    },
+                    "statusEnabled": {
+                      "type": "boolean"
+                    },
+                    "newsletterEnabled": {
+                      "type": "boolean"
+                    },
+                    "tasksEnabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "isPublic": {
+                  "type": "boolean",
+                  "description": "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The project's tools after the change (see listProjectTools)"
+        },
+        "400": {
+          "description": "Validation failed: unknown tool key, or nothing to change"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
         }
       }
     }

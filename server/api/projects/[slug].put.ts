@@ -6,7 +6,7 @@
  *     summary: Update project
  *     description: >
  *       Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
- *       `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is.
+ *       `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is.
  *       Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.
  *     operationId: updateProject
  *     security:
@@ -104,6 +104,7 @@ import { verifyUploadToken } from '~/server/utils/upload-token'
 import { createLogger } from '~/server/utils/logger'
 import { syncProjectForwardingBrand } from '~/server/utils/forwarding-brand'
 import type { DomainProviderResult } from '~/server/services/domains/provider'
+import { MODULE_KEYS } from '~/lib/modules'
 
 const logger = createLogger('projects')
 
@@ -242,6 +243,13 @@ export default defineEventHandler(async (event) => {
       : body.settings === null
         ? null
         : normalizeDomainSettings(body.settings)
+  // Tool switches the new settings leave out keep their stored value, so saving another setting from a stale copy
+  // never switches a tool back (use PATCH /api/projects/{slug}/tools to change them).
+  if (nextSettings && body.settings) {
+    for (const key of MODULE_KEYS) {
+      if (!(key in body.settings) && typeof currentSettings[key] === 'boolean') nextSettings[key] = currentSettings[key]
+    }
+  }
   let domainRegistration: DomainProviderResult | null = null
 
   if (nextSettings === null) {
