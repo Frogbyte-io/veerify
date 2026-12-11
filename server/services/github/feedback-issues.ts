@@ -126,8 +126,9 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
 }
 
 /**
- * Whether any post of the project shows a GitHub issue on the App, as the list and CSV do: its own ("issue only")
- * link while linked or being created (a broken one shows nothing), or a linked task's issue in any state.
+ * Whether any post of the project shows a GitHub issue on the App, as the feedback list does: its own ("issue only")
+ * link while linked or being created (a broken one shows nothing; only the list shows links being created, the CSV
+ * does not), or a linked task's issue in any state.
  */
 async function projectHasGithubIssues(projectId: string): Promise<boolean> {
   const [direct] = await db
