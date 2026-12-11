@@ -144,6 +144,27 @@
         :class="['flex flex-col gap-6 transition-opacity', overviewLoading ? 'opacity-60' : '']"
         :aria-busy="overviewLoading"
       >
+        <!-- A project with no tools yet (new projects start empty): point at the tool picker -->
+        <Empty v-if="projectHasNoTools" class="border border-dashed" data-testid="dashboard-no-tools">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Icon name="lucide:layout-grid" />
+            </EmptyMedia>
+            <EmptyTitle>{{ context.project?.name || 'This project' }} has no tools yet</EmptyTitle>
+            <EmptyDescription>
+              {{
+                canPickTools
+                  ? 'Switch on the tools you need, like Feedback, Inbox or Tasks. Each one adds its own pages to the sidebar.'
+                  : 'A project admin can switch on tools like Feedback, Inbox or Tasks in Project settings.'
+              }}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent v-if="canPickTools">
+            <Button size="sm" data-testid="dashboard-pick-tools" @click="navigateTo('/project/settings?tab=tools')">
+              Pick tools
+            </Button>
+          </EmptyContent>
+        </Empty>
         <OverviewNeedsYou
           :todos="todos"
           :projects="scopeList"
@@ -217,6 +238,14 @@ export default {
     projectsInView() {
       const rows = this.overview?.projects || []
       return rows.map((row) => findScopeProject(this.context, row.project.id) || row.project)
+    },
+    // One project in view and none of its tools on
+    projectHasNoTools() {
+      if (this.allProjects || !this.context?.modules) return false
+      return !Object.values(this.context.modules).some(Boolean)
+    },
+    canPickTools() {
+      return this.context?.project?.role === 'admin'
     },
     showProjectsTable() {
       return this.allProjects && this.projectsInView.length > 1

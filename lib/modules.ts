@@ -24,8 +24,13 @@ export interface VeerifyModule {
   description: string
   /** What the disable dialog says is hidden, e.g. "roadmap data" */
   dataLabel: string
-  /** Value when `project.settings[key]` is unset */
+  /**
+   * Value when `project.settings[key]` is unset. New projects store every switch (all off unless picked at
+   * creation, `projectModulesFromTools`), so this only matters for projects created before that.
+   */
   default: boolean
+  /** Shown on the project's public site, so its visibility matters once the tool is on */
+  publicSite?: boolean
   /**
    * The tool's settings page, when it has one. Every tool with settings has exactly one, at
    * `<tool route>/settings` with `SettingsTabs`; Project settings → Tools links to it.
@@ -39,6 +44,7 @@ export type ModuleSettings = Record<ModuleKey, boolean>
 export const MODULES: readonly VeerifyModule[] = [
   {
     key: 'feedbackEnabled',
+    publicSite: true,
     label: 'Feedback',
     icon: 'lucide:message-square',
     description: 'Let users submit, vote on, and discuss feedback for each product',
@@ -48,6 +54,7 @@ export const MODULES: readonly VeerifyModule[] = [
   },
   {
     key: 'roadmapEnabled',
+    publicSite: true,
     label: 'Roadmap',
     icon: 'lucide:map',
     description: 'Share planned work as a kanban-style roadmap, filterable by product',
@@ -56,6 +63,7 @@ export const MODULES: readonly VeerifyModule[] = [
   },
   {
     key: 'changelogEnabled',
+    publicSite: true,
     label: 'Changelog',
     icon: 'lucide:newspaper',
     description: 'Publish release notes and product updates',
@@ -126,6 +134,20 @@ export function resolveProjectModules(settings: Record<string, unknown> | null |
       return [module.key, typeof value === 'boolean' ? value : module.default]
     })
   ) as ModuleSettings
+}
+
+/** Every tool switch for a new project: the picked tools on, all others off. */
+export function projectModulesFromTools(tools: readonly ModuleKey[]): ModuleSettings {
+  const picked = new Set(tools)
+  return Object.fromEntries(MODULE_KEYS.map((key) => [key, picked.has(key)])) as ModuleSettings
+}
+
+/** Tools that put pages on the project's public site (Feedback, Roadmap, Changelog). */
+export const PUBLIC_SITE_MODULE_KEYS = MODULES.filter((module) => module.publicSite).map((module) => module.key)
+
+/** Whether any of these tool switches puts something on the public site. */
+export function hasPublicSiteTool(modules: Partial<Record<ModuleKey, boolean>> | null | undefined): boolean {
+  return PUBLIC_SITE_MODULE_KEYS.some((key) => modules?.[key] === true)
 }
 
 /** The settings page of a tool, or `null` for tools without settings (Roadmap, Changelog). */

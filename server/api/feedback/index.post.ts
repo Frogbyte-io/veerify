@@ -45,6 +45,7 @@ import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getOrCreateAnonSession } from '~/server/utils/anonymous-session'
 import { validateBody, optionalTrimmedEmail, optionalTrimmedString } from '~/server/utils/validation'
 import { requirePublicProject, requireProjectAccess, requireProductInProject } from '~/server/utils/project-access'
+import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { db } from '~/server/database/drizzle'
 import { feedback, project, feedbackCategory, vote } from '~/server/database/schema/feedback'
@@ -92,8 +93,8 @@ export default defineEventHandler(async (event) => {
   if (session?.user) {
     await requireProjectAccess(body.projectId, session.user.id)
   } else {
-    // Anonymous user - project must be public
-    await requirePublicProject(body.projectId)
+    // Anonymous user - project must be public, with its feedback board on
+    requirePublicFeedbackBoard(await requirePublicProject(body.projectId))
   }
 
   // Fetch project for category validation (already verified access above)

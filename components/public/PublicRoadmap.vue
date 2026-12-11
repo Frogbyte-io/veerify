@@ -165,7 +165,9 @@
             <span>&middot;</span>
             <span>{{ formatDate(selectedFeedback.createdAt) }}</span>
           </div>
+          <!-- The post page is part of the feedback board -->
           <NuxtLink
+            v-if="projectData.modules?.feedbackEnabled"
             :to="paths.post(selectedFeedback)"
             prefetch-on="interaction"
             class="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"

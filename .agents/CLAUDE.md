@@ -620,7 +620,15 @@ The hierarchy is **Organization (UI: "workspace") → Project → Product**. The
   public/private flag (`feedback.productId` is required); roadmap and changelog are project-wide and filter/tag by
   product. A project always has ≥ 1 product; with exactly one, the UI hides the product layer.
 - Tools are switched per project only, in `project.settings` (`feedbackEnabled`, `roadmapEnabled`,
-  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`, `newsletterEnabled`; see `lib/modules.ts`).
+  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`, `newsletterEnabled`, `tasksEnabled`; see
+  `lib/modules.ts`).
+- New projects start with no tools: the New project dialog and onboarding ask which tools to switch on
+  (`ProjectToolSetup`), and `POST /api/projects` stores every switch (`tools` on, the rest off,
+  `projectModulesFromTools`). A module's `default` only fills unset keys of older projects (Feedback stays on for them).
+  Feedback, Roadmap and Changelog are the public-site tools (`publicSite`, `hasPublicSiteTool`): the visibility question
+  (`ProjectVisibilityChoice`) appears only with one of them, and a project without one starts private.
+- UI and endpoints that belong to a tool follow its switch: hide them (or say the tool is off) for projects where it is
+  off, including public pages (`requirePublicFeedbackBoard`; the public site opens on the first tool that is on).
 - Each tool with settings has exactly one settings page, `<tool route>/settings` (`settingsUrl` in `lib/modules.ts`):
   `/feedback/settings`, `/inbox/settings`, `/marketing/settings`, `/dashboard/status/settings`, `/newsletter/settings`.
   It uses `SettingsTabs` and is linked from Project settings → Tools, from the tool's sidebar group when it has one

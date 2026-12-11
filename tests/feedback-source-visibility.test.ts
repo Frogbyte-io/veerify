@@ -35,6 +35,7 @@ vi.mock('~/server/utils/project-access', () => ({
 }))
 vi.mock('~/server/utils/feedback-access', () => ({
   requirePublicFeedback: vi.fn(async () => undefined),
+  requirePublicFeedbackBoard: vi.fn(() => undefined),
   resolveFeedbackListScope: vi.fn(async () => ({
     condition: undefined,
     memberProjectIds: new Set(state.projectMember ? ['p1'] : []),
