@@ -269,7 +269,7 @@ test('the webhook route checks signatures and acknowledges deliveries', async ({
   expect(issue.status(), await issue.text()).toBe(200)
   expect((await issue.json()).data.result).toBe('processed')
   // An event Veerify does not handle is acknowledged and not stored.
-  const ignored = await post('pull_request', sign(body))
+  const ignored = await post('push', sign(body))
   expect(ignored.status()).toBe(202)
   expect((await ignored.json()).data.result).toBe('ignored')
 })

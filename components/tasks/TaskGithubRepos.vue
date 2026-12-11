@@ -52,8 +52,9 @@
       >
         <p class="text-sm font-medium">Confirm who sees these repositories' issues</p>
         <p class="text-xs text-muted-foreground">
-          Synced issue titles, bodies and comments are visible to everyone who can open this project, including people
-          who cannot see the repository on GitHub. Until you confirm, nothing of these repositories syncs.
+          Synced issue titles, bodies and comments and pull request titles are visible to everyone who can open this
+          project, including people who cannot see the repository on GitHub. Until you confirm, nothing of these
+          repositories syncs.
         </p>
         <div
           v-for="connection in unshared"
@@ -201,8 +202,8 @@
             </li>
           </ul>
           <p class="text-sm">
-            {{ sharing.length === 1 ? 'Its' : 'Their' }} issue titles, bodies and comments will be visible to everyone
-            who can open this project, including people who cannot see the repository on GitHub.
+            {{ sharing.length === 1 ? 'Its' : 'Their' }} issue titles, bodies and comments and pull request titles will
+            be visible to everyone who can open this project, including people who cannot see the repository on GitHub.
           </p>
           <div class="flex flex-wrap justify-end gap-2">
             <Button variant="outline" size="sm" :disabled="busy !== null" @click="sharing = null">Cancel</Button>
@@ -680,9 +681,9 @@ export default {
 
     shareQuestion(connection) {
       if (connection.visibility === 'private' || connection.visibility === 'internal') {
-        return `Share issues from ${connection.repoFullName} (${connection.visibility}) with everyone in this project?`
+        return `Share issues and pull requests from ${connection.repoFullName} (${connection.visibility}) with everyone in this project?`
       }
-      return `Share issues from ${connection.repoFullName} with everyone in this project? It may be private or internal.`
+      return `Share issues and pull requests from ${connection.repoFullName} with everyone in this project? It may be private or internal.`
     },
 
     confirmSharing(connection) {

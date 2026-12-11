@@ -1,8 +1,8 @@
 <template>
   <PageContainer width="full" data-testid="tasks-page">
-    <div class="flex min-w-0 gap-6">
+    <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
-      <aside class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
+      <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
         <div class="sticky top-0 space-y-3">
           <TaskViewsNav
             heading="Tasks"
@@ -146,7 +146,21 @@
             >
               <Icon name="lucide:search" class="h-4 w-4" />
             </Button>
-            <Button class="ml-1 max-sm:hidden" data-testid="tasks-new" @click="showCreate = true">
+            <!-- From 1024px: the task pane next to the list, shown or hidden (#230). -->
+            <Button
+              v-if="paneCanDock"
+              variant="ghost"
+              size="icon"
+              class="h-8 w-8"
+              :aria-pressed="!panePrefs.hidden"
+              :aria-label="panePrefs.hidden ? 'Show the task pane' : 'Hide the task pane'"
+              :title="panePrefs.hidden ? 'Show the task pane' : 'Hide the task pane'"
+              data-testid="tasks-pane-toggle"
+              @click="setPaneHidden(!panePrefs.hidden)"
+            >
+              <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
+            </Button>
+            <Button class="ml-1 max-sm:hidden" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
               <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
               New task
             </Button>
@@ -391,6 +405,11 @@
               quick-done
               :select-mode="selectMode"
               :selected-ids="selectedTaskIds"
+              :current-key="openTaskKey"
+              :current-space="openTaskProject"
+              :row-actions="paneDocked ? 'hover' : 'always'"
+              @open="openTaskFromRow"
+              @open-full="openTaskFull"
               @toggle-done="toggleTaskDone"
               @select="toggleTaskSelected"
               @actions="openTaskActions"
@@ -405,6 +424,67 @@
           </div>
         </TaskPullRefresh>
       </div>
+
+      <!--
+        The task pane (#230), docked from 1024px: always there (empty until a task is picked), sticky while the list
+        scrolls, resized by dragging its left edge (narrow: compact; under 240px: hidden).
+      -->
+      <aside
+        v-if="paneDocked"
+        ref="pane"
+        class="sticky top-2 shrink-0 self-start"
+        :style="{ width: `${paneWidth}px`, height: paneHeight ? `${paneHeight}px` : 'calc(100svh - 7rem)' }"
+        data-testid="tasks-pane"
+      >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the task pane"
+          :aria-valuenow="paneWidth"
+          :aria-valuemin="paneMinWidth"
+          :aria-valuemax="paneMaxWidth"
+          tabindex="0"
+          title="Drag to resize · double-click to reset"
+          class="group/resize absolute -left-3 top-0 bottom-0 z-10 flex w-3 cursor-col-resize touch-none justify-center focus-visible:outline-none"
+          data-testid="tasks-pane-resize"
+          @pointerdown="onPaneResizeStart"
+          @pointermove="onPaneResizeMove"
+          @pointerup="onPaneResizeEnd"
+          @pointercancel="onPaneResizeEnd"
+          @dblclick="resetPaneWidth"
+          @keydown="onPaneResizeKey"
+        >
+          <span
+            class="h-full w-0.5 rounded-full transition-colors group-hover/resize:bg-primary group-focus-visible/resize:bg-primary"
+            :class="paneDrag ? 'bg-primary' : 'bg-transparent'"
+          />
+        </div>
+        <div class="relative h-full overflow-hidden rounded-lg border">
+          <TaskDetailPanel
+            docked
+            :open="Boolean(openTaskKey)"
+            :task-key="openTaskKey"
+            :hint="openTaskHint"
+            :task-project="openTaskProject"
+            :projects="realProjects"
+            :compact="paneCompact"
+            :off="panePrefs.off"
+            :reload-token="paneReload"
+            @close="closeTaskPanel"
+            @changed="onPanelChanged"
+            @move="(task) => openMoveDialog([task])"
+            @open-full="openTaskFull"
+            @toggle-part="togglePanePart"
+          />
+          <div
+            v-if="paneWillHide"
+            class="absolute inset-0 flex items-center justify-center bg-background/90 p-4 text-center text-sm text-muted-foreground"
+            data-testid="tasks-pane-will-hide"
+          >
+            Let go to hide the pane
+          </div>
+        </div>
+      </aside>
     </div>
 
     <!-- Phones: New task as a floating button above the tab bar. -->
@@ -412,6 +492,7 @@
       v-if="!selectMode"
       size="icon"
       class="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 h-13 w-13 rounded-2xl shadow-lg sm:hidden"
+      :disabled="!hydrated"
       aria-label="New task"
       data-testid="tasks-new-fab"
       @click="showCreate = true"
@@ -504,15 +585,39 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <!--
+      The sheet (below 1024px, or with the pane hidden). Mounted from the first render, before the dialogs below: a
+      portal's place in <body> is fixed when it mounts, and the Move dialog must stay above it.
+    -->
     <TaskDetailPanel
-      :open="Boolean(openTaskKey)"
+      :open="Boolean(openTaskKey) && paneDocked === false && !modalOpen"
       :task-key="openTaskKey"
       :hint="openTaskHint"
       :task-project="openTaskProject"
       :projects="realProjects"
+      :reload-token="paneReload"
       @close="closeTaskPanel"
       @changed="onPanelChanged"
       @move="(task) => openMoveDialog([task])"
+      @open-full="openTaskFull"
+    />
+    <!--
+      The whole task over the list (#230 Stage B): double-click, Enter or ⤢ (`?full=1`). Loaded on first use: the
+      task view is large, and the list must not wait for it.
+    -->
+    <LazyTaskFullModal
+      v-if="modalOpen"
+      :open="modalOpen"
+      :task-key="openTaskKey"
+      :task-project="openTaskProject"
+      :from="listUrl"
+      :position="modalPosition"
+      :has-previous="modalIndex > 0"
+      :has-next="modalIndex >= 0 && modalIndex < modalOrder.length - 1"
+      :page-link="modalPageLink"
+      @close="closeTaskModal"
+      @step="stepTaskModal"
+      @navigate="onModalNavigate"
     />
     <TaskMoveDialog
       :tasks="moveTasks"
@@ -568,6 +673,23 @@ import {
   TASK_TYPES,
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
+import {
+  draggedPaneWidth,
+  fittedPaneWidth,
+  isTypingTarget,
+  loadPanePrefs,
+  PANE_COMPACT_BELOW,
+  PANE_DEFAULT_WIDTH,
+  PANE_DOCK_MEDIA_QUERY,
+  PANE_HIDE_BELOW,
+  PANE_KEY_STEP,
+  PANE_LIST_MIN_WIDTH,
+  PANE_MAX_WIDTH,
+  PANE_MIN_WIDTH,
+  paneFits,
+  savePanePrefs,
+  stepTaskKey,
+} from '~/lib/task-pane'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
@@ -649,6 +771,21 @@ export default {
       unregisterReconnect: null,
       left: false,
       started: false,
+      // The docked task pane (#230): whether the screen is wide enough (null until measured), its remembered width,
+      // hidden state and parts, the room it shares with the list, its height, and a resize drag in progress.
+      // Mounted in the browser: New task works from here (a click before it would be lost).
+      hydrated: false,
+      paneMedia: null,
+      // Bumped when the large modal closes: the pane and the sheet read their task again.
+      paneReload: 0,
+      /** A row click waiting to open the sheet, so a double-click can open the modal instead. */
+      rowClickTimer: null,
+      panePrefs: { width: PANE_DEFAULT_WIDTH, hidden: false, off: [] },
+      paneRoom: 0,
+      paneHeight: 0,
+      paneDrag: null,
+      paneMinWidth: PANE_MIN_WIDTH,
+      paneMaxWidth: PANE_MAX_WIDTH,
       layouts: [
         { value: 'list', label: 'List', icon: 'lucide:list' },
         { value: 'board', label: 'Board', icon: 'lucide:kanban' },
@@ -658,6 +795,35 @@ export default {
     }
   },
   computed: {
+    /**
+     * Wide enough for the docked pane: from 1024px, with room for the list and the pane (null: not measured yet). The
+     * timeline needs its width: there the task opens in the sheet.
+     */
+    paneCanDock() {
+      if (this.paneMedia === null) return null
+      if (!this.paneMedia || this.state.layout === 'timeline') return false
+      return paneFits(this.paneRoom)
+    },
+    /** The pane is docked next to the list (true), the task opens in a sheet (false), or not measured yet (null). */
+    paneDocked() {
+      if (this.paneCanDock === null) return null
+      return this.paneCanDock && !this.panePrefs.hidden
+    },
+    /** Its drawn width: the chosen one, narrowed so the list keeps its room; during a drag, under the pointer. */
+    paneWidth() {
+      if (this.paneDrag) {
+        const limit = this.paneRoom > 0 ? Math.max(PANE_MIN_WIDTH, this.paneRoom - PANE_LIST_MIN_WIDTH) : PANE_MAX_WIDTH
+        return Math.min(this.paneDrag.width, limit)
+      }
+      return fittedPaneWidth(this.panePrefs.width, this.paneRoom)
+    },
+    paneCompact() {
+      return this.paneWidth < PANE_COMPACT_BELOW
+    },
+    /** Letting go of the drag now hides the pane. */
+    paneWillHide() {
+      return Boolean(this.paneDrag && this.paneDrag.width < PANE_HIDE_BELOW)
+    },
     changedKeys() {
       return this.changedViewKeys(this.state)
     },
@@ -838,6 +1004,40 @@ export default {
     openTaskHint() {
       return this.tasks.find((task) => task.key === this.openTaskKey) || null
     },
+    /** The large task modal is open (`?full=1` with a task). */
+    modalOpen() {
+      return this.$route.query.full === '1' && Boolean(this.openTaskKey)
+    },
+    /** The order the modal steps through: the list as shown (other layouts: as loaded). */
+    modalOrder() {
+      return this.state.layout === 'list' ? this.groups.flatMap((group) => group.tasks) : this.tasks
+    },
+    modalIndex() {
+      return this.modalOrder.findIndex(
+        (task) =>
+          task.key === this.openTaskKey &&
+          (!this.openTaskProject || (task.projectId || PERSONAL_SPACE) === this.openTaskProject)
+      )
+    },
+    modalPosition() {
+      return this.modalIndex >= 0 ? `${this.modalIndex + 1} / ${this.modalOrder.length}${this.hasMore ? '+' : ''}` : ''
+    },
+    /** This view without the open task: where the task page's Back leads. */
+    listUrl() {
+      const query = { ...this.$route.query }
+      delete query.task
+      delete query.taskProject
+      delete query.full
+      return this.$router.resolve({ path: '/tasks', query }).fullPath
+    },
+    modalPageLink() {
+      if (!this.openTaskKey) return null
+      const space = this.openTaskProject
+      return taskHref(
+        { key: this.openTaskKey, projectId: space && space !== PERSONAL_SPACE ? space : null },
+        this.listUrl
+      )
+    },
     /** New task in the filtered project starts in the filtered epic, so the task stays in view. */
     createDefaultEpicId() {
       const epic = this.state.epic
@@ -884,6 +1084,11 @@ export default {
     },
   },
   watch: {
+    paneDocked(now, before) {
+      // The pane went away (the timeline, a narrower window): its task does not jump into a sheet over the list.
+      if (before === true && now === false && this.openTaskKey && !this.modalOpen) this.closeTaskPanel()
+      this.$nextTick(this.measurePane)
+    },
     showCreate(open) {
       if (!open) {
         this.createOverride = ''
@@ -933,8 +1138,10 @@ export default {
       delete query.text
       this.$router.replace({ query })
     }
+    this.hydrated = true
     rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
+    this.setupPane()
     setPageCommands(this, {
       handlers: {
         'tasks.new': { run: (text) => this.openCreate('', text), shortcut: ['N'] },
@@ -969,7 +1176,9 @@ export default {
     this.request++
     clearTimeout(this.countsTimer)
     clearTimeout(this.searchTimer)
+    clearTimeout(this.rowClickTimer)
     document.removeEventListener('keydown', this.onKeydown)
+    this.teardownPane()
     clearPageCommands(this)
     window.removeEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     this.stopRealtime()
@@ -1389,9 +1598,11 @@ export default {
       if (key === this.subscribedKey) return
       this.stopRealtime()
       this.subscribedKey = key
-      this.unsubscribe = subscribeTaskChannels(this.$realtime, { projectIds: ids, userId: this.userId }, () =>
+      this.unsubscribe = subscribeTaskChannels(this.$realtime, { projectIds: ids, userId: this.userId }, () => {
         this.refresh()
-      )
+        // The selected task may have changed too (a pull request linked or merged).
+        this.paneReload++
+      })
     },
 
     stopRealtime() {
@@ -1401,10 +1612,213 @@ export default {
     },
 
     onKeydown(event) {
-      if (this.showCreate || !isQuickCreateKey(event)) return
+      if (this.showCreate) return
+      if (this.onListKey(event)) return
+      if (!isQuickCreateKey(event)) return
       if (document.querySelector('[role="dialog"], [role="menu"]')) return
       event.preventDefault()
       this.showCreate = true
+    },
+
+    /**
+     * ↑ ↓ (and J / K) step through the list (#230): with the docked pane the next task is selected and shown there;
+     * otherwise the focus moves (Enter opens). Never while typing, in select mode, or with a dialog or menu open.
+     * Returns whether it handled the key.
+     */
+    onListKey(event) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return false
+      const down = event.key === 'ArrowDown' || event.key === 'j'
+      const up = event.key === 'ArrowUp' || event.key === 'k'
+      if (!down && !up) return false
+      if (this.state.layout !== 'list' || this.selectMode || this.loading) return false
+      if (isTypingTarget(event.target)) return false
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return false
+      // Arrow keys inside the pane (a chip, the comments) keep their usual job.
+      if (event.target?.closest?.('[data-testid="tasks-pane"]')) return false
+      const order = this.groups.flatMap((group) => group.tasks)
+      if (!order.length) return false
+      const refOf = (task) => `${task.projectId || PERSONAL_SPACE}:${task.key}`
+      const focused = event.target?.closest?.('[data-task-id]')?.getAttribute('data-task-id')
+      const from =
+        order.find((task) => task.id === focused) ||
+        order.find(
+          (task) =>
+            task.key === this.openTaskKey &&
+            (!this.openTaskProject || (task.projectId || PERSONAL_SPACE) === this.openTaskProject)
+        )
+      const nextRef = stepTaskKey(order.map(refOf), from ? refOf(from) : '', down ? 1 : -1)
+      const next = order.find((task) => refOf(task) === nextRef)
+      if (!next) return false
+      event.preventDefault()
+      if (this.paneDocked) this.selectTask(next)
+      this.$nextTick(() => {
+        const row = document.querySelector(`div[data-task-id="${next.id}"][tabindex]`)
+        row?.focus({ preventScroll: true })
+        row?.scrollIntoView?.({ block: 'nearest' })
+      })
+      return true
+    },
+
+    /** Shows the task in the docked pane (the URL names it; replaced, so Back leaves the list instead). */
+    selectTask(task) {
+      const query = { ...this.$route.query, task: task.key, taskProject: task.projectId || PERSONAL_SPACE }
+      if (query.task === this.$route.query.task && query.taskProject === this.$route.query.taskProject) return
+      this.$router.replace({ query })
+    },
+    /** A click anywhere on a row: the docked pane shows it, or (no pane) the sheet opens it. */
+    openTaskFromRow(task) {
+      if (this.paneDocked) return this.selectTask(task)
+      // With a mouse the sheet waits out a double-click, which would otherwise land on the sheet's overlay.
+      clearTimeout(this.rowClickTimer)
+      const wait = window.matchMedia?.('(pointer: fine)').matches ? 250 : 0
+      this.rowClickTimer = setTimeout(() => this.$router.push(this.taskLink(task)), wait)
+    },
+    /** Double-click, Enter or ⤢: the whole task in the large modal, over the list (Back closes it). */
+    openTaskFull(task) {
+      clearTimeout(this.rowClickTimer)
+      this.$router.push({
+        query: {
+          ...this.$route.query,
+          task: task.key,
+          taskProject: task.projectId || PERSONAL_SPACE,
+          full: '1',
+        },
+      })
+    },
+    /** Back to the list with the same task selected; the list shows what was changed in the modal. */
+    closeTaskModal() {
+      const query = { ...this.$route.query }
+      delete query.full
+      this.$router.replace({ query })
+      this.paneReload++
+      this.refresh()
+    },
+    /** ↑ ↓ in the modal: the previous / next task of the list, in place. */
+    stepTaskModal(step) {
+      const next = this.modalOrder[this.modalIndex + step]
+      if (!next) return
+      this.$router.replace({
+        query: { ...this.$route.query, task: next.key, taskProject: next.projectId || PERSONAL_SPACE, full: '1' },
+      })
+    },
+    /**
+     * Where the task in the modal wants to go: another task (moved, its current key, or one created from it) opens in
+     * the modal; a deleted task closes it and leaves the selection; anything else (Back, another project) closes it.
+     */
+    onModalNavigate(location, options = {}) {
+      const query = { ...this.$route.query }
+      const path = typeof location === 'string' ? location.split('?')[0] : location?.path || ''
+      const key = /^\/tasks\/([^/]+)$/.exec(path)?.[1]
+      if (key && !options.deleted && !['personal', 'mine', 'settings', 'epics'].includes(key.toLowerCase())) {
+        const project = typeof location === 'object' ? location.query?.project : ''
+        const next = { ...query, task: key.toUpperCase(), taskProject: project || PERSONAL_SPACE, full: '1' }
+        if (options.replace) this.$router.replace({ query: next })
+        else this.$router.push({ query: next })
+        this.refresh()
+        return
+      }
+      delete query.full
+      if (options.deleted) {
+        delete query.task
+        delete query.taskProject
+      }
+      this.$router.replace({ query })
+      this.refresh()
+    },
+
+    setupPane() {
+      this.panePrefs = loadPanePrefs()
+      this.paneQuery = window.matchMedia?.(PANE_DOCK_MEDIA_QUERY) || null
+      this.paneMedia = this.paneQuery ? this.paneQuery.matches : false
+      this.onPaneMedia = (event) => {
+        this.paneMedia = event.matches
+        this.$nextTick(this.measurePane)
+      }
+      this.paneQuery?.addEventListener?.('change', this.onPaneMedia)
+      this.onPaneViewport = () => {
+        if (this.paneFrame) return
+        this.paneFrame = requestAnimationFrame(() => {
+          this.paneFrame = 0
+          this.measurePane()
+        })
+      }
+      window.addEventListener('resize', this.onPaneViewport)
+      window.addEventListener('scroll', this.onPaneViewport, { passive: true })
+      this.$nextTick(this.measurePane)
+    },
+    teardownPane() {
+      this.paneQuery?.removeEventListener?.('change', this.onPaneMedia)
+      window.removeEventListener('resize', this.onPaneViewport)
+      window.removeEventListener('scroll', this.onPaneViewport)
+      if (this.paneFrame) cancelAnimationFrame(this.paneFrame)
+    },
+    /** The room the pane shares with the list, and the pane's height (from where it sits down to the window's foot). */
+    measurePane() {
+      const columns = this.$refs.columns
+      if (!columns) return
+      const sidebar = this.$refs.viewsSidebar
+      const sidebarWidth = sidebar && sidebar.offsetParent ? sidebar.offsetWidth : 0
+      // gap-6 between the views sidebar, the list and the pane (the same whether the pane is there or not).
+      const gaps = sidebarWidth ? 48 : 24
+      // At least 1: measured (0 means not yet).
+      this.paneRoom = Math.max(1, columns.clientWidth - sidebarWidth - gaps)
+      const pane = this.$refs.pane
+      if (pane) {
+        const top = Math.max(pane.getBoundingClientRect().top, 8)
+        this.paneHeight = Math.max(320, Math.round(window.innerHeight - top - 16))
+      }
+    },
+    savePane(patch) {
+      this.panePrefs = { ...this.panePrefs, ...patch }
+      savePanePrefs(this.panePrefs)
+    },
+    setPaneHidden(hidden) {
+      // Hiding the pane clears the selection: the task would otherwise jump into a sheet over the list.
+      if (hidden && this.openTaskKey) this.closeTaskPanel()
+      this.savePane({ hidden })
+      this.$nextTick(this.measurePane)
+    },
+    togglePanePart(part) {
+      const off = this.panePrefs.off.includes(part)
+        ? this.panePrefs.off.filter((item) => item !== part)
+        : [...this.panePrefs.off, part]
+      this.savePane({ off })
+    },
+    onPaneResizeStart(event) {
+      if (event.button !== 0) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      this.paneDrag = { startX: event.clientX, startWidth: this.paneWidth, width: this.paneWidth }
+    },
+    onPaneResizeMove(event) {
+      if (!this.paneDrag) return
+      this.paneDrag = {
+        ...this.paneDrag,
+        width: draggedPaneWidth(this.paneDrag.startWidth, this.paneDrag.startX, event.clientX),
+      }
+    },
+    onPaneResizeEnd() {
+      const drag = this.paneDrag
+      if (!drag) return
+      this.paneDrag = null
+      // Dragged nearly shut: hidden, at the width it had (Show pane brings it back as it was).
+      if (drag.width < PANE_HIDE_BELOW) {
+        this.savePane({ width: drag.startWidth })
+        this.setPaneHidden(true)
+      } else this.savePane({ width: this.paneWidthFor(drag.width) })
+    },
+    paneWidthFor(width) {
+      return fittedPaneWidth(width, this.paneRoom)
+    },
+    resetPaneWidth() {
+      this.savePane({ width: PANE_DEFAULT_WIDTH })
+    },
+    /** ← widens the pane, → narrows it (its edge moves the way the arrow points). */
+    onPaneResizeKey(event) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      const step = event.key === 'ArrowLeft' ? PANE_KEY_STEP : -PANE_KEY_STEP
+      this.savePane({ width: this.paneWidthFor(Math.max(PANE_MIN_WIDTH, this.paneWidth + step)) })
     },
 
     openCreate(destination = '', text = '') {
@@ -1460,6 +1874,7 @@ export default {
       const query = { ...this.$route.query }
       delete query.task
       delete query.taskProject
+      delete query.full
       const from = this.$router.resolve({ path: '/tasks', query }).fullPath
       return taskHref(task, from)
     },
@@ -1467,6 +1882,7 @@ export default {
       const query = { ...this.$route.query }
       delete query.task
       delete query.taskProject
+      delete query.full
       this.$router.replace({ query })
     },
     /**

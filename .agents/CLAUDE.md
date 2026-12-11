@@ -284,8 +284,13 @@ project is a filter (`lib/task-view-config.ts`).
   in `task_view_builtin` (`server/services/tasks/builtin-views.ts`).
 - The page reads `GET /api/tasks/list` (`resolveTaskListScope` in `server/utils/task-list-scope.ts`); labels filter by
   name across the projects in view.
-- Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; right panel on desktop, full screen on phones;
-  Mark done, comments with Internal, ⋯ for the full page and GitHub). The People board (`TaskPeopleBoard`) reassigns
+- Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; full screen on phones; Mark done, comments with
+  Internal, ⋯ for the full page and GitHub). From 1024px, when the list keeps 480px, the panel is a pane docked next to
+  the list (#230, `lib/task-pane.ts`): a click anywhere on a row selects, ↑ ↓ / J K move, the edge resizes it (compact
+  under 360px, hidden under 240px), Choose fields… and the width are kept in `localStorage`. Double-click, Enter or
+  ⤢ open the whole task in `TaskFullModal` (`?full=1`, ↑ ↓ step through the list). The task page body is
+  `components/tasks/TaskFullView.vue` (props instead of the route; `embedded` asks the host to navigate); the
+  `/tasks/<key>` page only wraps it. The People board (`TaskPeopleBoard`) reassigns
   with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
   panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
   time with a deadline).
@@ -358,6 +363,10 @@ feedback reaches GitHub only through the App.
   `issue_labels` (`sync-labels.ts`, GraphQL add / remove by node id, `labels_in_flight` for the echo); unmapped labels
   never leave Veerify. Mapping changes clear the label from `snap_labels` and queue reads (union of both sides). The
   `label` webhook stores renames and drops deleted labels' mappings.
+- Pull requests (#230, `pull-requests.ts`, `task_github_pull_request`): `pull_request` deliveries are matched to tasks
+  of projects connected to the repository that may share its content (linked issue closed or referred to in the
+  title / body, or the task key in the title or branch), under the same locks as issue deliveries; the task DTO's
+  `pullRequests`. Read-only: never written to GitHub. Needs the App's Pull requests: Read-only permission.
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 - Feedback on GitHub (App filing, its settings, connection edits and disconnects) takes

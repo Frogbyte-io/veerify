@@ -37,6 +37,7 @@ import { queueLinkReads } from './outbox'
 import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
 import { applyLabelEvent } from './labels'
+import { applyPullRequestEvent } from './pull-requests'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
@@ -69,6 +70,8 @@ export const HANDLED_EVENTS = new Set([
   'issue_comment',
   // Stage 08B: renames and deletes of mapped labels.
   'label',
+  // #230: pull requests connected to tasks.
+  'pull_request',
 ])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
@@ -211,7 +214,13 @@ export async function handleWebhookDelivery(input: {
         .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
         .from(githubInstallation)
         .where(eq(githubInstallation.installationId, installationId))
-      if (known && (input.event === 'issues' || input.event === 'issue_comment' || input.event === 'label')) {
+      if (
+        known &&
+        (input.event === 'issues' ||
+          input.event === 'issue_comment' ||
+          input.event === 'label' ||
+          input.event === 'pull_request')
+      ) {
         const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
         const repoIds = [
           safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
@@ -239,6 +248,14 @@ export async function handleWebhookDelivery(input: {
           label: input.payload.label,
         })
         if (changed) after.push(async () => kickSyncOps())
+        return false
+      }
+
+      if (input.event === 'pull_request') {
+        // Pull requests connected to tasks (#230 Stage C): same installation checks as issues, nothing else locked.
+        const linked = await lockDeliveryInstallations(tx, installationId, input.payload)
+        if (!linked || linked.organizationId !== known?.organizationId) return false
+        await applyPullRequestEvent(tx, { installation: linked, action, payload: input.payload, after })
         return false
       }
 

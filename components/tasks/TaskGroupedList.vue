@@ -21,6 +21,10 @@
           :selected="selectedIds.includes(task.id)"
           :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
           :show-labels="showLabels"
+          :current="isCurrent(task)"
+          :actions="rowActions"
+          @open="$emit('open', $event)"
+          @open-full="$emit('open-full', $event)"
           @toggle-done="$emit('toggle-done', $event)"
           @done="$emit('done', $event)"
           @select="$emit('select', $event)"
@@ -55,9 +59,18 @@ export default {
     showLabels: { type: Boolean, default: false },
     /** Where a row leads (default: the task page); the Tasks page opens its detail panel instead. */
     taskLink: { type: Function, default: null },
+    /** The task the pane shows (#230): its key and space (a project id, or `personal`). */
+    currentKey: { type: String, default: '' },
+    currentSpace: { type: String, default: '' },
+    /** `TaskRow`'s `actions`: Done and Assign always, or only ⋯ on hover while the pane shows the task. */
+    rowActions: { type: String, default: 'always' },
   },
-  emits: ['assign', 'toggle-done', 'done', 'select', 'actions'],
+  emits: ['assign', 'toggle-done', 'done', 'select', 'actions', 'open', 'open-full'],
   methods: {
+    isCurrent(task) {
+      if (!this.currentKey || task.key !== this.currentKey) return false
+      return !this.currentSpace || (task.projectId || 'personal') === this.currentSpace
+    },
     link(task) {
       return this.taskLink ? this.taskLink(task) : taskHref(task, this.$route.fullPath)
     },
