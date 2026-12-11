@@ -75,7 +75,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 
 ### Known gaps in Phase 1
 
-- Connecting GitHub is a browser OAuth flow.
+- Installing the GitHub App and linking a GitHub account happen in a browser; connecting repositories does not.
 - `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every key, including the module flags
   (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`,
   `newsletterEnabled`).
