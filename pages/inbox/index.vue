@@ -853,7 +853,8 @@ export default {
       window.removeEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
       window.removeEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
       document.removeEventListener('visibilitychange', this.handleUndoVisibility)
-      for (const offer of this.undoOffers) clearTimeout(offer.timer)
+      // The toaster outlives this page: an Undo offer left on screen would act on a page that is gone.
+      for (const offer of [...this.undoOffers]) offer.expire()
     }
     if (this.unregisterReconnectHook) this.unregisterReconnectHook()
     if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()

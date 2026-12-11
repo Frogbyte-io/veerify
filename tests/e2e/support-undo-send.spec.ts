@@ -160,3 +160,18 @@ test('the Undo offer closes before the hold ends, even while hovered', async ({ 
     await cleanup()
   }
 })
+
+test('leaving the Inbox withdraws an open Undo offer', async ({ page, request }) => {
+  const { conversationId, cleanup } = await openConversation(page, request)
+  try {
+    await sendReply(page, conversationId, 'Sent, then on to the dashboard.')
+    const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
+    await expect(toast).toBeVisible()
+    // In-app navigation: the toaster stays, the Inbox page goes.
+    await page.locator('a[href="/dashboard"]').first().click()
+    await expect(page).toHaveURL(/\/dashboard/)
+    await expect(toast).toHaveCount(0, { timeout: 5_000 })
+  } finally {
+    await cleanup()
+  }
+})
