@@ -39,11 +39,12 @@ This is a practical inventory of implemented features you can test right now.
 ### Products and project settings
 
 - Product list and create flow
-- Product settings tabs (General, Categories, Appearance, GitHub, Domain, Embed, Danger Zone)
+- Product settings tabs (General, Categories, Appearance, Domain, Embed, Danger Zone)
 - Product general settings (name, slug, description, public/private)
 - Category CRUD (name, icon, color, description, default handling, reassignment on delete)
 - Public board appearance customization (banner, theme mode, footer toggles, custom footer)
-- GitHub integration (connect account, select repo, sync toggles, auto-create issue options)
+- GitHub: install the GitHub App in Workspace settings → GitHub, then pick the repository and how posts are filed
+  (mode, automatic filing) in Feedback settings → GitHub
 - Custom domain setup and DNS verification
 - Embed iframe snippet generation and live preview
 - Product delete flow
