@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { db } from '../../server/database/drizzle'
 import { account, user } from '../../server/database/schema/auth'
-import { feedback, githubIntegration, project } from '../../server/database/schema/feedback'
+import { feedback, product, project } from '../../server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -693,25 +693,6 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
           .where(eq(githubRepoConnection.id, conn.two))
       }
     })
-
-    it('the old integration never gets its token back, and a late report never reopens a move', async () => {
-      const legacyId = randomUUID()
-      await db.insert(githubIntegration).values({
-        id: legacyId,
-        projectId: fx.other.id,
-        owner: 'acme',
-        repo: 'moved',
-        settings: { appMigration: { status: 'migrated', at: new Date().toISOString(), linked: 0, missing: 0 } },
-      })
-      try {
-        const { persistGithubIntegrationAccessToken } = await import('../../server/utils/github-integration')
-        expect(await persistGithubIntegrationAccessToken(fx.other.id, 'late-oauth-token')).toBe(false)
-        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, legacyId))
-        expect(row!.accessToken).toBeNull()
-      } finally {
-        await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
-      }
-    })
   })
 
   describe('task + issue', () => {
@@ -749,6 +730,21 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       expect(await statusOf(row.id)).toBe('completed')
       // One issue per post.
       await expect(file(row, 'task_and_issue')).rejects.toMatchObject({ statusCode: 409 })
+    })
+
+    it("a deleted task's issue being created is not shown as pending", async () => {
+      const row = await post('Deleted before created')
+      const filed = await file(row, 'task_and_issue')
+      const taskId = (filed as { taskId: string }).taskId
+      expect((await pendingGithubIssuesOfFeedback([row.id])).has(row.id)).toBe(true)
+      await db.update(task).set({ deletedAt: new Date() }).where(eq(task.id, taskId))
+      try {
+        expect((await pendingGithubIssuesOfFeedback([row.id])).has(row.id)).toBe(false)
+      } finally {
+        await db.update(task).set({ deletedAt: null }).where(eq(task.id, taskId))
+        // Its issue is created now, so no queued op is left for the tests after this one.
+        await runWorker()
+      }
     })
 
     it('needs Tasks on', async () => {
@@ -899,6 +895,55 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       expect(after.issues.get(row.id)).toMatchObject({ issueState: 'open' })
       expect(after.pending.has(row.id)).toBe(false)
       expect((await githubStateOfFeedback([])).issues.size).toBe(0)
+    })
+
+    it('the view says a project has issues while it no longer files new ones; a project without posts says no', async () => {
+      const row = await post('Filed before off')
+      await file(row, 'issue_only')
+      await choose('off', null)
+      const view = await feedbackGithubView({ id: fx.proj.id, settings: { tasksEnabled: true } }, false)
+      expect(view).toMatchObject({ mode: 'off', hasIssues: true })
+      expect((await feedbackGithubView({ id: randomUUID(), settings: {} }, false)).hasIssues).toBe(false)
+    })
+
+    it('a broken "issue only" link alone does not count as an issue', async () => {
+      const projectId = randomUUID()
+      const productId = randomUUID()
+      await db.insert(project).values({
+        id: projectId,
+        organizationId: fx.orgId,
+        name: 'Broken only',
+        slug: `broken-only-${projectId.slice(0, 8)}`,
+      })
+      try {
+        await db.insert(product).values({ id: productId, projectId, name: 'Main', slug: 'main' })
+        const feedbackId = randomUUID()
+        await db.insert(feedback).values({
+          id: feedbackId,
+          projectId,
+          productId,
+          title: 'Broken link only',
+          status: 'open',
+          voteCount: 0,
+          commentCount: 0,
+        })
+        const linkId = randomUUID()
+        await db.insert(feedbackGithubIssue).values({
+          id: linkId,
+          feedbackId,
+          repoId,
+          repoFullName: 'acme/web',
+          issueNumber: 999_001,
+          issueNodeId: `I_broken_${linkId}`,
+          state: 'broken',
+        })
+        const view = () => feedbackGithubView({ id: projectId, settings: {} }, false)
+        expect((await view()).hasIssues).toBe(false)
+        await db.update(feedbackGithubIssue).set({ state: 'linked' }).where(eq(feedbackGithubIssue.id, linkId))
+        expect((await view()).hasIssues).toBe(true)
+      } finally {
+        await db.delete(project).where(eq(project.id, projectId))
+      }
     })
   })
 

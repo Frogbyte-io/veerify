@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
-import { feedback, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
+import { feedback, project, projectMember } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -111,7 +111,7 @@ export interface FeedbackGithubConnectionDto {
 }
 
 export interface FeedbackGithubView extends FeedbackGithubSettings {
-  /** The GitHub App is set up on this server (otherwise only the old integration can be used). */
+  /** The GitHub App is set up on this server (otherwise feedback cannot be filed on GitHub). */
   appConfigured: boolean
   tasksEnabled: boolean
   /** The chosen connection, or null (none chosen, or it was disconnected). */
@@ -119,6 +119,35 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
   /** The project's connections (for project admins). */
   connections: FeedbackGithubConnectionDto[]
   canManage: boolean
+  /**
+   * Some post of the project has (or is getting) a GitHub issue, so the feedback list keeps its GitHub column on every
+   * page even while the project no longer files new ones.
+   */
+  hasIssues: boolean
+}
+
+/**
+ * Whether any post of the project shows a GitHub issue on the App, as the feedback list does: its own ("issue only")
+ * link while linked or being created (a broken one shows nothing; only the list shows links being created, the CSV
+ * does not), or a linked task's issue in any state.
+ */
+async function projectHasGithubIssues(projectId: string): Promise<boolean> {
+  const [direct] = await db
+    .select({ id: feedbackGithubIssue.id })
+    .from(feedbackGithubIssue)
+    .innerJoin(feedback, eq(feedback.id, feedbackGithubIssue.feedbackId))
+    .where(and(eq(feedback.projectId, projectId), inArray(feedbackGithubIssue.state, ['linked', 'pending_create'])))
+    .limit(1)
+  if (direct) return true
+  const [viaTask] = await db
+    .select({ id: taskGithubIssue.id })
+    .from(taskFeedbackLink)
+    .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(and(eq(feedback.projectId, projectId), isNull(task.deletedAt)))
+    .limit(1)
+  return Boolean(viaTask)
 }
 
 async function projectConnections(
@@ -155,6 +184,7 @@ export async function feedbackGithubView(
     connection: chosen.find((item) => item.id === settings.connectionId) ?? null,
     connections,
     canManage,
+    hasIssues: await projectHasGithubIssues(proj.id),
   }
 }
 
@@ -451,11 +481,6 @@ export async function fileFeedbackOnGithub(
     return { kind: 'task', taskId: viaTask.taskId, key: formatTaskKey(settingsRow.key, viaTask.number) }
   }
   if (viaTask) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
-  const [legacy] = await tx
-    .select({ id: githubIssueLink.id })
-    .from(githubIssueLink)
-    .where(eq(githubIssueLink.feedbackId, post.id))
-  if (legacy) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
 
   if (settings.mode === 'issue_only') {
     const id = randomUUID()
@@ -870,7 +895,15 @@ async function pendingOfChunk(feedbackIds: string[], pending: Map<string, string
     .select({ feedbackId: taskFeedbackLink.feedbackId, error: taskGithubIssue.syncError })
     .from(taskFeedbackLink)
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
-    .where(and(inArray(taskFeedbackLink.feedbackId, feedbackIds), eq(taskGithubIssue.state, 'pending_create')))
+    // A deleted task's issue is not shown (as in `githubIssuesOfFeedback` and `hasIssues`).
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(
+      and(
+        inArray(taskFeedbackLink.feedbackId, feedbackIds),
+        eq(taskGithubIssue.state, 'pending_create'),
+        isNull(task.deletedAt)
+      )
+    )
   for (const row of viaTasks) if (!pending.has(row.feedbackId)) pending.set(row.feedbackId, row.error)
 }
 
@@ -882,7 +915,7 @@ export interface FeedbackGithubIssueRef {
 
 /**
  * The GitHub issue each post shows (feedback list and CSV): its "issue only" link, else the issue of its first linked
- * task that has one; the old integration's link is the caller's fallback until 07D. Posts without one are left out.
+ * task that has one. Posts without one are left out.
  */
 export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, FeedbackGithubIssueRef>> {
   const found = new Map<string, FeedbackGithubIssueRef>()

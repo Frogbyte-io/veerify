@@ -128,17 +128,17 @@ From this version, `BETTER_AUTH_SECRET` keys carry explicit versions (`BETTER_AU
 
 ### Moving sign-in off the old GitHub OAuth app
 
-Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). Tokens of that app
-also keep the old feedback GitHub integration syncing; that integration is read-only since Stage 07C2 (feedback is
-filed through the App) and goes in Stage 07D. To switch sign-in:
+Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`), which also
+served the old per-project feedback GitHub integration. That integration was removed in Stage 07D (#186); feedback is
+filed through the App. To switch sign-in:
 
 1. Register the App and set the six `GITHUB_APP_*` variables (above), with `/api/auth/callback/github` among its
    Callback URLs. Do this before or together with deploying the version where sign-in uses the App.
 2. Deploy. GitHub users sign in through the App; GitHub asks each of them once to authorize it. Their account rows are
    found by GitHub user id, so nobody gets a second Veerify user.
-3. **Do not delete the old OAuth app** yet: the old feedback integration, read-only since Stage 07C2, keeps syncing
-   the issues it linked with the tokens it stored (it can no longer connect, so `GITHUB_CLIENT_ID` /
-   `GITHUB_CLIENT_SECRET` are unused). Stage 07D retires it once every project moved to the App.
+3. **Delete the old OAuth app** on GitHub and remove `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` from the deployment:
+   nothing reads them since Stage 07D, which removed the old feedback integration and its tables
+   (`github_integration`, `github_issue_link`).
 
 If the deploy happens without the App variables, GitHub sign-in is disabled until they are set; GitHub users can sign
 in with a magic link or "Forgot password" on the same email in the meantime.
@@ -244,17 +244,10 @@ text and a link back; only its open / closed state syncs; works with Tasks off),
 it can be connected from there too) and whether every new post is filed automatically. The feedback list offers
 "Create task + issue" / "Create GitHub issue" per post. Issues are created in the background with the installation
 token; the post moves from open to in progress once the issue exists, and closing the issue completes the post (not
-planned closes it). A project on the App no longer uses the old integration, so a post never gets two issues.
+planned closes it). A post gets at most one issue.
 
-## Moving from the old GitHub integration
-
-Projects that used the old per-project OAuth integration (`github_integration`) move to the App once one of the
-workspace's GitHub accounts (Workspace settings → GitHub) reaches their repository: right after an installation is
-linked, whenever repositories are added to one, with "Move" in Feedback settings → GitHub, or with
-`yarn github:legacy-migrate` (all projects; `--report` only prints where each stands). A moved project files feedback
-as "GitHub issue only" with its old auto-create choice, keeps its feedback ↔ issue links, and its old row stops creating
-issues and forgets its stored token. Workspace settings → GitHub lists the projects that have not moved yet, with the
-reason. The old integration is removed in Stage 07D once nothing is left on it.
+The older per-project OAuth integration (and its move to the App) was removed in Stage 07D (#186): its tables,
+routes, webhook and `GITHUB_CLIENT_*` variables are gone, and nothing of it is migrated.
 
 ## Local development
 

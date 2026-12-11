@@ -50,7 +50,7 @@ import { eq, and, desc, asc, or, ilike } from 'drizzle-orm'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
-import { feedback, feedbackCategory, githubIssueLink, product, project } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, product, project } from '~/server/database/schema/feedback'
 import { githubIssuesOfFeedback } from '~/server/services/github/feedback-issues'
 import { resolveFeedbackListScope } from '~/server/utils/feedback-access'
 
@@ -132,17 +132,11 @@ export default defineEventHandler(async (event) => {
         name: product.name,
         slug: product.slug,
       },
-      githubIssue: {
-        issueNumber: githubIssueLink.issueNumber,
-        issueUrl: githubIssueLink.issueUrl,
-        issueState: githubIssueLink.issueState,
-      },
     })
     .from(feedback)
     .leftJoin(feedbackCategory, eq(feedback.categoryId, feedbackCategory.id))
     .leftJoin(project, eq(feedback.projectId, project.id))
     .leftJoin(product, eq(feedback.productId, product.id))
-    .leftJoin(githubIssueLink, eq(githubIssueLink.feedbackId, feedback.id))
     .where(whereClause)
     .orderBy(desc(feedback.isPinned), orderFn(sortColumn))
 
@@ -161,7 +155,7 @@ export default defineEventHandler(async (event) => {
     'Created',
     'Updated',
   ]
-  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2).
+  // The App's links: an "issue only" link, else a linked task's issue (07C2).
   const appIssues = await githubIssuesOfFeedback(items.map((item) => item.feedback.id))
   const rows = items.map((item) => [
     escapeCsvField(item.feedback.title),
@@ -174,7 +168,7 @@ export default defineEventHandler(async (event) => {
     escapeCsvField(item.feedback.authorName),
     escapeCsvField(item.feedback.authorEmail),
     item.feedback.isPinned ? 'Yes' : 'No',
-    escapeCsvField(appIssues.get(item.feedback.id)?.issueUrl ?? item.githubIssue?.issueUrl),
+    escapeCsvField(appIssues.get(item.feedback.id)?.issueUrl),
     item.feedback.createdAt ? new Date(item.feedback.createdAt).toISOString() : '',
     item.feedback.updatedAt ? new Date(item.feedback.updatedAt).toISOString() : '',
   ])
