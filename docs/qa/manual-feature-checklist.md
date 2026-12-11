@@ -144,7 +144,8 @@ Use this as a pass/fail checklist for a manual regression run.
 - [ ] Appearance tab saves banner/theme/footer options
 - [ ] Custom footer renders on public board when enabled
 - [ ] Workspace settings → GitHub installs the GitHub App on a GitHub account
-- [ ] Feedback settings → GitHub loads the mode and lists the App's repositories; Connect adds one
+- [ ] Feedback settings → GitHub loads the mode and lists the App's repositories (at most 1,000 per installation; any
+      past that are not listed); Connect adds one
 - [ ] Feedback settings → GitHub saves the mode and automatic filing
 - [ ] Domain tab saves custom domain and verify check runs
 - [ ] Embed tab copy snippet works and iframe preview loads
