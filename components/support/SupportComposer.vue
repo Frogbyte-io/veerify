@@ -754,11 +754,12 @@ export default {
           body: payload,
         })
         // A reply without attachments waits a moment before it goes out, so it can be undone (#38).
-        const heldMessageId = kind === 'outgoing' && attachments.length === 0 ? response?.data?.message?.id : null
+        const undoMs = response?.data?.undoMs
+        const heldMessageId = Number.isFinite(undoMs) ? response?.data?.message?.id : null
         if (heldMessageId && import.meta.client) {
           window.dispatchEvent(
             new CustomEvent(SUPPORT_REPLY_HELD_EVENT, {
-              detail: { conversationId: submitConversationId, messageId: heldMessageId },
+              detail: { conversationId: submitConversationId, messageId: heldMessageId, undoMs },
             })
           )
         }

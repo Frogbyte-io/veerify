@@ -1,9 +1,11 @@
 /** How long an agent's reply waits before it goes out, so it can be undone (#38). */
 export const UNDO_SEND_SECONDS = 20
 export const UNDO_SEND_MS = UNDO_SEND_SECONDS * 1000
+/** The Undo toast closes this much before the server's hold ends (the reply's response and the click take time). */
+export const UNDO_SEND_MARGIN_MS = 1500
 
 /**
- * Window event the composer sends when a reply is held (`detail: { conversationId, messageId }`). A window event, not a
+ * Window event the composer sends when a reply is held (`detail: { conversationId, messageId, undoMs }`). A window event, not a
  * component event: the composer that sent the reply may already be replaced (the thread reloads) when the answer comes.
  */
 export const SUPPORT_REPLY_HELD_EVENT = 'veerify:support-reply-held'

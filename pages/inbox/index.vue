@@ -410,7 +410,12 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { storeUndoneReplyDraft, SUPPORT_REPLY_HELD_EVENT, UNDO_SEND_MS } from '~/lib/support-undo-send'
+import {
+  storeUndoneReplyDraft,
+  SUPPORT_REPLY_HELD_EVENT,
+  UNDO_SEND_MARGIN_MS,
+  UNDO_SEND_MS,
+} from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
@@ -1827,7 +1832,10 @@ export default {
       )
         return
 
-      this.isLoadingDetail = true
+      // Refreshing the open conversation (after a reply, Undo or a realtime event) keeps it on screen: the skeleton
+      // would unmount the composer and drop its attachments and uploads.
+      const refresh = this.conversationDetail?.id === conversationId && !this.detailError
+      if (!refresh) this.isLoadingDetail = true
       this.detailError = null
 
       try {
@@ -1856,7 +1864,8 @@ export default {
           return
         }
         if (!this.isCurrentConversation(generation, projectId, inboxId, conversationId)) return
-        this.detailError = 'Failed to load this conversation. Please try again.'
+        // A failed refresh keeps what is shown; the next refresh or event tries again.
+        if (!refresh) this.detailError = 'Failed to load this conversation. Please try again.'
       } finally {
         if (this.isCurrentConversation(generation, projectId, inboxId, conversationId)) this.isLoadingDetail = false
       }
@@ -2036,13 +2045,17 @@ export default {
      * changed (a resolve sent with it too) and returns its text to the composer as a draft.
      */
     handleReplyHeldEvent(event) {
-      const { conversationId, messageId } = event?.detail || {}
-      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId })
+      const { conversationId, messageId, undoMs } = event?.detail || {}
+      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId, undoMs })
     },
 
-    offerUndoSend({ conversationId, messageId }) {
+    offerUndoSend({ conversationId, messageId, undoMs }) {
+      // The server's hold, as it was when the reply committed, less a margin for the trip back: the toast never
+      // offers Undo after the server stopped taking it.
+      const remaining = (Number.isFinite(undoMs) ? undoMs : UNDO_SEND_MS) - UNDO_SEND_MARGIN_MS
+      if (remaining <= 0) return
       toast('Reply sent', {
-        duration: UNDO_SEND_MS,
+        duration: remaining,
         action: { label: 'Undo', onClick: () => void this.undoSend(conversationId, messageId) },
       })
     },
