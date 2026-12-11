@@ -52,6 +52,23 @@ async function withDeadline<T>(
   }
 }
 
+/** When this process started: a heartbeat last checked before it was checked by a process that has since stopped. */
+const PROCESS_STARTED_AT = new Date()
+
+function heartbeatTiming(monitor: StatusMonitorRow) {
+  return {
+    lastHeartbeatAt: monitor.lastHeartbeatAt,
+    createdAt: monitor.createdAt,
+    intervalSeconds: monitor.intervalSeconds,
+    graceSeconds: readMonitorConfig('heartbeat', monitor.config).graceSeconds,
+  }
+}
+
+/** The heartbeat's `heartbeat_resumed_at` after a check at `now` (see `heartbeatResumedAt`). */
+export function heartbeatResumeTime(monitor: StatusMonitorRow, now: Date): Date | null {
+  return heartbeatResumedAt({ ...monitor, ...heartbeatTiming(monitor) }, now, PROCESS_STARTED_AT)
+}
+
 /**
  * Runs one check for a monitor. Never throws: every failure becomes a `CheckResult` with `ok: false`.
  */
@@ -78,19 +95,8 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
         return await withDeadline(label, (sockets) =>
           checkDomain(readMonitorConfig('domain', monitor.config), now, sockets)
         )
-      case 'heartbeat': {
-        const config = readMonitorConfig('heartbeat', monitor.config)
-        return evaluateHeartbeat(
-          {
-            lastHeartbeatAt: monitor.lastHeartbeatAt,
-            createdAt: monitor.createdAt,
-            intervalSeconds: monitor.intervalSeconds,
-            graceSeconds: config.graceSeconds,
-            resumedAt: heartbeatResumedAt(monitor, now),
-          },
-          now
-        )
-      }
+      case 'heartbeat':
+        return evaluateHeartbeat({ ...heartbeatTiming(monitor), resumedAt: heartbeatResumeTime(monitor, now) }, now)
       case 'mail_delivery':
         // A database timeout, not a network failure: the network guard must not discard it.
         return await withDeadline(

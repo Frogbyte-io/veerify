@@ -11,8 +11,8 @@ import {
 import { project } from '~/server/database/schema/feedback'
 import { createLogger } from '~/server/utils/logger'
 import { isMonitorType, NETWORK_MONITOR_TYPES } from './config'
-import { runMonitorCheck } from './checks'
-import { heartbeatResumedAt, type CheckResult } from './evaluate'
+import { heartbeatResumeTime, runMonitorCheck } from './checks'
+import type { CheckResult } from './evaluate'
 import { localNetworkLooksDown } from './net'
 import { applyCheckResult, suspectLocalNetwork, type StateUpdate } from './state'
 import { deliverDueAlerts } from './alerts'
@@ -124,7 +124,7 @@ export async function recordCheckResult(
     // A heartbeat that fell due while Veerify was down is not judged yet (see `evaluateHeartbeat`).
     const countFailure = options.countFailure !== false && !result.inconclusive
     const update = applyCheckResult(fresh, result, checkedAt, { countFailure })
-    const resumedAt = fresh.type === 'heartbeat' ? heartbeatResumedAt(fresh, checkedAt) : null
+    const resumedAt = fresh.type === 'heartbeat' ? heartbeatResumeTime(fresh, checkedAt) : null
     const lastResult = {
       ok: result.ok,
       message: clip(result.message),

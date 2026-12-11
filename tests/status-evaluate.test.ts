@@ -187,6 +187,13 @@ describe('heartbeats across a Veerify outage', () => {
     expect(result.message).toContain('Veerify was unavailable until')
   })
 
+  it('does not count a ping expected before a short restart but due after it', () => {
+    // Expected 6 min ago, 1 min before Veerify came back; due (2 min grace) 4 min ago, after it: lost in the restart.
+    const resumedAt = minutesAgo(5)
+    const result = evaluateHeartbeat({ ...base, graceSeconds: 120, lastHeartbeatAt: minutesAgo(11), resumedAt }, now)
+    expect(result).toMatchObject({ ok: false, inconclusive: true })
+  })
+
   it('counts it once the job had a full interval after Veerify came back', () => {
     const resumedAt = minutesAgo(7)
     const result = evaluateHeartbeat({ ...base, lastHeartbeatAt: minutesAgo(24), resumedAt }, now)
@@ -194,19 +201,40 @@ describe('heartbeats across a Veerify outage', () => {
     expect(result.inconclusive).toBeUndefined()
   })
 
-  it('counts a ping that fell due after Veerify came back', () => {
+  it('counts a ping that was expected after Veerify came back', () => {
     const result = evaluateHeartbeat({ ...base, lastHeartbeatAt: minutesAgo(8), resumedAt: minutesAgo(5) }, now)
     expect(result.ok).toBe(false)
     expect(result.inconclusive).toBeUndefined()
   })
 
-  it('detects a gap in checking from the last check time', () => {
+  describe('heartbeatResumedAt', () => {
+    const longAgo = minutesAgo(600)
     const stored = minutesAgo(60)
-    expect(heartbeatResumedAt({ lastCheckedAt: minutesAgo(1), heartbeatResumedAt: stored }, now)).toBe(stored)
-    expect(heartbeatResumedAt({ lastCheckedAt: minutesAgo(1), heartbeatResumedAt: null }, now)).toBeNull()
-    expect(heartbeatResumedAt({ lastCheckedAt: null, heartbeatResumedAt: null }, now)).toBeNull()
-    const afterGap = new Date(now.getTime() - RUNNER_GAP_MS - 1000)
-    expect(heartbeatResumedAt({ lastCheckedAt: afterGap, heartbeatResumedAt: stored }, now)).toBe(now)
+    // Last ping 5 min ago: due 1 min from now.
+    const monitor = { ...base, lastHeartbeatAt: minutesAgo(5), heartbeatResumedAt: stored }
+
+    it('keeps the stored time while checks run every minute in this process', () => {
+      expect(heartbeatResumedAt({ ...monitor, lastCheckedAt: minutesAgo(1) }, now, longAgo)).toBe(stored)
+      expect(heartbeatResumedAt({ ...monitor, lastCheckedAt: null }, now, longAgo)).toBe(stored)
+    })
+
+    it('ends downtime after a gap in checking', () => {
+      const afterGap = new Date(now.getTime() - RUNNER_GAP_MS - 1000)
+      expect(heartbeatResumedAt({ ...monitor, lastCheckedAt: afterGap }, now, longAgo)).toBe(now)
+    })
+
+    it('ends downtime after a restart shorter than the gap', () => {
+      expect(
+        heartbeatResumedAt({ ...monitor, lastCheckedAt: minutesAgo(1) }, now, new Date(now.getTime() - 5000))
+      ).toBe(now)
+    })
+
+    it('gives no new grace to a ping that was already overdue at the last check', () => {
+      // Due 11 min ago, last checked 3 min ago: Veerify was up when it fell due.
+      const overdue = { ...monitor, lastHeartbeatAt: minutesAgo(17), lastCheckedAt: minutesAgo(3) }
+      expect(heartbeatResumedAt(overdue, now, longAgo)).toBe(stored)
+      expect(heartbeatResumedAt(overdue, now, new Date(now.getTime() - 5000))).toBe(stored)
+    })
   })
 })
 
