@@ -119,7 +119,11 @@ export async function enqueueOutboundDelivery(
       ...(hold
         ? {
             nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${hold.ms / 1000})`,
-            hold: { resolve: hold.resolve, automation: hold.automation },
+            hold: {
+              resolve: hold.resolve,
+              automation: hold.automation,
+              ...(hold.behaviour ? { behaviour: hold.behaviour } : {}),
+            },
           }
         : {}),
       createdAt: now,
@@ -142,11 +146,6 @@ export async function enqueueOutboundDelivery(
     kind: input.kind ?? 'email',
   })
   return hold && row?.nextAttemptAt ? { undoUntil: row.nextAttemptAt, undoMs: Math.max(0, Number(row.undoMs)) } : null
-}
-
-/** SQL: this message is not an agent reply still held for Undo (#38). Quotes and threading must skip held replies. */
-export function notHeldForUndo() {
-  return sql`NOT EXISTS (SELECT 1 FROM ${supportOutboundDelivery} WHERE ${supportOutboundDelivery.messageId} = ${conversationMessage.id} AND ${supportOutboundDelivery.hold} IS NOT NULL AND ${supportOutboundDelivery.releasedAt} IS NULL)`
 }
 
 export interface OutboundClaim {
@@ -928,8 +927,8 @@ export interface RunOutboundDeliveryWorkerDeps {
   /** Defaults to `reapAbandonedOutboundDeliveries` - injectable so unit tests never touch the db. */
   reap?: () => Promise<number>
   /**
-   * Defaults to releasing replies whose Undo hold ended and running their follow-ups
-   * (`server/utils/support-reply-hold.ts`) - injectable so unit tests never touch the db.
+   * Defaults to releasing replies whose Undo hold ended (`server/utils/support-reply-hold.ts`), so they can be claimed
+   * in this same pass - injectable so unit tests never touch the db. Their follow-ups run in their own pass.
    */
   releaseHeld?: () => Promise<void>
 }
@@ -952,11 +951,9 @@ export async function runOutboundDeliveryWorker(
   const releaseHeld =
     deps.releaseHeld ??
     (async () => {
-      // Imported here: releasing runs automation and conversation updates, which import the reply code that imports
-      // this module.
+      // Imported here: releasing uses conversation updates, which import the reply code that imports this module.
       const hold = await import('~/server/utils/support-reply-hold')
       await hold.releaseHeldReplies()
-      await hold.runHeldReplyFollowUps()
     })
   const maxBatch = deps.maxBatch ?? DEFAULT_WORKER_MAX_BATCH
 

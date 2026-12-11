@@ -159,6 +159,11 @@ export async function updateConversation(input: {
   existing: ConversationRow
   patch: ConversationUpdatePatch
   actor: { id: string; name?: string | null }
+  /**
+   * Checked with the conversation row locked, in the update's transaction: false changes nothing (a deferred change
+   * whose intent went stale, e.g. a held reply's "send and resolve", #38).
+   */
+  guard?: (locked: ConversationRow, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<boolean>
 }): Promise<{ conversation: ConversationRow; changed: boolean }> {
   const { existing, patch, actor } = input
   const conversationId = existing.id
@@ -220,6 +225,7 @@ export async function updateConversation(input: {
         data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
       })
     }
+    if (input.guard && !(await input.guard(locked, tx))) return { row: locked, changes: [], changed: false }
     if ('snoozedUntil' in patch && !('status' in patch) && locked.status !== 'snoozed') {
       throw snoozeEndedError()
     }

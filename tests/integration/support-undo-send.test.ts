@@ -13,10 +13,15 @@ import {
   conversationMessage,
   conversationTag,
   supportInbox,
+  slaPolicy,
+  slaTarget,
   supportOutboundDelivery,
   supportTag,
 } from '../../server/database/schema/support'
-import { notHeldForUndo } from '../../server/utils/outbound-delivery'
+import { runAutomationRules } from '../../server/utils/automation-engine'
+import { updateConversation } from '../../server/utils/conversation-update'
+import { fileInboundMessage } from '../../server/utils/inbound-intake'
+import { notHeldForUndo, visibleWhileHeld } from '../../server/utils/support-held-replies'
 import { commitMessageWithAttachments } from '../../server/utils/support-attachment-finalization'
 import { releaseHeldReply, runHeldReplyFollowUps } from '../../server/utils/support-reply-hold'
 import { undoConversationReply } from '../../server/utils/support-undo-send'
@@ -34,10 +39,13 @@ const ids = {
   other: `undo_other_${run}`,
   contact: `undo_contact_${run}`,
   tag: `undo_tag_${run}`,
+  sla: `undo_sla_${run}`,
 }
+const NEXT_RESPONSE_MINUTES = 30
 let displayId = 740000 + Math.floor(Math.random() * 1000)
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** A helpdesk conversation opened by a customer email (its Message-ID is `orig-<id>@example.org`). */
 async function newConversation(values: Partial<typeof conversation.$inferInsert> = {}) {
   const id = `undo_conversation_${randomUUID()}`
   await db.insert(conversation).values({
@@ -46,18 +54,87 @@ async function newConversation(values: Partial<typeof conversation.$inferInsert>
     projectId: ids.project,
     contactId: ids.contact,
     displayId: displayId++,
-    subject: 'Undo',
+    subject: `Undo ${id}`,
     status: 'open',
     nextResponseDueAt: new Date(Date.now() + 3600_000),
+    lastActivityAt: new Date(Date.now() - 60_000),
     ...values,
   })
+  await db.insert(conversationMessage).values({
+    id: `undo_first_${randomUUID()}`,
+    conversationId: id,
+    kind: 'incoming',
+    body: 'Hello',
+    senderKind: 'contact',
+    senderContactId: ids.contact,
+    channelMessageId: `orig-${id}@example.org`,
+    createdAt: new Date(Date.now() - 60_000),
+  })
   return id
+}
+
+/** A customer email through real inbound intake, replying to `inReplyTo` (a stored Message-ID). */
+async function customerWrites(inReplyTo: string, body = 'One more thing') {
+  const [inbox] = await db.select().from(supportInbox).where(eq(supportInbox.id, ids.inbox))
+  return db.transaction((tx) =>
+    fileInboundMessage(tx, {
+      inbox: { ...inbox!, autoReplyEnabled: false, autoReplyTemplate: null },
+      mailAddressId: null,
+      behaviour: 'helpdesk',
+      message: {
+        messageId: `customer-${randomUUID()}@example.org`,
+        inReplyTo,
+        references: [inReplyTo],
+        // Its own address: header threading is not tied to the contact.
+        from: { address: `undo-writer-${run}@example.com`, name: 'Customer' },
+        to: [{ address: inbox!.emailAddress! }],
+        cc: [],
+        envelopeRecipients: [{ address: inbox!.emailAddress! }],
+        subject: 'Re: something',
+        text: body,
+        html: null,
+        attachments: [],
+        receivedAt: new Date(),
+        rawHeaders: {},
+        isSpam: false,
+      },
+      body,
+      bodyHtml: null,
+      threading: 'thread',
+      ownAddresses: new Set([inbox!.emailAddress!]),
+      attachments: [],
+    })
+  )
+}
+
+/** End a reply's hold now and release it. */
+async function release(deliveryId: string) {
+  await db
+    .update(supportOutboundDelivery)
+    .set({ nextAttemptAt: new Date(Date.now() - 1000) })
+    .where(eq(supportOutboundDelivery.id, deliveryId))
+  return releaseHeldReply(deliveryId)
+}
+
+/** Run a released reply's follow-ups now. */
+async function followUps(deliveryId: string) {
+  await db
+    .update(supportOutboundDelivery)
+    .set({ followUpDueAt: new Date(Date.now() - 1000) })
+    .where(eq(supportOutboundDelivery.id, deliveryId))
+  return runHeldReplyFollowUps()
 }
 
 /** A reply committed the way the Inbox commits one, held for `holdMs`. */
 async function heldReply(
   conversationId: string,
-  input: { holdMs?: number; resolve?: boolean; body?: string; userId?: string } = {}
+  input: {
+    holdMs?: number
+    resolve?: boolean
+    body?: string
+    userId?: string
+    behaviour?: 'mail' | 'helpdesk'
+  } = {}
 ) {
   const [existing] = await db.select().from(conversation).where(eq(conversation.id, conversationId))
   const messageId = `undo_message_${randomUUID()}`
@@ -72,7 +149,12 @@ async function heldReply(
       referencesForStorage: null,
       deliveryPayload: { to: 'customer@example.com', subject: 'Re: Undo' },
     },
-    holdForUndo: { ms: input.holdMs ?? 20_000, resolve: input.resolve === true, automation: true },
+    holdForUndo: {
+      ms: input.holdMs ?? 20_000,
+      resolve: input.resolve === true,
+      automation: true,
+      ...(input.behaviour ? { behaviour: input.behaviour } : {}),
+    },
     message: {
       id: messageId,
       kind: 'outgoing',
@@ -114,6 +196,13 @@ beforeAll(async () => {
     .insert(contact)
     .values({ id: ids.contact, projectId: ids.project, name: 'Customer', email: `undo-c-${run}@example.com` })
   await db.insert(supportTag).values({ id: ids.tag, projectId: ids.project, name: `Undo ${run}` })
+  await db
+    .insert(slaPolicy)
+    .values({ id: ids.sla, projectId: ids.project, name: 'Default', conditions: {}, escalation: {}, isDefault: true })
+  await db.insert(slaTarget).values([
+    { id: `${ids.sla}_first`, slaPolicyId: ids.sla, metric: 'first_response', targetMinutes: 60 },
+    { id: `${ids.sla}_next`, slaPolicyId: ids.sla, metric: 'next_response', targetMinutes: NEXT_RESPONSE_MINUTES },
+  ])
 })
 
 afterAll(async () => {
@@ -136,6 +225,7 @@ describe('undo send (real Postgres)', () => {
       lastAgentReplyAt: null,
       nextResponseDueAt: before.nextResponseDueAt,
       assigneeUserId: null,
+      lastActivityAt: before.lastActivityAt,
     })
   })
 
@@ -144,7 +234,7 @@ describe('undo send (real Postgres)', () => {
     const { messageId } = await heldReply(conversationId)
     const result = await undoConversationReply({ conversationId, messageId, userId: ids.user })
     expect(result.body).toBe('Sorry, wrong customer')
-    expect(await messagesOf(conversationId)).toEqual([])
+    expect((await messagesOf(conversationId)).map((m) => m.id)).not.toContain(messageId)
     expect(
       await db.select().from(supportOutboundDelivery).where(eq(supportOutboundDelivery.messageId, messageId))
     ).toEqual([])
@@ -163,9 +253,44 @@ describe('undo send (real Postgres)', () => {
     ).rejects.toMatchObject({ statusCode: 409, data: { error: { code: 'ALREADY_SENT' } } })
   })
 
-  it('a held reply is never quoted or threaded on', async () => {
+  it('until released, a held reply shows only to its author', async () => {
     const conversationId = await newConversation()
-    const { messageId } = await heldReply(conversationId)
+    const { messageId, delivery } = await heldReply(conversationId)
+    const threadFor = async (userId: string) =>
+      (
+        await db
+          .select({ id: conversationMessage.id })
+          .from(conversationMessage)
+          .where(and(eq(conversationMessage.conversationId, conversationId), visibleWhileHeld(userId)))
+      ).map((row) => row.id)
+    expect(await threadFor(ids.user)).toContain(messageId)
+    expect(await threadFor(ids.other)).not.toContain(messageId)
+    expect(await release(delivery.id)).toBe(true)
+    expect(await threadFor(ids.other)).toContain(messageId)
+  })
+
+  it('a held reply is never threaded on by inbound mail, nor read by automation as the newest message', async () => {
+    const conversationId = await newConversation()
+    const { messageId } = await heldReply(conversationId, { body: 'secret apologies' })
+    const filed = await customerWrites(`${messageId}@example.com`, 'Unrelated')
+    expect(filed.conversationId).not.toBe(conversationId)
+    // Newest message of `conversationId` is the held reply; rules read the customer's message instead.
+    const ruleId = `undo_rule_${randomUUID()}`
+    await db.insert(automationRule).values({
+      id: ruleId,
+      projectId: ids.project,
+      inboxId: ids.inbox,
+      name: 'Tag apologies (fallback)',
+      trigger: 'conversation_updated',
+      conditions: { all: [{ field: 'body', operator: 'contains', value: 'apologies' }] },
+      actions: [{ type: 'add_tag', tagId: ids.tag }],
+    })
+    try {
+      const result = await runAutomationRules({ conversationId, trigger: 'conversation_updated', dryRun: true })
+      expect(result.evaluations.find((e) => e.ruleId === ruleId)?.matched).toBe(false)
+    } finally {
+      await db.delete(automationRule).where(eq(automationRule.id, ruleId))
+    }
     const visible = await db
       .select({ id: conversationMessage.id })
       .from(conversationMessage)
@@ -173,18 +298,22 @@ describe('undo send (real Postgres)', () => {
     expect(visible.map((row) => row.id)).not.toContain(messageId)
   })
 
-  it('the release applies the reply: times, deadline and auto-claim; Undo is then refused', async () => {
+  it('the release applies the reply: times, deadline, activity time and auto-claim; Undo is then refused', async () => {
     const conversationId = await newConversation()
-    const { messageId, delivery } = await heldReply(conversationId, { holdMs: 1 })
-    await wait(20)
-    expect(await releaseHeldReply(delivery.id)).toBe(true)
+    const before = await rowOf(conversationId)
+    const { messageId, delivery } = await heldReply(conversationId)
+    expect(await release(delivery.id)).toBe(true)
     const [message] = await db.select().from(conversationMessage).where(eq(conversationMessage.id, messageId))
-    expect(await rowOf(conversationId)).toMatchObject({
+    const after = await rowOf(conversationId)
+    expect(after).toMatchObject({
       firstResponseAt: message!.createdAt,
       lastAgentReplyAt: message!.createdAt,
       nextResponseDueAt: null,
       assigneeUserId: ids.user,
     })
+    expect(after.lastActivityAt!.getTime()).toBeGreaterThan(before.lastActivityAt!.getTime())
+    // Shared feeds see it from its release on.
+    expect(message!.ingestedAt.getTime()).toBeGreaterThan(message!.createdAt.getTime())
     const [released] = await db
       .select()
       .from(supportOutboundDelivery)
@@ -197,23 +326,44 @@ describe('undo send (real Postgres)', () => {
     })
   })
 
-  it('the release keeps the deadline of a customer message from the hold, and another owner', async () => {
+  it('a customer email during the first reply hold gets its next-reply deadline at release', async () => {
     const conversationId = await newConversation({ assigneeUserId: ids.other })
-    const { delivery } = await heldReply(conversationId, { holdMs: 1 })
-    const deadline = new Date(Date.now() + 7200_000)
-    await db.insert(conversationMessage).values({
-      id: `undo_incoming_${randomUUID()}`,
-      conversationId,
-      kind: 'incoming',
-      body: 'One more thing',
-      senderKind: 'contact',
-      senderContactId: ids.contact,
-      createdAt: new Date(Date.now() + 5),
-    })
-    await db.update(conversation).set({ nextResponseDueAt: deadline }).where(eq(conversation.id, conversationId))
-    await wait(20)
-    expect(await releaseHeldReply(delivery.id)).toBe(true)
-    expect(await rowOf(conversationId)).toMatchObject({ nextResponseDueAt: deadline, assigneeUserId: ids.other })
+    const { delivery } = await heldReply(conversationId)
+    const filed = await customerWrites(`orig-${conversationId}@example.org`)
+    expect(filed.conversationId).toBe(conversationId)
+    const [incoming] = await db.select().from(conversationMessage).where(eq(conversationMessage.id, filed.messageId))
+    expect(await release(delivery.id)).toBe(true)
+    const after = await rowOf(conversationId)
+    expect(after.nextResponseDueAt!.getTime()).toBe(incoming!.createdAt.getTime() + NEXT_RESPONSE_MINUTES * 60_000)
+    expect(after.assigneeUserId).toBe(ids.other)
+  })
+
+  it('a customer email during a later reply hold keeps the deadline intake gave it', async () => {
+    const conversationId = await newConversation({ firstResponseAt: new Date(Date.now() - 30_000) })
+    const { delivery } = await heldReply(conversationId)
+    await customerWrites(`orig-${conversationId}@example.org`)
+    const deadline = (await rowOf(conversationId)).nextResponseDueAt
+    expect(deadline).not.toBeNull()
+    expect(await release(delivery.id)).toBe(true)
+    expect((await rowOf(conversationId)).nextResponseDueAt).toEqual(deadline)
+  })
+
+  it('a type switch sent with the reply waits for the release', async () => {
+    const conversationId = await newConversation()
+    const { delivery } = await heldReply(conversationId, { behaviour: 'mail' })
+    const switchActivity = async () =>
+      (await messagesOf(conversationId)).filter((m) => m.kind === 'activity' && m.body?.toLowerCase().includes('mail'))
+    expect((await rowOf(conversationId)).behaviour).toBe('helpdesk')
+    expect(await switchActivity()).toHaveLength(0)
+
+    expect(await release(delivery.id)).toBe(true)
+    expect((await rowOf(conversationId)).behaviour).toBe('mail')
+    expect(await switchActivity()).toHaveLength(1)
+    // Its `conversation_updated` rules are a follow-up of the release.
+    await followUps(delivery.id)
+    const [row] = await db.select().from(supportOutboundDelivery).where(eq(supportOutboundDelivery.id, delivery.id))
+    expect(row!.hold).toMatchObject({ behaviour: 'mail', switched: true })
+    expect(row!.followUpDueAt).toBeNull()
   })
 
   it('follow-ups run the reply rules once, on the reply body, then send and resolve', async () => {
@@ -230,12 +380,10 @@ describe('undo send (real Postgres)', () => {
     try {
       const conversationId = await newConversation()
       const { messageId, delivery } = await heldReply(conversationId, {
-        holdMs: 1,
         resolve: true,
         body: 'Our apologies for the delay',
       })
-      await wait(20)
-      expect(await releaseHeldReply(delivery.id)).toBe(true)
+      expect(await release(delivery.id)).toBe(true)
       // A newer message does not change what the rule reads.
       await db.insert(conversationMessage).values({
         id: `undo_note_${randomUUID()}`,
@@ -247,7 +395,7 @@ describe('undo send (real Postgres)', () => {
         isPrivate: true,
         createdAt: new Date(Date.now() + 1000),
       })
-      expect(await runHeldReplyFollowUps()).toBeGreaterThanOrEqual(1)
+      expect(await followUps(delivery.id)).toBeGreaterThanOrEqual(1)
 
       const tags = await db.select().from(conversationTag).where(eq(conversationTag.conversationId, conversationId))
       expect(tags.map((tag) => tag.tagId)).toEqual([ids.tag])
@@ -256,14 +404,46 @@ describe('undo send (real Postgres)', () => {
       expect(await runsOf()).toMatchObject([{ eventKey: `message_created:${messageId}`, status: 'applied' }])
 
       // A follow-up run again (a worker died before finishing) does not run the rule twice.
-      await db
-        .update(supportOutboundDelivery)
-        .set({ followUpDueAt: new Date(Date.now() - 1000) })
-        .where(eq(supportOutboundDelivery.id, delivery.id))
-      await runHeldReplyFollowUps()
+      await followUps(delivery.id)
       expect(await runsOf()).toHaveLength(1)
     } finally {
       await db.delete(automationRule).where(eq(automationRule.id, ruleId))
     }
+  })
+
+  describe('send and resolve is skipped when its intent went stale', () => {
+    const resolvedAfter = async (change: (conversationId: string) => Promise<void>) => {
+      const conversationId = await newConversation()
+      const { delivery } = await heldReply(conversationId, { resolve: true })
+      expect(await release(delivery.id)).toBe(true)
+      await change(conversationId)
+      await followUps(delivery.id)
+      return rowOf(conversationId)
+    }
+    const actor = { id: ids.other, name: 'Other Agent' }
+    const patch = async (conversationId: string, value: Parameters<typeof updateConversation>[0]['patch']) => {
+      await updateConversation({ existing: await rowOf(conversationId), patch: value, actor })
+    }
+
+    it('the customer wrote after the reply', async () => {
+      const row = await resolvedAfter((id) => customerWrites(`orig-${id}@example.org`).then(() => undefined))
+      expect(row.status).toBe('open')
+    })
+
+    it('it was moved to Trash', async () => {
+      const row = await resolvedAfter((id) => patch(id, { deleted: true }))
+      expect(row.status).toBe('open')
+      expect(row.deletedAt).not.toBeNull()
+    })
+
+    it('it was switched to plain mail', async () => {
+      const row = await resolvedAfter((id) => patch(id, { behaviour: 'mail' }))
+      expect(row.status).toBe('open')
+    })
+
+    it('it was archived meanwhile', async () => {
+      const row = await resolvedAfter((id) => patch(id, { status: 'closed' }))
+      expect(row.status).toBe('closed')
+    })
   })
 })

@@ -850,13 +850,19 @@ export const supportEmailEvent = pgTable(
 )
 
 /**
- * An agent reply held for Undo (#38). While held, the reply changes nothing else on its conversation; what it would
- * change is applied when the hold is released (`server/utils/support-reply-hold.ts`): the reply times and deadline,
- * the auto-claim, then (as follow-ups) its `message_created` rules (`automation`) and "send and resolve" (`resolve`).
+ * An agent reply held for Undo (#38). While held, the reply exists only for its author and changes nothing else on its
+ * conversation; what it would change is applied when the hold is released (`server/utils/support-reply-hold.ts`): a
+ * type switch, the reply times and deadline, the auto-claim, then (as follow-ups) its rules and "send and resolve".
  */
 export interface SupportReplyHold {
   resolve: boolean
   automation: boolean
+  /** "Send as plain mail / support case": the type switch the reply asked for, applied at release. */
+  behaviour?: 'mail' | 'helpdesk'
+  /** Set at release when that switch changed the type: its `conversation_updated` rules are a follow-up. */
+  switched?: boolean
+  /** Set at release: the conversation's behaviour once released, so a later "send and resolve" can tell a switch. */
+  releasedBehaviour?: string
 }
 
 // Durable outbound-delivery outbox (Stage 04, delta D-21). Message insertion

@@ -7,6 +7,7 @@ import {
   conversationAttachment,
   conversationMessage,
   supportAttachmentUpload,
+  type SupportReplyHold,
 } from '~/server/database/schema/support'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { enqueueOutboundDelivery } from '~/server/utils/outbound-delivery'
@@ -242,9 +243,10 @@ export interface CommitMessageWithAttachmentsInput {
   /**
    * Hold an outgoing reply `ms` before it is sent, so its author can undo it (#38). A held reply changes nothing else
    * on the conversation (reply times, deadline, auto-claim); the release applies that, then the follow-ups: its
-   * `message_created` rules (`automation`) and "send and resolve" (`resolve`). Ignored with attachments.
+   * `message_created` rules (`automation`), "send and resolve" (`resolve`) and a type switch (`behaviour`). Ignored
+   * with attachments.
    */
-  holdForUndo?: { ms: number; resolve: boolean; automation: boolean }
+  holdForUndo?: { ms: number } & SupportReplyHold
 }
 
 /** Insert the canonical message graph and consume the reservation atomically. */
@@ -317,8 +319,9 @@ export async function commitMessageWithAttachments(
         )
       }
 
+      // A held reply is not activity yet (#38): `lastActivityAt` moves when it is released.
       const conversationUpdates: Partial<typeof conversation.$inferInsert> = {
-        lastActivityAt: now,
+        ...(hold ? {} : { lastActivityAt: now }),
         updatedAt: now,
       }
       if (input.outgoing && !hold) {

@@ -33,7 +33,9 @@ import {
 } from '~/server/database/schema/support'
 import { emailDomain, parseReferences } from '~/server/services/support-channels/types'
 import { buildOutgoingReply } from '~/server/utils/outbound-reply'
-import { notHeldForUndo, runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
+import { runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
+
 import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { isSenderAllowedForProject } from '~/server/utils/sender-enforcement'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
@@ -45,6 +47,12 @@ import {
 } from '~/server/utils/support-attachment-finalization'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Released replies' follow-ups (`support-reply-hold.ts`, imported lazily: it imports the conversation updates). */
+async function runReplyFollowUps() {
+  const { runHeldReplyFollowUps } = await import('~/server/utils/support-reply-hold')
+  await runHeldReplyFollowUps()
+}
 
 const logger = createConsola().withTag('veerify').withTag('support-outbound')
 
@@ -308,6 +316,11 @@ export async function createConversationReply(params: CreateConversationReplyPar
     }
   }
 
+  // Held for Undo (#38): only a reply from the Inbox without attachments. A held reply's type switch waits for the
+  // release too (`server/utils/support-reply-hold.ts`), like everything else it changes.
+  const willHold = Boolean(params.holdForUndo && isOutgoing && reservation.length === 0)
+  const deferredBehaviour = willHold && behaviourSwitch ? body.behaviour : undefined
+  if (deferredBehaviour) behaviourSwitch = null
   const { undo, ...created } = await commitMessageWithAttachments({
     reservation,
     conversationId,
@@ -324,7 +337,12 @@ export async function createConversationReply(params: CreateConversationReplyPar
     beforeCommit: params.beforeCommit,
     holdForUndo:
       params.holdForUndo && isOutgoing
-        ? { ms: UNDO_SEND_MS, resolve: Boolean(body.resolve), automation: !params.skipAutomation }
+        ? {
+            ms: UNDO_SEND_MS,
+            resolve: Boolean(body.resolve),
+            automation: !params.skipAutomation,
+            ...(deferredBehaviour ? { behaviour: deferredBehaviour } : {}),
+          }
         : undefined,
     message: {
       id: newMessageId,
@@ -343,14 +361,17 @@ export async function createConversationReply(params: CreateConversationReplyPar
   })
 
   // Published after the transaction commits, never inside it - the agent UI
-  // must not wait on SMTP (design.md).
-  await publishConversationEvent({
-    type: 'message.created',
-    projectId: existing.projectId,
-    inboxId: existing.inboxId,
-    conversationId,
-    messageId: created.id,
-  })
+  // must not wait on SMTP (design.md). A held reply is published when it is released: until then only its author
+  // sees it, and the author's page reloads the thread itself.
+  if (!undo) {
+    await publishConversationEvent({
+      type: 'message.created',
+      projectId: existing.projectId,
+      inboxId: existing.inboxId,
+      conversationId,
+      messageId: created.id,
+    })
+  }
   // Off the response path: its rules may call webhooks, and a held reply's Undo window is already running.
   if (behaviourSwitch && !body.resolve) {
     void announceConversationUpdated(existing, session.user.id).catch((error) => {
@@ -365,6 +386,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
       conversationId,
       trigger: 'message_created',
       actorUserId: session.user.id,
+      messageId: created.id,
     })
   }
 
@@ -402,8 +424,14 @@ export async function createConversationReply(params: CreateConversationReplyPar
         })
       })
     // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
-    if (undo) setTimeout(runWorker, undo.undoMs + 1000).unref?.()
-    else runWorker()
+    // Its follow-ups (rules, a resolve) run in their own pass after it, never ahead of sending.
+    if (undo) {
+      setTimeout(() => {
+        void runWorker()
+          .then(() => runReplyFollowUps())
+          .catch(() => {})
+      }, undo.undoMs + 1000).unref?.()
+    } else runWorker()
   }
 
   return {
