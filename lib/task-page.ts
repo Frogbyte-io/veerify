@@ -10,6 +10,17 @@ import { groupTasksByLabel, groupTasksByProject, groupTasksByStatus, type TaskGr
 /** Rows per page of the list. */
 export const TASK_PAGE_SIZE = 100
 
+/**
+ * The most tasks the Board and People layouts load at once. Their columns count what is loaded, so they read the
+ * whole list (in pages the API accepts) instead of one page sorted by update, which left tasks out of their columns.
+ */
+export const BOARD_TASK_LIMIT = 2000
+
+/** How many tasks a layout loads before Load more: the whole list (up to a cap) for column layouts. */
+export function taskLoadMinimum(layout: string | undefined): number {
+  return layout === 'board' || layout === 'people' ? BOARD_TASK_LIMIT : TASK_PAGE_SIZE
+}
+
 /** The `/api/tasks/list` query for a view state. */
 export function taskListQuery(
   state: ViewState,
