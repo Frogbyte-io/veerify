@@ -6,6 +6,15 @@
  * `needs-install` there until the dashboard runs standalone.
  */
 
+import {
+  INVALID_KEY_MESSAGE,
+  type PushBrowser,
+  PushSubscribeError,
+  classifyPushSubscribeError,
+  detectPushBrowser,
+  isValidVapidKey,
+} from '~/lib/push-errors'
+
 export const SERVICE_WORKER_URL = '/sw.js'
 
 // Narrowly typed alias: Nitro's typed `$fetch` resolves against every API route and exceeds
@@ -91,10 +100,16 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
+const ACTIVATION_TIMEOUT_MS = 10_000
+
+/**
+ * The worker's current registration, once active. Not `navigator.serviceWorker.ready`: that promise settles
+ * once per page, so after `freshRegistration` replaced the registration it would keep returning the old one.
+ */
 async function readyRegistration(): Promise<ServiceWorkerRegistration | null> {
   const registration = await registerServiceWorker()
   if (!registration) return null
-  return (await navigator.serviceWorker.ready) || registration
+  return (await waitForActive(registration, ACTIVATION_TIMEOUT_MS)) ? registration : null
 }
 
 export async function currentSubscription(): Promise<PushSubscription | null> {
@@ -105,9 +120,14 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 
 /**
  * Ask for permission (must run from a user gesture on Safari), subscribe, and register the device.
- * Throws an Error with a user-facing message on failure.
+ * Throws an Error with a user-facing message on failure (a `PushSubscribeError` when subscribing failed).
+ *
+ * A failed subscribe that may come from stale browser state (an old subscription, a broken service worker
+ * registration, Firefox's "Error retrieving push subscription") is retried once on a fresh registration.
  */
 export async function enablePush(publicKey: string): Promise<PushSubscription> {
+  // A broken server key fails every browser: say so before asking for permission.
+  const key = decodeVapidKey(publicKey)
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new Error(
@@ -119,28 +139,106 @@ export async function enablePush(publicKey: string): Promise<PushSubscription> {
   const registration = await readyRegistration()
   if (!registration) throw new Error('Could not start the notification service on this device.')
 
-  const key = urlBase64ToUint8Array(publicKey)
-  let subscription = await registration.pushManager.getSubscription()
-  // A subscription made with an older VAPID key can't receive our pushes: replace it.
-  if (subscription && !sameKey(subscription.options.applicationServerKey, key)) {
-    await subscription.unsubscribe()
-    subscription = null
-  }
-  if (!subscription) {
-    try {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: key as BufferSource,
-      })
-    } catch (error) {
-      // e.g. Brave with Google push services off, or a browser profile without a push service.
-      const detail = error instanceof Error && error.message ? ` (${error.message})` : ''
-      throw new Error(`This browser couldn't register for push notifications${detail}.`)
-    }
-  }
-
+  const subscription = await subscribeWithRecovery(registration, key, currentPushBrowser(), registerServiceWorker)
   await registerSubscription(subscription)
   return subscription
+}
+
+/**
+ * Subscribe; on an error that may be stale state, reset the registration (`register` registers the worker
+ * again) and try once more. Throws `PushSubscribeError`. Exported for tests.
+ */
+export async function subscribeWithRecovery(
+  registration: ServiceWorkerRegistration,
+  key: Uint8Array,
+  browser: PushBrowser,
+  register: () => Promise<ServiceWorkerRegistration | null>,
+  activationTimeoutMs = ACTIVATION_TIMEOUT_MS
+): Promise<PushSubscription> {
+  try {
+    return await subscribeWith(registration, key)
+  } catch (error) {
+    const info = classifyPushSubscribeError(error, browser)
+    console.warn('[push] subscribe failed', info.code, error)
+    if (!info.recoverable) throw new PushSubscribeError(info, error)
+    const fresh = await freshRegistration(registration, register, activationTimeoutMs)
+    if (!fresh) throw new PushSubscribeError(info, error)
+    try {
+      return await subscribeWith(fresh, key)
+    } catch (retryError) {
+      const retryInfo = classifyPushSubscribeError(retryError, browser)
+      console.warn('[push] subscribe failed after resetting the service worker', retryInfo.code, retryError)
+      throw new PushSubscribeError(retryInfo, retryError)
+    }
+  }
+}
+
+function decodeVapidKey(publicKey: string): Uint8Array {
+  let key: Uint8Array
+  try {
+    key = urlBase64ToUint8Array(publicKey)
+  } catch (error) {
+    throw new PushSubscribeError({ code: 'invalid-key', recoverable: false, message: INVALID_KEY_MESSAGE }, error)
+  }
+  if (!isValidVapidKey(key)) {
+    throw new PushSubscribeError({ code: 'invalid-key', recoverable: false, message: INVALID_KEY_MESSAGE })
+  }
+  return key
+}
+
+function currentPushBrowser() {
+  const nav = navigator as Navigator & { brave?: unknown }
+  return detectPushBrowser(nav.userAgent || '', Boolean(nav.brave))
+}
+
+async function subscribeWith(registration: ServiceWorkerRegistration, key: Uint8Array): Promise<PushSubscription> {
+  const existing = await registration.pushManager.getSubscription()
+  if (existing) {
+    if (sameKey(existing.options.applicationServerKey, key)) return existing
+    // A subscription made with an older VAPID key can't receive our pushes: replace it.
+    await existing.unsubscribe()
+  }
+  return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key as BufferSource })
+}
+
+/**
+ * Drop the old subscription and service worker registration, register the worker again and wait until it
+ * is active. `navigator.serviceWorker.ready` would still resolve to the old registration, so it isn't used.
+ */
+async function freshRegistration(
+  old: ServiceWorkerRegistration,
+  register: () => Promise<ServiceWorkerRegistration | null>,
+  activationTimeoutMs: number
+): Promise<ServiceWorkerRegistration | null> {
+  try {
+    await (await old.pushManager.getSubscription())?.unsubscribe()
+  } catch {
+    // The registration goes next anyway.
+  }
+  try {
+    await old.unregister()
+  } catch {
+    return null
+  }
+  const registration = await register()
+  if (!registration) return null
+  return (await waitForActive(registration, activationTimeoutMs)) ? registration : null
+}
+
+/** Resolves true once the registration has an active worker, false on timeout or a redundant worker. */
+export function waitForActive(registration: ServiceWorkerRegistration, timeoutMs: number): Promise<boolean> {
+  if (registration.active) return Promise.resolve(true)
+  const worker = registration.installing || registration.waiting
+  if (!worker) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(Boolean(registration.active)), timeoutMs)
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'activated' || worker.state === 'redundant') {
+        clearTimeout(timer)
+        resolve(worker.state === 'activated')
+      }
+    })
+  })
 }
 
 /** Was this subscription made with the server's current VAPID key? (False after a key rotation.) */
