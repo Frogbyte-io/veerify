@@ -124,16 +124,12 @@ export default {
   },
 
   methods: {
-    // The roadmap shows feedback items, which only Feedback lets you add and move between statuses.
+    // A tool that is on but builds on one that is off (Roadmap shows feedback items) says so.
     rowDescription(feature) {
-      if (
-        feature.key === 'roadmapEnabled' &&
-        this.localFeatures.roadmapEnabled &&
-        !this.localFeatures.feedbackEnabled
-      ) {
-        return `${feature.description}. It shows feedback items: switch on Feedback to add them and set their status.`
-      }
-      return feature.description
+      const off = (feature.requires || []).filter((key) => !this.localFeatures[key])
+      if (!this.localFeatures[feature.key] || off.length === 0) return feature.description
+      const names = off.map((key) => MODULES.find((m) => m.key === key)?.label || key).join(' and ')
+      return `${feature.description}. It needs ${names}: switch it on to add and update items.`
     },
 
     toggleFeature(feature, value) {

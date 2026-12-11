@@ -6,7 +6,9 @@ import {
   MODULES,
   PUBLIC_SITE_MODULE_KEYS,
   hasPublicSiteTool,
+  TOOL_PRESETS,
   isModuleEnabled,
+  missingRequiredTools,
   isModuleKey,
   projectModulesFromTools,
   publicSiteLabel,
@@ -83,5 +85,21 @@ describe('module registry', () => {
     expect(publicSiteLabel({ isPublic: true, modules: projectModulesFromTools(['roadmapEnabled']) })).toBe('Public')
     expect(publicSiteLabel({ isPublic: false, modules: projectModulesFromTools(['feedbackEnabled']) })).toBe('Private')
     expect(publicSiteLabel({ isPublic: false })).toBe('Private')
+  })
+
+  it('suggests the tools a pick builds on', () => {
+    expect(missingRequiredTools(['roadmapEnabled'])).toEqual([{ tool: 'feedbackEnabled', neededBy: 'roadmapEnabled' }])
+    expect(missingRequiredTools(['roadmapEnabled', 'feedbackEnabled'])).toEqual([])
+    expect(missingRequiredTools([])).toEqual([])
+  })
+
+  it('has presets made of real tools whose dependencies are included', () => {
+    for (const preset of TOOL_PRESETS) {
+      expect(
+        preset.tools.every((tool) => MODULE_KEYS.includes(tool)),
+        preset.id
+      ).toBe(true)
+      expect(missingRequiredTools(preset.tools), preset.id).toEqual([])
+    }
   })
 })

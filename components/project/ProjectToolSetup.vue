@@ -1,6 +1,25 @@
 <template>
   <div class="space-y-5" data-testid="project-tool-setup">
     <div class="space-y-2">
+      <div class="space-y-1.5">
+        <p class="text-xs text-muted-foreground">Start from</p>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Tool presets">
+          <Button
+            v-for="preset in presets"
+            :key="preset.id"
+            type="button"
+            size="sm"
+            :variant="activePreset === preset.id ? 'secondary' : 'outline'"
+            :aria-pressed="activePreset === preset.id ? 'true' : 'false'"
+            :title="preset.description"
+            :disabled="disabled"
+            :data-testid="`project-tool-preset-${preset.id}`"
+            @click="applyPreset(preset)"
+          >
+            {{ preset.label }}
+          </Button>
+        </div>
+      </div>
       <div class="flex items-baseline justify-between gap-2">
         <p class="text-sm font-medium">Tools</p>
         <p class="text-xs text-muted-foreground">{{ countLabel }}</p>
@@ -44,6 +63,27 @@
           </span>
         </button>
       </div>
+      <div
+        v-for="item in missing"
+        :key="item.tool"
+        class="flex items-center justify-between gap-3 rounded-md bg-warning/10 px-3 py-2 text-xs"
+        data-testid="project-tool-missing"
+      >
+        <span
+          >{{ labelOf(item.neededBy) }} shows {{ labelOf(item.tool).toLowerCase() }} items. Add
+          {{ labelOf(item.tool) }}?</span
+        >
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          :disabled="disabled"
+          :data-testid="`project-tool-add-${item.tool}`"
+          @click="toggle(item.tool)"
+        >
+          Add {{ labelOf(item.tool) }}
+        </Button>
+      </div>
       <p class="text-xs text-muted-foreground">You can switch tools on or off later in Project settings → Tools.</p>
     </div>
 
@@ -59,7 +99,7 @@
 </template>
 
 <script>
-import { MODULES, hasPublicSiteTool } from '~/lib/modules'
+import { MODULES, TOOL_PRESETS, hasPublicSiteTool, missingRequiredTools } from '~/lib/modules'
 import { cn } from '~/lib/utils'
 
 export default {
@@ -76,7 +116,7 @@ export default {
   emits: ['update:modelValue', 'update:isPublic'],
 
   data() {
-    return { tools: MODULES }
+    return { tools: MODULES, presets: TOOL_PRESETS }
   },
 
   computed: {
@@ -85,6 +125,14 @@ export default {
     },
     showsVisibility() {
       return hasPublicSiteTool(this.picked)
+    },
+    // The preset the picks match exactly, if any
+    activePreset() {
+      const picked = [...this.modelValue].sort().join(',')
+      return this.presets.find((preset) => [...preset.tools].sort().join(',') === picked)?.id || null
+    },
+    missing() {
+      return missingRequiredTools(this.modelValue)
     },
     countLabel() {
       const count = this.modelValue.length
@@ -95,6 +143,16 @@ export default {
 
   methods: {
     cn,
+    labelOf(key) {
+      return MODULES.find((module) => module.key === key)?.label || key
+    },
+    applyPreset(preset) {
+      if (this.disabled) return
+      this.$emit(
+        'update:modelValue',
+        MODULES.map((module) => module.key).filter((key) => preset.tools.includes(key))
+      )
+    },
     isPicked(key) {
       return this.picked[key] === true
     },
