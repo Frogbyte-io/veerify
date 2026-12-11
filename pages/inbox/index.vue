@@ -412,6 +412,7 @@
 import { toast } from 'vue-sonner'
 import { loadActiveProject } from '~/lib/active-project'
 import { undoStatusPatch } from '~/lib/support-snooze'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import {
@@ -1949,9 +1950,9 @@ export default {
           await this.recoverFromForbiddenInbox({ generation, projectId, inboxId })
           return
         }
-        toast.error(err?.data?.error?.message || 'Failed to update this conversation')
+        toast.error(apiErrorMessage(err, 'Failed to update this conversation'))
         // 409: it changed underneath (a snooze that already ended); show it as it is now.
-        if ((err?.statusCode ?? err?.response?.status) === 409) {
+        if (apiErrorStatus(err) === 409) {
           await Promise.all([
             this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
             this.loadMessages({ generation, projectId, inboxId, conversationId }),
@@ -2052,7 +2053,7 @@ export default {
           await this.recoverFromForbiddenInbox({ generation, projectId, inboxId })
           return
         }
-        toast.error(err?.data?.error?.message || 'Failed to update this conversation')
+        toast.error(apiErrorMessage(err, 'Failed to update this conversation'))
         return
       }
       if (!this.isCurrentContext(generation, projectId, inboxId)) return
