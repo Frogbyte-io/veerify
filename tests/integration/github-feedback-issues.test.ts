@@ -731,6 +731,21 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       await expect(file(row, 'task_and_issue')).rejects.toMatchObject({ statusCode: 409 })
     })
 
+    it("a deleted task's issue being created is not shown as pending", async () => {
+      const row = await post('Deleted before created')
+      const filed = await file(row, 'task_and_issue')
+      const taskId = (filed as { taskId: string }).taskId
+      expect((await pendingGithubIssuesOfFeedback([row.id])).has(row.id)).toBe(true)
+      await db.update(task).set({ deletedAt: new Date() }).where(eq(task.id, taskId))
+      try {
+        expect((await pendingGithubIssuesOfFeedback([row.id])).has(row.id)).toBe(false)
+      } finally {
+        await db.update(task).set({ deletedAt: null }).where(eq(task.id, taskId))
+        // Its issue is created now, so no queued op is left for the tests after this one.
+        await runWorker()
+      }
+    })
+
     it('needs Tasks on', async () => {
       const row = await post('No tasks here')
       await expect(

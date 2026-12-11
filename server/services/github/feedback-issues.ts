@@ -894,7 +894,15 @@ async function pendingOfChunk(feedbackIds: string[], pending: Map<string, string
     .select({ feedbackId: taskFeedbackLink.feedbackId, error: taskGithubIssue.syncError })
     .from(taskFeedbackLink)
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
-    .where(and(inArray(taskFeedbackLink.feedbackId, feedbackIds), eq(taskGithubIssue.state, 'pending_create')))
+    // A deleted task's issue is not shown (as in `githubIssuesOfFeedback` and `hasIssues`).
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(
+      and(
+        inArray(taskFeedbackLink.feedbackId, feedbackIds),
+        eq(taskGithubIssue.state, 'pending_create'),
+        isNull(task.deletedAt)
+      )
+    )
   for (const row of viaTasks) if (!pending.has(row.feedbackId)) pending.set(row.feedbackId, row.error)
 }
 
