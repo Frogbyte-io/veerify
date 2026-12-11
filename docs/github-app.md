@@ -101,11 +101,13 @@ with "GitHub sign-in isn't available on this server".
   session's creation; the account's email is told), then unlinks. With an older sign-in it offers the email link to
   `/reset-password` instead, which also creates the password login.
 - Moving a GitHub account to another Veerify user (`server/services/auth/github-move.ts`): Connect GitHub on the target
-  fails with `account_already_linked_to_different_user`, and Settings offers **Move GitHub to this account**. That
-  records a request for this browser session (`POST /api/user/github-move`, 10 minutes, one use, in `verification`) and
-  runs Connect GitHub again. When better-auth's callback refuses the link, `handleAuthRequest` (`lib/auth.ts`) checks
-  the GitHub id that callback verified on github.com and the session's request, then moves the account row and emails
-  the previous user, who can still sign in by email link or password reset. Without both, nothing moves.
+  fails with `account_already_linked_to_different_user`, and Settings offers **Move GitHub to this account**. That starts
+  better-auth's Connect GitHub on the server (`POST /api/user/github-move`) and records a one-use, 10-minute request for
+  exactly that OAuth state (in `verification`). In that callback, after better-auth checked the state cookie and read
+  the profile on github.com, `mapProfileToUser` moves the account row; better-auth then stores the new tokens on it as
+  for any Connect GitHub. `handleAuthRequest` (`lib/auth.ts`) gives each callback the scope that holds its state. The
+  previous user is emailed and can still sign in by email link or password reset. A cancelled or expired move, or any
+  other Connect GitHub, moves nothing.
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
 
@@ -180,7 +182,7 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   GitHub itself (the repository picker, or a read of the repository) or an admin's confirmation.
 - **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
   shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
-- GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).
+- GitHub users are matched to Veerify users by their GitHub account (Settings → Integrations or GitHub sign-in).
 
 ## Issue sync (Veerify → GitHub)
 

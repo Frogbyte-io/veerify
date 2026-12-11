@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { and, eq, gt, ne } from 'drizzle-orm'
+import { and, eq, gt, like, lt, ne } from 'drizzle-orm'
 import { createConsola } from 'consola'
 import { db } from '~/server/database/drizzle'
 import { account, user, verification } from '~/server/database/schema/auth'
 import { sendGithubSignInMovedEmail } from '~/lib/email'
-import { recentGithubLogin, recordGithubIdentity } from './github-identity'
+import { recentGithubLogin } from './github-identity'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
 
@@ -69,6 +69,10 @@ export async function onVerifiedGithubProfile(profile: { id?: unknown }) {
 /** Records that `userId` asked to move the GitHub account of the Connect GitHub with this OAuth `state` to them. */
 export async function startGithubMove(input: { userId: string; state: string }, now = new Date()) {
   const expiresAt = new Date(now.getTime() + GITHUB_MOVE_INTENT_TTL_MS)
+  // Requests that were cancelled on GitHub or never came back.
+  await db
+    .delete(verification)
+    .where(and(like(verification.identifier, `${INTENT_PREFIX}%`), lt(verification.expiresAt, now)))
   await db.insert(verification).values({
     id: randomUUID(),
     identifier: INTENT_PREFIX + input.state,
@@ -128,11 +132,9 @@ export async function moveGithubAccount(
     return { moved: true, fromUserId: row.userId, toUserId: targetUserId }
   })
 
-  if (result.moved) {
-    // `user.githubId` / `githubLogin` and the Tasks catch-up, as for any newly linked GitHub account.
-    await recordGithubIdentity({ providerId: 'github', accountId: input.githubId, userId: result.toUserId })
-    void notifyPreviousOwner(result.fromUserId, input.githubId, now)
-  }
+  // `user.githubId` / `githubLogin` and the Tasks catch-up follow from better-auth's token update on the moved row right
+  // after (the account update hook in lib/auth.ts), as for any Connect GitHub.
+  if (result.moved) void notifyPreviousOwner(result.fromUserId, input.githubId, now)
   return result
 }
 

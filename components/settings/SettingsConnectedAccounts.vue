@@ -327,6 +327,7 @@ export default {
       this.confirmPassword = ''
       this.passwordError = ''
       this.needsFreshSignIn = false
+      this.passwordLinkSent = false
       this.showPasswordDialog = true
     },
 

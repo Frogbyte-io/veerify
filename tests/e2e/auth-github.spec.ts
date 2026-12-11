@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { and, eq } from 'drizzle-orm'
-import { account, user } from '../../server/database/schema/auth'
+import { account, user, verification } from '../../server/database/schema/auth'
 import { db } from './helpers/db'
 import { E2E_GITHUB, requireFakeGithubApp } from './helpers/github-app'
 import { loginViaProgrammaticPage, withOriginHeaders } from './helpers/auth'
@@ -177,5 +177,75 @@ test('Disconnect asks a GitHub-only user for a password first, then disconnects 
     expect(signIn.ok()).toBe(true)
   } finally {
     await db.delete(user).where(eq(user.id, solo.id))
+  }
+})
+
+test('a GitHub account that belongs to another Veerify account: Settings explains it and Move starts GitHub', async ({
+  page,
+}) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, TEST_EMAIL))
+  await db.delete(account).where(and(eq(account.userId, me.id), eq(account.providerId, 'github')))
+  const github = await stubGithubCom(page)
+
+  // Where better-auth sends the browser when Connect GitHub finds the account on another user.
+  await page.goto('/settings?tab=integrations&github=link-failed&error=account_already_linked_to_different_user', {
+    waitUntil: 'domcontentloaded',
+  })
+  const problem = page.getByTestId('settings-github-link-problem')
+  await expect(problem).toContainText('That GitHub account signs in to another Veerify account', { timeout: 90_000 })
+  await expect(page).not.toHaveURL(/error=/)
+
+  await problem.getByTestId('settings-github-move').click()
+  await expect.poll(() => github.length, { timeout: 30_000 }).toBeGreaterThan(0)
+  expect(github[0].origin + github[0].pathname).toBe('https://github.com/login/oauth/authorize')
+  expect(github[0].searchParams.get('client_id')).toBe(E2E_GITHUB.clientId)
+  // The move request is tied to exactly this OAuth round trip.
+  const state = github[0].searchParams.get('state') ?? ''
+  const requests = await db
+    .select({ value: verification.value })
+    .from(verification)
+    .where(eq(verification.identifier, `github-move:${state}`))
+  expect(requests).toEqual([{ value: me.id }])
+  await db.delete(verification).where(eq(verification.identifier, `github-move:${state}`))
+})
+
+test('the password link from email sets a password on /reset-password', async ({ page }) => {
+  const email = `e2e-reset-${randomUUID()}@example.com`
+  const signUp = await page.request.post('/api/auth/sign-up/email', {
+    headers: withOriginHeaders('/signup'),
+    data: { name: 'Reset Me', email, password: 'temporary-password-1' },
+  })
+  expect(signUp.ok(), await signUp.text()).toBe(true)
+  const [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, email))
+  try {
+    // What the emailed link carries (better-auth's reset token), as if the user clicked it.
+    const token = randomUUID().replace(/-/g, '')
+    await db.insert(verification).values({
+      id: randomUUID(),
+      identifier: `reset-password:${token}`,
+      value: me.id,
+      expiresAt: new Date(Date.now() + 3600_000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    await page.goto(`/reset-password?token=${token}`, { waitUntil: 'domcontentloaded' })
+    const form = page.getByTestId('reset-password-form')
+    await expect(form.getByRole('button', { name: 'Set password' })).toBeEnabled({ timeout: 90_000 })
+    await form.getByLabel('New password', { exact: true }).fill('a-reset-password-12')
+    await form.getByLabel('Confirm new password').fill('a-reset-password-12')
+    await form.getByRole('button', { name: 'Set password' }).click()
+    await expect(page.getByTestId('reset-password-done')).toBeVisible({ timeout: 30_000 })
+    const signIn = await page.request.post('/api/auth/sign-in/email', {
+      headers: withOriginHeaders('/login'),
+      data: { email, password: 'a-reset-password-12' },
+    })
+    expect(signIn.ok()).toBe(true)
+
+    // The same link again, or no token: a clear expired message with a way to get a new one.
+    await page.goto(`/reset-password?token=${token}&error=INVALID_TOKEN`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('reset-password-invalid')).toBeVisible({ timeout: 30_000 })
+  } finally {
+    await db.delete(user).where(eq(user.id, me.id))
   }
 })
