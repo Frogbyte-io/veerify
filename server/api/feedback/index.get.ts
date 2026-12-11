@@ -62,7 +62,7 @@ import { getAnonSession } from '~/server/utils/anonymous-session'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIssueLink, product, project, vote } from '~/server/database/schema/feedback'
-import { githubIssuesOfFeedback, pendingGithubIssuesOfFeedback } from '~/server/services/github/feedback-issues'
+import { githubStateOfFeedback } from '~/server/services/github/feedback-issues'
 import { resolveFeedbackListScope } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
 
@@ -188,10 +188,7 @@ export default defineEventHandler(async (event) => {
   const memberFeedbackIds = items
     .filter((item) => memberProjectIds.has(item.feedback.projectId))
     .map((item) => item.feedback.id)
-  const [appIssues, appPending] = await Promise.all([
-    githubIssuesOfFeedback(memberFeedbackIds),
-    pendingGithubIssuesOfFeedback(memberFeedbackIds),
-  ])
+  const { issues: appIssues, pending: appPending } = await githubStateOfFeedback(memberFeedbackIds)
   const result = items.map((item) => {
     const isMember = memberProjectIds.has(item.feedback.projectId)
     const isOwn = session?.user
