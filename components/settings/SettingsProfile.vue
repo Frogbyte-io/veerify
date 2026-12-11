@@ -6,6 +6,10 @@
   >
     <!-- Loading state -->
     <div v-if="isLoading" class="space-y-4">
+      <div class="flex items-center gap-3">
+        <Skeleton class="h-12 w-12 rounded-full" />
+        <Skeleton class="h-8 w-40" />
+      </div>
       <div class="space-y-2">
         <Skeleton class="h-4 w-20" />
         <Skeleton class="h-8 w-full" />
@@ -25,6 +29,69 @@
     <!-- Profile form -->
     <form v-else id="settings-profile-form" @submit.prevent="handleSubmit">
       <FieldGroup>
+        <Field>
+          <FieldLabel for="avatar-file"> Avatar </FieldLabel>
+          <div class="flex flex-wrap items-center gap-3" data-testid="settings-avatar">
+            <Avatar class="h-12 w-12">
+              <AvatarImage v-if="avatarUrl" :src="avatarUrl" :alt="user.name" />
+              <AvatarFallback>{{ initials }}</AvatarFallback>
+            </Avatar>
+            <input
+              id="avatar-file"
+              ref="avatarInput"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              class="hidden"
+              data-testid="settings-avatar-input"
+              @change="onAvatarFile"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="avatarBusy"
+              data-testid="settings-avatar-upload"
+              @click="$refs.avatarInput.click()"
+            >
+              <Icon
+                :name="avatarBusy === 'upload' ? 'lucide:loader-2' : 'lucide:upload'"
+                :class="['h-4 w-4', avatarBusy === 'upload' && 'animate-spin']"
+              />
+              {{ hasPhoto ? 'Change photo' : 'Upload photo' }}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="avatarBusy"
+              data-testid="settings-avatar-critter"
+              @click="critterPickerOpen = true"
+            >
+              <Icon name="lucide:shuffle" class="h-4 w-4" />
+              Pick a critter
+            </Button>
+            <Button
+              v-if="hasPhoto"
+              type="button"
+              variant="ghost"
+              size="sm"
+              :disabled="avatarBusy"
+              data-testid="settings-avatar-remove"
+              @click="removeAvatar"
+            >
+              <Icon
+                :name="avatarBusy === 'remove' ? 'lucide:loader-2' : 'lucide:trash-2'"
+                :class="['h-4 w-4', avatarBusy === 'remove' && 'animate-spin']"
+              />
+              Remove photo
+            </Button>
+          </div>
+          <SettingsCritterPicker v-model:open="critterPickerOpen" :current-image="avatarUrl" @saved="onAvatarChanged" />
+          <FieldDescription>
+            A critter, or a JPEG, PNG or WebP photo up to 2 MB. Shown to people in your workspaces.
+          </FieldDescription>
+        </Field>
+
         <Field :data-invalid="fieldErrors.name ? 'true' : undefined">
           <FieldLabel for="name"> Full Name </FieldLabel>
           <Input
@@ -85,6 +152,9 @@
 <script>
 import { authClient } from '~/lib/auth-client'
 import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+import { parseCritterAvatarUrl } from '~/lib/critter-avatar'
+import { announceUserImage, avatarFileProblem, deleteUserAvatar, uploadUserAvatar } from '~/lib/user-avatar'
 
 export default {
   name: 'SettingsProfile',
@@ -106,6 +176,11 @@ export default {
         email: '',
       },
       isSaving: false,
+      /** `upload` or `remove` while the avatar changes; it is saved by itself, not with Save Changes. */
+      avatarBusy: '',
+      /** The avatar after a change here, until the session reports it (`undefined`: the session's). */
+      avatarOverride: undefined,
+      critterPickerOpen: false,
       // Shown after an email change until the page is reloaded: the new address needs verifying.
       verificationNotice: '',
     }
@@ -114,6 +189,25 @@ export default {
   computed: {
     user() {
       return this.session?.user || null
+    },
+
+    avatarUrl() {
+      return this.avatarOverride !== undefined ? this.avatarOverride : this.user?.image || null
+    },
+
+    /** A photo (uploaded or from GitHub) rather than a critter: only a photo can be removed. */
+    hasPhoto() {
+      return Boolean(this.avatarUrl) && !parseCritterAvatarUrl(this.avatarUrl)
+    },
+
+    initials() {
+      return (this.user?.name || this.user?.email || '?')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0])
+        .join('')
+        .toUpperCase()
     },
 
     isLoading() {
@@ -149,6 +243,8 @@ export default {
         // Watch for changes
         watch(session, (newSession) => {
           this.session = newSession
+          // The session now reports the avatar itself (also a change made in another tab).
+          this.avatarOverride = undefined
           if (newSession?.user) {
             this.formData = {
               name: newSession.user.name || '',
@@ -257,6 +353,44 @@ export default {
         toast.error(errorMessage)
       } finally {
         this.isSaving = false
+      }
+    },
+
+    async onAvatarFile(event) {
+      const file = event?.target?.files?.[0]
+      if (event?.target) event.target.value = ''
+      // The Avatar label opens the picker too, past the disabled buttons.
+      if (!file || this.avatarBusy) return
+      const problem = avatarFileProblem(file)
+      if (problem) {
+        toast.error(problem)
+        return
+      }
+      this.avatarBusy = 'upload'
+      try {
+        this.onAvatarChanged(await uploadUserAvatar(file))
+        toast.success('Avatar updated')
+      } catch (error) {
+        toast.error(apiErrorMessage(error, 'Could not update your avatar'))
+      } finally {
+        this.avatarBusy = ''
+      }
+    },
+
+    onAvatarChanged(image) {
+      this.avatarOverride = image
+      announceUserImage(image)
+    },
+
+    async removeAvatar() {
+      this.avatarBusy = 'remove'
+      try {
+        this.onAvatarChanged(await deleteUserAvatar())
+        toast.success('Photo removed')
+      } catch (error) {
+        toast.error(apiErrorMessage(error, 'Could not remove your avatar'))
+      } finally {
+        this.avatarBusy = ''
       }
     },
 

@@ -3,9 +3,11 @@ import {
   getCustomDomainVerifiedTemplate,
   getDeviceKeyIssuedTemplate,
   getEmailVerificationTemplate,
+  getGithubSignInMovedTemplate,
   getFeedbackConfirmationTemplate,
   getMagicLinkTemplate,
   getOrganizationInvitationTemplate,
+  getPasswordAddedTemplate,
   getPasswordResetTemplate,
   getSubscriptionConfirmationTemplate,
   getStatusChangeNotificationTemplate,
@@ -218,6 +220,22 @@ interface DeviceKeyIssuedEmailOptions {
   settingsUrl: string
 }
 
+interface GithubSignInMovedEmailOptions {
+  to: string
+  name: string
+  githubLogin: string | null
+  movedAt: Date
+  signInUrl: string
+}
+
+interface PasswordAddedEmailOptions {
+  to: string
+  name: string
+  email: string
+  addedAt: Date
+  resetUrl: string
+}
+
 const dedicatedTransports = new Map<string, Transporter>()
 
 /** One pooled transporter per distinct dedicated config, built on first use. */
@@ -316,6 +334,28 @@ export async function sendDeviceKeyIssuedEmail(options: DeviceKeyIssuedEmailOpti
     text: template.text,
   })
   return result
+}
+
+export async function sendGithubSignInMovedEmail(options: GithubSignInMovedEmailOptions) {
+  const template = getGithubSignInMovedTemplate(options)
+
+  return sendEmail({
+    to: options.to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+  })
+}
+
+export async function sendPasswordAddedEmail(options: PasswordAddedEmailOptions) {
+  const template = getPasswordAddedTemplate(options)
+
+  return sendEmail({
+    to: options.to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+  })
 }
 
 export async function sendPasswordResetEmail(options: PasswordResetOptions) {

@@ -7,7 +7,8 @@
  *     description: >
  *       Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it)
  *       and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it
- *       cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`).
+ *       cannot be set to false), and/or turns automatic import of routed issues on or off (`autoImport`). `autoImportScope` picks which open issues it
+ *       takes: `assigned` (to someone who can open the project) or `all` (also unassigned ones).
  *       `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become
  *       visible to everyone who can open the project, which its sync needs. `syncDirection` is `both` (two-way) or
  *       `from_github` (GitHub → Veerify only: Veerify never writes to the repository). `defaultType` and
@@ -36,6 +37,7 @@
  *               labelFilter: { type: string, nullable: true, maxLength: 50 }
  *               isDefault: { type: boolean, enum: [true] }
  *               autoImport: { type: boolean }
+ *               autoImportScope: { type: string, enum: [assigned, all] }
  *               confirmPrivate: { type: boolean, enum: [true] }
  *               syncDirection: { type: string, enum: [both, from_github] }
  *               defaultType: { type: string, enum: [bug, story, task] }
@@ -50,7 +52,7 @@
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { z } from 'zod'
-import { SYNC_DIRECTIONS } from '~/lib/github-repo-settings'
+import { AUTO_IMPORT_SCOPES, SYNC_DIRECTIONS } from '~/lib/github-repo-settings'
 import { TASK_PRIORITIES, TASK_TYPES } from '~/lib/tasks'
 import { requireGithubApp } from '~/server/services/github/config'
 import { parseLabelFilter, updateConnection } from '~/server/services/github/repos'
@@ -63,6 +65,7 @@ const bodySchema = z
     labelFilter: z.string().max(200).nullable().optional(),
     isDefault: z.boolean().optional(),
     autoImport: z.boolean().optional(),
+    autoImportScope: z.enum(AUTO_IMPORT_SCOPES).optional(),
     confirmPrivate: z.literal(true).optional(),
     syncDirection: z.enum(SYNC_DIRECTIONS).optional(),
     defaultType: z.enum(TASK_TYPES).optional(),
@@ -78,6 +81,7 @@ export default defineEventHandler(async (event) => {
     ...(body.labelFilter !== undefined ? { labelFilter: parseLabelFilter(body.labelFilter) } : {}),
     ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
     ...(body.autoImport !== undefined ? { autoImport: body.autoImport } : {}),
+    ...(body.autoImportScope !== undefined ? { autoImportScope: body.autoImportScope } : {}),
     ...(body.confirmPrivate ? { confirmPrivate: true } : {}),
     ...(body.syncDirection !== undefined ? { syncDirection: body.syncDirection } : {}),
     ...(body.defaultType !== undefined ? { defaultType: body.defaultType } : {}),

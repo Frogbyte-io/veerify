@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
 vi.mock('~/server/services/github/feedback-issues', () => ({
   githubIssuesOfFeedback: vi.fn(async () => new Map()),
   pendingGithubIssuesOfFeedback: vi.fn(async () => new Map()),
+  githubStateOfFeedback: vi.fn(async () => ({ issues: new Map(), pending: new Map() })),
 }))
 vi.mock('~/server/database/drizzle', () => {
   const chain: Record<string, unknown> = {}

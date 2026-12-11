@@ -1,5 +1,5 @@
 {
-  "id": "ae22d126-3708-4f7a-96cc-18706f92349b",
+  "id": "393e335a-ebd4-4160-b9fe-bf2fc7ff9749",
   "prevId": "9bb34d4f-67b5-40fc-a622-d92d16e7bf08",
   "version": "7",
   "dialect": "postgresql",
@@ -5896,22 +5896,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "conversation_snooze_due_idx": {
-          "name": "conversation_snooze_due_idx",
-          "columns": [
-            {
-              "expression": "snoozed_until",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"conversation\".\"status\" = 'snoozed' and \"conversation\".\"snoozed_until\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -20151,6 +20135,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "auto_import_scope": {
+          "name": "auto_import_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'assigned'"
+        },
         "repo_visibility": {
           "name": "repo_visibility",
           "type": "text",
@@ -20360,6 +20351,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "github_repo_connection_auto_import_scope_check": {
+          "name": "github_repo_connection_auto_import_scope_check",
+          "value": "\"github_repo_connection\".\"auto_import_scope\" in ('assigned','all')"
+        },
         "github_repo_connection_direction_check": {
           "name": "github_repo_connection_direction_check",
           "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"
