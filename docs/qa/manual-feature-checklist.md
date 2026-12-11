@@ -39,11 +39,12 @@ This is a practical inventory of implemented features you can test right now.
 ### Products and project settings
 
 - Product list and create flow
-- Product settings tabs (General, Categories, Appearance, GitHub, Domain, Embed, Danger Zone)
+- Product settings tabs (General, Categories, Appearance, Domain, Embed, Danger Zone)
 - Product general settings (name, slug, description, public/private)
 - Category CRUD (name, icon, color, description, default handling, reassignment on delete)
 - Public board appearance customization (banner, theme mode, footer toggles, custom footer)
-- GitHub integration (connect account, select repo, sync toggles, auto-create issue options)
+- GitHub: install the GitHub App in Workspace settings → GitHub, then pick the repository and how posts are filed
+  (mode, automatic filing) in Feedback settings → GitHub
 - Custom domain setup and DNS verification
 - Embed iframe snippet generation and live preview
 - Product delete flow
@@ -142,9 +143,10 @@ Use this as a pass/fail checklist for a manual regression run.
 - [ ] Deleting category can reassign existing feedback
 - [ ] Appearance tab saves banner/theme/footer options
 - [ ] Custom footer renders on public board when enabled
-- [ ] GitHub tab loads integration state and repo selector
-- [ ] GitHub connect button initiates OAuth connect flow
-- [ ] GitHub settings save (sync/auto-create toggles)
+- [ ] Workspace settings → GitHub installs the GitHub App on a GitHub account
+- [ ] Feedback settings → GitHub loads the mode and lists the App's repositories (at most 1,000 per installation; any
+      past that are not listed); Connect adds one
+- [ ] Feedback settings → GitHub saves the mode and automatic filing
 - [ ] Domain tab saves custom domain and verify check runs
 - [ ] Embed tab copy snippet works and iframe preview loads
 - [ ] Danger zone delete product removes product from list

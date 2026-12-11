@@ -472,12 +472,16 @@ provider_id = 'github'` (migration `0093`), so racing OAuth callbacks cannot lin
    `BETTER_AUTH_SECRET_PREV_VERSION=0` before deploying (the app refuses to start otherwise); version 2 is only for
    actually replacing the current key later.
 4. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
-5. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: the feedback GitHub integration still uses
-   them. Stage 07 retires them.
+5. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app until 07D: the feedback GitHub integration
+   used them. 07D (#186) removed both; delete the old OAuth app.
 
 # Stage 07 — what it inherits from Stage 06 (user decision 2026-12-08)
 
-The old feedback GitHub integration stays until Stage 07 has replaced it:
+> **Historical.** What shipped: step 1 in 07C2; step 2 was built in 07C2 and then dropped, with the whole old
+> integration and `GITHUB_CLIENT_*`, in 07D (#186), 2026-12-10, as there were no customers to move. Nothing below is
+> still to do; do not bring the old integration or its migration back.
+
+The plan as decided on 2026-12-08: the old feedback GitHub integration stays until Stage 07 has replaced it:
 
 1. **Auto-create a GitHub issue from feedback on the App:** a per-project setting next to the 06B repository
    connections (which connected repository new feedback goes to, and whether to create issues automatically), issues

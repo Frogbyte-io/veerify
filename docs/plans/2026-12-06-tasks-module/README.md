@@ -41,8 +41,8 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 07A   | GitHub sync: inbound issue and comment webhooks → tasks, snapshot, badges                      | 02, 06C       | [stage-07-github-sync.md](stage-07-github-sync.md)     | Active                    |
 | 07B   | GitHub sync: outbox worker, outbound pushes, create issue, conflicts and resolve dialog        | 07A           | [stage-07-github-sync.md](stage-07-github-sync.md)     | Active                    |
 | 07B2  | GitHub sync: reconcile job and since sweep, installation lifecycle hardening                   | 07B           | [stage-07-github-sync.md](stage-07-github-sync.md)     | Active                    |
-| 07C   | GitHub sync: import picker, feedback → task + issue or issue only on the App, legacy migration | 07B2          | [stage-07-github-sync.md](stage-07-github-sync.md)     | Planned                   |
-| 07D   | GitHub sync: remove the old feedback GitHub integration and `GITHUB_CLIENT_*`                  | 07C           | [stage-07-github-sync.md](stage-07-github-sync.md)     | Planned (after migration) |
+| 07C   | GitHub sync: import picker, feedback → task + issue or issue only on the App                   | 07B2          | [stage-07-github-sync.md](stage-07-github-sync.md)     | Done (#175, #198)         |
+| 07D   | GitHub sync: remove the old feedback GitHub integration and `GITHUB_CLIENT_*`                  | 07C           | [stage-07-github-sync.md](stage-07-github-sync.md)     | Done (#186, no migration) |
 | 08A   | Tasks labels: per-project labels, chips, picker, `labels` filter and group by label in views   | 05B           | [stage-08-labels.md](stage-08-labels.md)               | Active                    |
 | 08B   | GitHub label mapping: per-repository mapping, two-way label sync, `label` webhook              | 07B, 07C, 08A | [stage-08-labels.md](stage-08-labels.md)               | Planned                   |
 | 09A   | Quick done, Undo, bulk select and edits, `X`/`D` shortcuts, project picker in quick-create     | 06C           | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active                    |
@@ -95,8 +95,8 @@ occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and fol
 "Create task" on an Inbox conversation. Ships as 05A (due dates in the UI, following, due-date reminders) and 05B
 (recurrence, custom reminders, task from Inbox).
 
-**06 — GitHub App.** Sign-in moves off the old OAuth app (which, with `GITHUB_CLIENT_*`, stays through Stage 07 for
-the feedback GitHub integration); App env and
+**06 — GitHub App.** Sign-in moves off the old OAuth app (which, with `GITHUB_CLIENT_*`, stayed for the feedback GitHub
+integration until 07D removed both); App env and
 `docs/github-app.md`; "Sign in with GitHub" on the App's OAuth client with encrypted tokens;
 installation and `githubRepoConnection` settings in `/tasks/settings`. Ships as 06A (config, verified installs,
 webhook receiver), 06B (repo connections, routing) and 06C (login on the App, encrypted tokens).
@@ -104,9 +104,10 @@ webhook receiver), 06B (repo connections, routing) and 06C (login on the App, en
 **07 — Sync.** Ships as 07A (`issues` / `issue_comment` webhooks → tasks and comments, the link and snapshot
 tables, auto-import, badges), 07B (outbound pushes as the acting user through an outbox, conflict detection and
 resolve dialog, create issue), 07B2 (the reconcile job and since sweep from `design.md`, installation lifecycle
-hardening), 07C (pick-and-import page, feedback → task + issue on
-the App, migrating the old feedback integration's settings and links) and 07D (removing the old integration and
-`GITHUB_CLIENT_*` once the legacy report is empty or the user accepts what it lists; user decision 2026-12-08).
+hardening), 07C (pick-and-import page, feedback → task + issue or issue only on
+the App) and 07D (removing the old integration and `GITHUB_CLIENT_*`). 07C2 also built a move of the old feedback
+integration's settings and links onto the App; with no customers yet, 07D (#186) removed the old integration together
+with that move, without migrating anything.
 
 **08 — Labels.** 08A: Tasks labels per project (name + colour), chips, a picker on the task page and in quick-create,
 a `labels` filter saved in views and group by label. 08B: a per-repository GitHub label ↔ Tasks label mapping in the

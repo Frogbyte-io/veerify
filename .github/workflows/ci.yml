@@ -142,11 +142,6 @@ jobs:
       NUXT_UPLOAD_TOKEN_SECRET: playwright-e2e-upload-secret
       # Serve the Build job's output with `yarn preview` instead of building again.
       PLAYWRIGHT_PREBUILT: '1'
-      # The OAuth test only validates the generated GitHub authorization URL;
-      # these placeholder credentials keep the provider enabled without using
-      # a real GitHub application or secret in CI.
-      GITHUB_CLIENT_ID: playwright-e2e-github-client
-      GITHUB_CLIENT_SECRET: playwright-e2e-github-secret
       PLAYWRIGHT_SKIP_IS_FAILURE: '1'
       # Test-only: turns off Better-Auth's sign-in rate limit (every spec signs in from 127.0.0.1). Honoured only
       # with a loopback http BETTER_AUTH_URL and CI set; see lib/e2e-auth-rate-limit.ts.
