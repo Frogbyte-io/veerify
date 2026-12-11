@@ -876,6 +876,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/support-reply-follow-ups": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Run the rules and resolve of Inbox replies released after their Undo hold",
+      "operationId": "cronSupportReplyFollowUps",
+      "responses": {
+        "200": {
+          "description": "Follow-up pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/support-sending-domains-poll": {
     "get": {
       "tags": [
