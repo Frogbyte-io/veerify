@@ -113,7 +113,7 @@
               <span :data-testid="`project-switcher-item-${project.id}`" class="flex-1 truncate">
                 {{ project.name }}
               </span>
-              <Badge variant="muted" class="text-[10px]">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
+              <Badge variant="muted" class="text-[10px]">{{ publicSiteLabel(project) }}</Badge>
               <kbd v-if="allProjectsAvailable && index < 9" :class="kbdClass">{{ shortcutPrefix }}{{ index + 1 }}</kbd>
               <Icon
                 v-if="!isAllProjects && activeProject?.id === project.id"
@@ -266,7 +266,7 @@
 
 <script>
 import { mobileShell } from '~/lib/mobile-shell'
-import { hasPublicSiteTool, projectModulesFromTools } from '~/lib/modules'
+import { hasPublicSiteTool, projectModulesFromTools, publicSiteLabel } from '~/lib/modules'
 import { authClient } from '~/lib/auth-client'
 import { projectShortcutIndex } from '~/lib/project-scope'
 import { shouldLeaveRouteOnOrgSwitch } from '~/lib/org-switch'
@@ -417,7 +417,7 @@ export default {
       const orgName = this.activeOrganization?.name || 'Workspace'
       if (this.isAllProjects) return `${this.projects.length} projects · ${orgName}`
       if (!this.activeProject) return orgName
-      return `${orgName} · ${this.activeProject.isPublic ? 'Public' : 'Private'}`
+      return `${orgName} · ${publicSiteLabel(this.activeProjectListed || this.activeProject)}`
     },
     newProjectUrlPreview() {
       const appDomain = useRuntimeConfig().public.appDomain || 'localhost'
@@ -693,6 +693,8 @@ export default {
         this.isSwitching = false
       }
     },
+
+    publicSiteLabel,
 
     goToToolStep() {
       if (!this.newProjectName.trim() || !this.newProjectSlug.trim()) return

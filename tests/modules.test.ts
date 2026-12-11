@@ -9,6 +9,7 @@ import {
   isModuleEnabled,
   isModuleKey,
   projectModulesFromTools,
+  publicSiteLabel,
   resolveProjectModules,
 } from '../lib/modules'
 
@@ -73,5 +74,14 @@ describe('module registry', () => {
     expect(hasPublicSiteTool(projectModulesFromTools(['tasksEnabled', 'supportEnabled']))).toBe(false)
     expect(hasPublicSiteTool(projectModulesFromTools(['changelogEnabled']))).toBe(true)
     expect(hasPublicSiteTool(null)).toBe(false)
+  })
+
+  it('labels the public site in project lists', () => {
+    expect(publicSiteLabel({ isPublic: true, modules: projectModulesFromTools(['tasksEnabled']) })).toBe(
+      'No public site'
+    )
+    expect(publicSiteLabel({ isPublic: true, modules: projectModulesFromTools(['roadmapEnabled']) })).toBe('Public')
+    expect(publicSiteLabel({ isPublic: false, modules: projectModulesFromTools(['feedbackEnabled']) })).toBe('Private')
+    expect(publicSiteLabel({ isPublic: false })).toBe('Private')
   })
 })

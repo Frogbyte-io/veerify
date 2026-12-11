@@ -159,3 +159,15 @@ export function moduleSettingsUrl(key: ModuleKey): string | null {
 export function isModuleEnabled(settings: Record<string, unknown> | null | undefined, key: ModuleKey): boolean {
   return resolveProjectModules(settings)[key]
 }
+
+/**
+ * How a project's public site reads in lists: 'Public' or 'Private' once a tool has public pages, otherwise
+ * 'No public site' (the public/private flag means nothing yet). Without `modules` it falls back to the flag.
+ */
+export function publicSiteLabel(project: {
+  isPublic?: boolean | null
+  modules?: Partial<Record<ModuleKey, boolean>> | null
+}): 'Public' | 'Private' | 'No public site' {
+  if (project.modules && !hasPublicSiteTool(project.modules)) return 'No public site'
+  return project.isPublic ? 'Public' : 'Private'
+}
