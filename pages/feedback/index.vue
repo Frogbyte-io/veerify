@@ -1577,7 +1577,8 @@ export default {
         await $fetch(`/api/feedback/${this.feedbackToDelete.id}`, { method: 'DELETE' })
         this.showDeleteDialog = false
         this.feedbackToDelete = null
-        await this.loadFeedback()
+        // The GitHub settings too: `hasIssues` may have changed with this post (the column hides when no issue is left).
+        await Promise.all([this.loadFeedback(), this.loadGithubApp()])
       } catch (err) {
         console.error('Error deleting feedback:', err)
         alert(err?.data?.error?.message || 'Failed to delete feedback')

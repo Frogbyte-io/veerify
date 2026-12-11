@@ -1,0 +1,40 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import FeedbackPage from '~/pages/feedback/index.vue'
+
+const methods = FeedbackPage.methods as Record<string, (...args: unknown[]) => unknown>
+const computed = FeedbackPage.computed as Record<string, () => unknown>
+
+describe('Feedback list → GitHub column', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('deleting a post reloads the GitHub settings, so the column can hide', async () => {
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async () => ({}))
+    )
+    const instance = {
+      feedbackToDelete: { id: 'post' },
+      showDeleteDialog: true,
+      isDeleting: false,
+      loadFeedback: vi.fn(async () => {}),
+      loadGithubApp: vi.fn(async () => {}),
+    }
+    await methods.deleteFeedback!.call(instance)
+    expect(instance.loadFeedback).toHaveBeenCalledOnce()
+    expect(instance.loadGithubApp).toHaveBeenCalledOnce()
+    expect(instance.showDeleteDialog).toBe(false)
+  })
+
+  it('a project that no longer files keeps the column only while it has issues', () => {
+    const show = (hasIssues: boolean) =>
+      computed.showGithubIssueColumn!.call({
+        isAll: false,
+        project: { id: 'p' },
+        feedbackItems: [],
+        githubApp: { appConfigured: true, mode: 'off', connection: null, hasIssues },
+        githubAppFor: methods.githubAppFor,
+      })
+    expect(show(true)).toBe(true)
+    expect(show(false)).toBe(false)
+  })
+})
