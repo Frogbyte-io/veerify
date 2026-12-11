@@ -2,7 +2,7 @@
 
 Veerify talks to GitHub through one GitHub App. A workspace admin installs it on a GitHub account or organization from
 **Workspace settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
-issues (Stage 07). "Sign in with GitHub" and Settings → Security → Connected accounts run on this App too.
+issues (Stage 07). "Sign in with GitHub" and Settings → Integrations → Connected accounts run on this App too.
 
 Plan and decisions: `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`. Code: `server/services/github/`.
 
@@ -84,7 +84,7 @@ goes through (the install flow expires after 15 minutes).
 
 ## Sign in with GitHub
 
-The login and signup pages and **Settings → Security → Connected accounts** use the App's OAuth client (better-auth's
+The login and signup pages and **Settings → Integrations → Connected accounts** use the App's OAuth client (better-auth's
 GitHub provider, callback `/api/auth/callback/github`). Without a valid App config the GitHub button stays, disabled,
 with "GitHub sign-in isn't available on this server".
 
@@ -95,7 +95,19 @@ with "GitHub sign-in isn't available on this server".
   stored in plaintext before are encrypted by a background job each server start launches (it does not hold up
   startup, so they can stay plaintext for a short while after the server is ready; idempotent; logs counts only).
 - A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
-  themselves in Settings → Security. One GitHub account belongs to one Veerify user (unique index).
+  themselves in Settings → Integrations. One GitHub account belongs to one Veerify user (unique index).
+- better-auth never removes someone's last way to sign in. When GitHub is someone's only sign-in, Disconnect opens a
+  dialog that sets a password first (`POST /api/user/password`: a sign-in from the last 24 hours, measured from the
+  session's creation; the account's email is told), then unlinks. With an older sign-in it offers the email link to
+  `/reset-password` instead, which also creates the password login.
+- Moving a GitHub account to another Veerify user (`server/services/auth/github-move.ts`): Connect GitHub on the target
+  fails with `account_already_linked_to_different_user`, and Settings offers **Move GitHub to this account**. That starts
+  better-auth's Connect GitHub on the server (`POST /api/user/github-move`) and records a one-use, 10-minute request for
+  exactly that OAuth state (in `verification`). In that callback, after better-auth checked the state cookie and read
+  the profile on github.com, `mapProfileToUser` moves the account row; better-auth then stores the new tokens on it as
+  for any Connect GitHub. `handleAuthRequest` (`lib/auth.ts`) gives each callback the scope that holds its state. The
+  previous user is emailed and can still sign in by email link or password reset. A cancelled or expired move, or any
+  other Connect GitHub, moves nothing.
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
 
@@ -170,7 +182,7 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   GitHub itself (the repository picker, or a read of the repository) or an admin's confirmation.
 - **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
   shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
-- GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).
+- GitHub users are matched to Veerify users by their GitHub account (Settings → Integrations or GitHub sign-in).
 
 ## Issue sync (Veerify → GitHub)
 

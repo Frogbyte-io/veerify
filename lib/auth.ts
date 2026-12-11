@@ -15,6 +15,11 @@ import {
   rememberGithubProfile,
 } from '../server/services/auth/github-identity'
 import {
+  finishGithubMoveCallback,
+  onVerifiedGithubProfile,
+  runInGithubCallbackScope,
+} from '../server/services/auth/github-move'
+import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
   sendOrganizationInvitationEmail,
@@ -224,11 +229,16 @@ export const auth = betterAuth({
       enabled: true,
       // Never link a GitHub identity to an existing user because the emails match (an account pre-registered under
       // someone's email would otherwise receive their GitHub sign-in). Linking only happens explicitly, by the
-      // signed-in user, from Settings → Security (better-auth `linkSocial`).
+      // signed-in user, from Settings → Integrations (better-auth `linkSocial`). A GitHub account that belongs to
+      // another user moves only after a fresh GitHub callback (server/services/auth/github-move.ts).
       disableImplicitLinking: true,
       // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
       // differ from the Veerify email.
       allowDifferentEmails: true,
+      // A signed-in user's explicit Connect GitHub proves the GitHub account by OAuth, so its email needn't be
+      // verified. This only affects explicit links (implicit linking stays off above), and it means nothing after
+      // `mapProfileToUser` can refuse a Connect GitHub, which a GitHub move relies on (github-move.ts).
+      trustedProviders: ['github'],
     },
   },
   session: {
@@ -273,8 +283,10 @@ export const auth = betterAuth({
           clientSecret: githubApp.clientSecret,
           // Called with the profile GitHub returned in every callback (sign-in and Connect GitHub): remember its
           // login for the account hooks of that callback, which have no profile.
-          mapProfileToUser: (profile) => {
+          mapProfileToUser: async (profile) => {
             rememberGithubProfile(profile)
+            // A requested move of this GitHub account to the linking user (server/services/auth/github-move.ts).
+            await onVerifiedGithubProfile(profile)
             return { githubId: String(profile.id), githubLogin: profile.login }
           },
         },
@@ -339,3 +351,14 @@ export const auth = betterAuth({
     ...(process.env.NODE_ENV !== 'production' ? [testUtils()] : []),
   ],
 })
+
+/**
+ * Every HTTP request to better-auth goes through here (`server/api/auth/[...all].ts`). A GitHub callback runs in a scope
+ * that knows its OAuth state, so a requested move of a GitHub account to the linking user can happen inside that
+ * callback (`server/services/auth/github-move.ts`).
+ */
+export function handleAuthRequest(request: Request): Promise<Response> {
+  return runInGithubCallbackScope(request, async (scope) =>
+    finishGithubMoveCallback(scope, await auth.handler(request))
+  )
+}
