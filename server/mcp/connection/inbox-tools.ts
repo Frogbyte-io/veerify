@@ -21,7 +21,7 @@ import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed, lockAppPolicyShared } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
-import { notHeldForUndo } from '~/server/utils/outbound-delivery'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 import { requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
@@ -194,7 +194,9 @@ const getConversation = defineTool({
       .where(
         and(
           eq(conversationMessage.conversationId, row.id),
-          inArray(conversationMessage.kind, ['incoming', 'outgoing', 'note'])
+          inArray(conversationMessage.kind, ['incoming', 'outgoing', 'note']),
+          // A reply held for Undo (#38) is not shared until it is released.
+          notHeldForUndo()
         )
       )
       .orderBy(desc(conversationMessage.createdAt))
