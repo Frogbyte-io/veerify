@@ -92,6 +92,9 @@ staging.
      accepted: the key holds a random part and nothing lists them. A replaced or removed photo is
      deleted, which on this versioned bucket only hides it: the lifecycle rule in step 3 must also
      expire noncurrent versions under `projects/user-avatars/` (for example after 30 days).
+     Avatars are cached for a year (`immutable`): the app stops linking a replaced photo's URL at once,
+     but a browser or CDN that already fetched it may keep serving it from cache. Purge the CDN when a
+     photo must disappear right away.
    - Never grant public access to the whole bucket. The local MinIO bootstrap does this, so don't
      copy it.
 3. Turn on versioning, and lifecycle rules that remove expired temporary uploads and noncurrent

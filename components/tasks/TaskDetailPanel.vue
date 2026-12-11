@@ -451,7 +451,8 @@ export default {
         this.task = response.data
         this.$emit('changed', this.task)
       } catch (err) {
-        // The issue is being created either way; say so, since the panel cannot show it yet.
+        // The issue is being created either way; say so, since the panel cannot show it yet (only for this task).
+        if (this.task?.id !== id || this.taskApi !== api) return
         toast.error(apiErrorMessage(err, 'The issue is being created, but the task could not be refreshed'))
       }
     },
