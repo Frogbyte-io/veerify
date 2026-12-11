@@ -218,7 +218,11 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await page.getByTestId('command-palette-input').fill(text)
   const create = palette(page).getByTestId('command-search-create-task')
   await expect(create).toHaveText(`Create task “${text}”`, { timeout: 15_000 })
-  await create.click()
+  await expect(palette(page).getByTestId('command-search-empty')).toHaveCount(0)
+  // Keyboard: the offer is reached with the arrows and run with Enter, like any palette item.
+  await page.getByTestId('command-palette-input').press('ArrowDown')
+  await expect(create).toHaveAttribute('data-highlighted', '')
+  await page.getByTestId('command-palette-input').press('Enter')
   await expect(page.getByTestId('task-create-dialog')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByTestId('task-create-description')).toHaveValue(text)
   await expect(page).not.toHaveURL(/text=/)

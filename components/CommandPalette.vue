@@ -41,8 +41,8 @@
               </CommandShortcut>
             </CommandItem>
           </CommandGroup>
-          <!-- Record search (#125 phase 2). Each result carries the query it was found for, so the input's filter
-               keeps it. -->
+          <!-- Record search (#125 phase 2). Results are the answer for the typed text, so the input's filter does not
+               apply to them (CommandSearchGroup / CommandSearchItem). -->
           <div v-if="search.query" data-testid="command-search">
             <p
               v-if="search.loading"
@@ -51,13 +51,13 @@
             >
               Searching…
             </p>
-            <CommandGroup
+            <CommandSearchGroup
               v-for="group in searchGroups"
-              :key="`${group.id}:${search.foundFor}`"
+              :key="group.id"
               :heading="group.label"
               :data-testid="`command-search-group-${group.id}`"
             >
-              <CommandItem
+              <CommandSearchItem
                 v-for="item in group.items"
                 :key="item.id"
                 :value="item.id"
@@ -69,27 +69,26 @@
                   <span class="block truncate">{{ item.title }}</span>
                   <span v-if="item.detail" class="block truncate text-xs text-muted-foreground">{{ item.detail }}</span>
                 </span>
-                <span class="hidden"> {{ search.foundFor }}</span>
-              </CommandItem>
-            </CommandGroup>
+              </CommandSearchItem>
+            </CommandSearchGroup>
             <p
               v-if="searchDone && search.contactProjectsSkipped"
               class="px-3 py-2 text-xs text-muted-foreground"
               data-testid="command-search-contacts-skipped"
             >
-              Contacts searched in {{ contactProjectsMax }} of
+              Contact search is limited to the first {{ contactProjectsMax }} of
               {{ contactProjectsMax + search.contactProjectsSkipped }} projects with Inbox.
             </p>
-            <CommandGroup v-if="offerCreateTask" :key="`create:${search.foundFor}`" heading="Tasks">
-              <CommandItem
+            <CommandSearchGroup v-if="offerCreateTask" heading="Tasks">
+              <CommandSearchItem
                 value="search:create-task"
                 data-testid="command-search-create-task"
                 @select="createTaskFromSearch"
               >
                 <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
                 <span class="truncate">Create task “{{ search.foundFor }}”</span>
-              </CommandItem>
-            </CommandGroup>
+              </CommandSearchItem>
+            </CommandSearchGroup>
             <p
               v-if="nothingFound"
               class="py-6 text-center text-sm text-muted-foreground"
@@ -180,8 +179,9 @@ export default {
         tasksPresence.anywhere
       )
     },
+    /** Only when every kind was searched: after a failure, "Could not search …" says it instead. */
     nothingFound() {
-      return this.searchDone && !this.search.results.length && !this.offerCreateTask
+      return this.searchDone && !this.search.results.length && !this.search.failed.length && !this.offerCreateTask
     },
     failedText() {
       const labels = Object.fromEntries(SEARCH_GROUPS.map((group) => [group.id, group.label.toLowerCase()]))
