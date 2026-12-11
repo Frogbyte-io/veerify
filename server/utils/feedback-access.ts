@@ -47,9 +47,15 @@ export async function resolveFeedbackListScope(
   const publicProjectIds: string[] = []
   for (const proj of projects) {
     const role = userId ? await resolveProjectRole(proj, userId) : null
-    if (role) memberProjectIds.add(proj.id)
-    else if (!options.membersOnly && proj.isPublic) publicProjectIds.push(proj.id)
-    else fail(403, 'You do not have access to this project')
+    if (role) {
+      requireFeedbackOn(proj, { read: true })
+      memberProjectIds.add(proj.id)
+    } else if (!options.membersOnly && proj.isPublic) {
+      // The public board only lists while Feedback is on
+      if (isModuleEnabled(proj.settings as Record<string, unknown> | null, 'feedbackEnabled')) {
+        publicProjectIds.push(proj.id)
+      }
+    } else fail(403, 'You do not have access to this project')
   }
 
   const branches: SQL[] = []
@@ -77,6 +83,28 @@ export async function resolveFeedbackListScope(
   // No visible branch (e.g. only private products): match nothing.
   const condition = branches.length > 0 ? or(...branches)! : eq(feedback.id, '')
   return { condition, memberProjectIds }
+}
+
+/**
+ * Feedback routes work while the project's Feedback tool is on. Reads (`read: true`) also work while only Roadmap is
+ * on, because roadmap cards are feedback items. 403 `FEEDBACK_DISABLED` otherwise.
+ */
+export function requireFeedbackOn(proj: { settings: unknown }, options: { read?: boolean } = {}) {
+  const settings = proj.settings as Record<string, unknown> | null
+  if (isModuleEnabled(settings, 'feedbackEnabled')) return
+  if (options.read && isModuleEnabled(settings, 'roadmapEnabled')) return
+  throw createError({
+    statusCode: 403,
+    statusMessage: 'Forbidden',
+    data: createErrorResponse('FEEDBACK_DISABLED', 'The Feedback tool is off for this project'),
+  })
+}
+
+/** `requireFeedbackOn` for a project known only by id (404 when it does not exist). */
+export async function requireFeedbackOnForProject(projectId: string, options: { read?: boolean } = {}) {
+  const [row] = await db.select({ settings: project.settings }).from(project).where(eq(project.id, projectId)).limit(1)
+  if (!row) fail(404, 'Project not found')
+  requireFeedbackOn(row, options)
 }
 
 /** A project's public feedback board (listing and anonymous submissions): 404 while Feedback is off. */

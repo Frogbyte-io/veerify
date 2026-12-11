@@ -28,6 +28,7 @@ vi.mock('~/server/utils/anonymous-session', () => ({ getAnonSession: vi.fn(async
 vi.mock('~/server/utils/project-access', () => ({
   requireProjectAccess: vi.fn(async () => {
     if (!state.projectMember) throw new Error('forbidden')
+    return { id: 'p1', settings: { feedbackEnabled: true } }
   }),
   requirePublicProject: vi.fn(async () => undefined),
   resolvePublicProject: vi.fn(async () => ({ project: { id: 'p1' } })),
@@ -36,6 +37,7 @@ vi.mock('~/server/utils/project-access', () => ({
 vi.mock('~/server/utils/feedback-access', () => ({
   requirePublicFeedback: vi.fn(async () => undefined),
   requirePublicFeedbackBoard: vi.fn(() => undefined),
+  requireFeedbackOn: vi.fn(() => undefined),
   resolveFeedbackListScope: vi.fn(async () => ({
     condition: undefined,
     memberProjectIds: new Set(state.projectMember ? ['p1'] : []),

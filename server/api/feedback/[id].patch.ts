@@ -45,6 +45,7 @@ import { validateBody } from '~/server/utils/validation'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, product } from '~/server/database/schema/feedback'
+import { requireFeedbackOnForProject } from '~/server/utils/feedback-access'
 
 const updateFeedbackSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(200, 'Title too long'),
@@ -77,6 +78,8 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
     })
   }
+  // Authors and members alike: nothing changes while the project's Feedback tool is off
+  await requireFeedbackOnForProject(item.projectId)
 
   const isAuthor = item.authorUserId === session.user.id
   let canManageProject = false

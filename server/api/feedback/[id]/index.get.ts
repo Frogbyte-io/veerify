@@ -40,7 +40,7 @@ import {
 } from '~/server/database/schema/feedback'
 import { user } from '~/server/database/schema/auth'
 import { conversation } from '~/server/database/schema/support'
-import { requirePublicFeedback } from '~/server/utils/feedback-access'
+import { requirePublicFeedback, requireFeedbackOn } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
 import { renderMarkdown } from '~/server/utils/markdown'
 import { githubStateOfFeedback, type FeedbackGithubIssueRef } from '~/server/services/github/feedback-issues'
@@ -87,7 +87,7 @@ export default defineEventHandler(async (event) => {
   let isTeamMember = false
   if (session?.user) {
     try {
-      await requireProjectAccess(item.feedback.projectId, session.user.id)
+      requireFeedbackOn(await requireProjectAccess(item.feedback.projectId, session.user.id), { read: true })
       isTeamMember = true
     } catch {
       if (!isOwn) {

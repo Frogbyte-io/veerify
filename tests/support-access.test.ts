@@ -134,7 +134,7 @@ describe('requireInboxAccess', () => {
   it('returns the inbox when the user is a supportInboxMember', async () => {
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([{ id: 'sim1', role: 'agent' }])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     await expect(requireInboxAccess('i1', 'u1')).resolves.toMatchObject({ id: 'i1' })
   })
@@ -144,7 +144,7 @@ describe('requireInboxAccess', () => {
     // inbox before anyone has explicitly added them as a supportInboxMember.
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
     projectAccess.role = 'admin'
 
     await expect(requireInboxAccess('i1', 'admin1')).resolves.toMatchObject({ id: 'i1' })
@@ -156,10 +156,22 @@ describe('requireInboxAccess', () => {
     await expectStatus(requireInboxAccess('missing', 'u1'), 404)
   })
 
+  it('refuses even a project admin while the project has Inbox off', async () => {
+    queueResult([{ id: 'i1', projectId: 't1' }])
+    queueResult([{ id: 'sim1', role: 'admin' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: false } }])
+    projectAccess.role = 'admin'
+
+    await expect(requireInboxAccess('i1', 'admin1')).rejects.toMatchObject({
+      statusCode: 403,
+      data: { error: { code: 'INBOX_DISABLED' } },
+    })
+  })
+
   it('throws 403 when the user is neither a member nor a project admin', async () => {
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     await expect(requireInboxAccess('i1', 'outsider')).rejects.toMatchObject({
       statusCode: 403,
@@ -174,7 +186,7 @@ describe('requireInboxAccess', () => {
   it('does not disclose the inbox name in the forbidden response', async () => {
     queueResult([{ id: 'i1', projectId: 't1', name: 'Private VIP Inbox' }])
     queueResult([])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     const result = requireInboxAccess('i1', 'outsider')
     await expect(result).rejects.toMatchObject({
@@ -193,7 +205,7 @@ describe('requireInboxAccess', () => {
   it('returns effective admin access for a project admin', async () => {
     queueResult([{ id: 'i1', projectId: 't1', name: 'Private VIP Inbox' }])
     queueResult([])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
     projectAccess.role = 'admin'
 
     await expect(requireInboxAccess('i1', 'admin1')).resolves.toMatchObject({
@@ -206,7 +218,7 @@ describe('requireInboxAccess', () => {
   it('gives a project admin effective admin access even when assigned as an agent', async () => {
     queueResult([{ id: 'i1', projectId: 't1', name: 'Shared inbox' }])
     queueResult([{ id: 'sim1', role: 'agent' }])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
     projectAccess.role = 'admin'
 
     await expect(requireInboxAccess('i1', 'admin1')).resolves.toMatchObject({
@@ -220,7 +232,7 @@ describe('requireInboxAccess', () => {
     async (role) => {
       queueResult([{ id: 'i1', projectId: 't1', name: 'Private inbox' }])
       queueResult([{ id: 'sim1', role }])
-      queueResult([{ id: 'p1' }])
+      queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
       await expect(requireInboxAccess('i1', 'u1')).rejects.toMatchObject({
         statusCode: 403,
@@ -232,7 +244,7 @@ describe('requireInboxAccess', () => {
   it('checks project-admin precedence even when already a supportInboxMember', async () => {
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([{ id: 'sim1', role: 'agent' }])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     await requireInboxAccess('i1', 'u1')
     expect(queued.length).toBe(0)
@@ -308,7 +320,7 @@ describe('requireConversationAccess', () => {
     queueResult([{ id: 'c1', inboxId: 'i1' }])
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([{ id: 'sim1', role: 'agent' }])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     await expect(requireConversationAccess('c1', 'u1')).resolves.toMatchObject({ id: 'c1' })
   })
@@ -323,7 +335,7 @@ describe('requireConversationAccess', () => {
     queueResult([{ id: 'c1', inboxId: 'i1' }])
     queueResult([{ id: 'i1', projectId: 't1' }])
     queueResult([])
-    queueResult([{ id: 'p1' }])
+    queueResult([{ id: 'p1', settings: { supportEnabled: true } }])
 
     await expectStatus(requireConversationAccess('c1', 'outsider'), 403)
   })

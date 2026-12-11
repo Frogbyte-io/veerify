@@ -18,7 +18,7 @@
  *     responses:
  *       200: { description: Feedback created and conversation linked }
  *       400: { description: Invalid product or category selection }
- *       403: { description: Not a member of this inbox or a project admin }
+ *       403: { description: "Not a member of this inbox or a project admin, or the project's Feedback tool is off" }
  *       404: { description: Conversation not found }
  *       409: { description: Conversation already has linked feedback }
  */
@@ -35,6 +35,7 @@ import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import { db } from '~/server/database/drizzle'
 import { contactLink, conversation, conversationMessage } from '~/server/database/schema/support'
 import { feedback, feedbackCategory, product } from '~/server/database/schema/feedback'
+import { requireFeedbackOnForProject } from '~/server/utils/feedback-access'
 
 const bodySchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(200, 'Title too long'),
@@ -58,6 +59,8 @@ export default defineEventHandler(async (event) => {
   // locked and re-read below so a concurrent conversion cannot create two
   // feedback records for the same conversation.
   const accessibleConversation = await requireConversationAccess(conversationId, session.user.id)
+  // Converting or linking needs the project's Feedback tool
+  await requireFeedbackOnForProject(accessibleConversation.projectId)
   const now = new Date()
 
   const result = await db.transaction(async (tx) => {

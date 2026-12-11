@@ -1648,10 +1648,10 @@ export const openapiPaths = {
           "description": "Invalid personal API key"
         },
         "403": {
-          "description": "No access to the project"
+          "description": "No access to the project, or its Feedback tool is off (FEEDBACK_DISABLED)"
         },
         "404": {
-          "description": "Project or product not found (private products answer 404 to anonymous callers)"
+          "description": "Project or product not found (private products answer 404 to anonymous callers, and so does a public project with Feedback off)"
         },
         "429": {
           "description": "Rate limit exceeded"
@@ -15855,7 +15855,7 @@ export const openapiPaths = {
           "description": "Invalid product or category selection"
         },
         "403": {
-          "description": "Not a member of this inbox or a project admin"
+          "description": "Not a member of this inbox or a project admin, or the project's Feedback tool is off"
         },
         "404": {
           "description": "Conversation not found"
@@ -15889,7 +15889,7 @@ export const openapiPaths = {
           "description": "Feedback is not part of this project"
         },
         "403": {
-          "description": "Not a member of this inbox or a project admin"
+          "description": "Not a member of this inbox or a project admin, or the project's Feedback tool is off"
         },
         "404": {
           "description": "Conversation or feedback not found"
@@ -24875,6 +24875,9 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Missing, unknown, or revoked app key"
+        },
+        "403": {
+          "description": "The project's Feedback tool is off (FEEDBACK_DISABLED)"
         },
         "429": {
           "description": "Rate limit exceeded"

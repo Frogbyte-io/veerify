@@ -34,8 +34,8 @@
  *       201: { description: "Feedback created; includes the product summary" }
  *       400: { description: "Validation failed, invalid category, or missing authorName for anonymous callers" }
  *       401: { description: "Invalid personal API key" }
- *       403: { description: "No access to the project" }
- *       404: { description: "Project or product not found (private products answer 404 to anonymous callers)" }
+ *       403: { description: "No access to the project, or its Feedback tool is off (FEEDBACK_DISABLED)" }
+ *       404: { description: "Project or product not found (private products answer 404 to anonymous callers, and so does a public project with Feedback off)" }
  *       429: { description: "Rate limit exceeded" }
  */
 import { z } from 'zod'
@@ -45,7 +45,7 @@ import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getOrCreateAnonSession } from '~/server/utils/anonymous-session'
 import { validateBody, optionalTrimmedEmail, optionalTrimmedString } from '~/server/utils/validation'
 import { requirePublicProject, requireProjectAccess, requireProductInProject } from '~/server/utils/project-access'
-import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
+import { requirePublicFeedbackBoard, requireFeedbackOn } from '~/server/utils/feedback-access'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { db } from '~/server/database/drizzle'
 import { feedback, project, feedbackCategory, vote } from '~/server/database/schema/feedback'
@@ -91,7 +91,7 @@ export default defineEventHandler(async (event) => {
 
   // For authenticated users submitting to private projects, verify project access
   if (session?.user) {
-    await requireProjectAccess(body.projectId, session.user.id)
+    requireFeedbackOn(await requireProjectAccess(body.projectId, session.user.id))
   } else {
     // Anonymous user - project must be public, with its feedback board on
     requirePublicFeedbackBoard(await requirePublicProject(body.projectId))
