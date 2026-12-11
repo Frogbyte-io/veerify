@@ -50,6 +50,9 @@ vi.stubGlobal('createError', (input: Record<string, unknown>) =>
 
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireAuth: async () => ({ user: { id: state.userId, name: 'Agent' } }),
+  // As a personal API key: the reply goes out at once. A browser session's reply is held for Undo (#38), which
+  // `support-undo-send.test.ts` covers.
+  isCredentialPrincipal: () => true,
 }))
 vi.mock('~/server/utils/support-access', async () => {
   const { db } = await import('../../server/database/drizzle')
