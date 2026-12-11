@@ -83,9 +83,11 @@ test('Undo takes a reply back into the editor before it is sent', async ({ page,
 
     const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
     await expect(toast).toBeVisible()
+    // Text typed after sending stays, after the undone reply.
+    await composer.fill('Dear customer,')
     await toast.getByRole('button', { name: 'Undo' }).click()
 
-    await expect(composer).toHaveValue('Oops, this was meant for someone else.', { timeout: 15_000 })
+    await expect(composer).toHaveValue('Oops, this was meant for someone else.\n\nDear customer,', { timeout: 15_000 })
     await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Reply not sent' })).toBeVisible()
     const outgoing = await db
       .select()
