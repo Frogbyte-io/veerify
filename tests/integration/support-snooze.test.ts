@@ -103,17 +103,39 @@ describe('inbox snooze (real Postgres)', () => {
     expect(activity.map((row) => row.body)).toContain('Status changed from snoozed to open.')
   })
 
-  it('a new wake time does not land on a conversation reopened since it was read', async () => {
+  it('a new wake time for a conversation reopened since it was read is refused (409) and changes nothing', async () => {
     const id = await makeConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() + 60_000) })
     const stale = await rowOf(id)
     // A customer reply reopens it meanwhile.
     await db.update(conversation).set({ status: 'open', snoozedUntil: null }).where(eq(conversation.id, id))
-    await updateConversation({
-      existing: stale,
-      patch: { snoozedUntil: new Date(Date.now() + 3_600_000) },
-      actor: { id: ids.user },
-    })
+    await expect(
+      updateConversation({
+        existing: stale,
+        patch: { snoozedUntil: new Date(Date.now() + 3_600_000) },
+        actor: { id: ids.user },
+      })
+    ).rejects.toMatchObject({ statusCode: 409 })
     expect(await rowOf(id)).toMatchObject({ status: 'open', snoozedUntil: null })
+  })
+
+  it('choosing Open on a conversation the wake reopened meanwhile records the reopen once', async () => {
+    const until = new Date(Date.now() - 1000)
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: until })
+    const stale = await rowOf(id)
+    await runSnoozeWake({ now: new Date() })
+    const result = await updateConversation({ existing: stale, patch: { status: 'open' }, actor: { id: ids.user } })
+    expect(result.changed).toBe(false)
+    const events = await db
+      .select()
+      .from(conversationStatusEvent)
+      .where(and(eq(conversationStatusEvent.conversationId, id), eq(conversationStatusEvent.toStatus, 'open')))
+    expect(events).toHaveLength(1)
+    expect(events[0]!.actorUserId).toBeNull()
+    const activity = await db
+      .select()
+      .from(conversationMessage)
+      .where(and(eq(conversationMessage.conversationId, id), eq(conversationMessage.kind, 'activity')))
+    expect(activity.filter((row) => row.body === 'Status changed from snoozed to open.')).toHaveLength(1)
   })
 
   it('a conversation reopened by hand before its time is left alone, and its wake time is gone', async () => {

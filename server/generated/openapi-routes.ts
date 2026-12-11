@@ -16135,7 +16135,7 @@ export const openapiPaths = {
                   "type": "string",
                   "format": "date-time",
                   "nullable": true,
-                  "description": "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Any other status clears it. A customer reply always reopens it."
+                  "description": "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Sent without status, it changes only the wake time of a conversation that is still snoozed (409 otherwise). Any other status clears it. A customer reply always reopens it."
                 },
                 "priority": {
                   "type": "string",
@@ -16189,6 +16189,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Conversation not found"
+        },
+        "409": {
+          "description": "snoozedUntil without status on a conversation that is no longer snoozed"
         }
       }
     }
