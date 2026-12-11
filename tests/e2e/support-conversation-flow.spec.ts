@@ -202,7 +202,8 @@ test.describe.serial('support conversation flow', () => {
       expect(afterNoteResponse.ok()).toBeTruthy()
       expect((await afterNoteResponse.json()).data.conversation.assigneeUserId).toBeNull()
 
-      // 3. The first customer-visible reply atomically claims the ticket.
+      // 3. The first customer-visible reply claims the ticket. A reply from the Inbox is held for Undo (#38) and
+      // claims when its hold is released, about 20 seconds later.
       await page.getByTestId('support-composer-mode-reply').click()
       await page.getByTestId('support-composer-input').fill('Have you tried resetting your password?')
       const replyResponse = page.waitForResponse(
@@ -212,7 +213,7 @@ test.describe.serial('support conversation flow', () => {
       )
       await page.getByTestId('support-composer-submit').click()
       expect((await replyResponse).ok()).toBeTruthy()
-      await expect(page.getByTestId('support-thread-claim')).toHaveCount(0)
+      await expect(page.getByTestId('support-thread-claim')).toHaveCount(0, { timeout: 35_000 })
       await expect(page.getByText('Have you tried resetting your password?')).toBeVisible()
 
       // 4. Handoff, release, and reclaim all use the same assignment API.
