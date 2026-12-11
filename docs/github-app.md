@@ -15,30 +15,36 @@ dashboard URL (`BETTER_AUTH_URL`).
    settings → Developer settings → GitHub Apps).
 2. Fill in:
 
-   | Setting                                                | Value                                                     |
-   | ------------------------------------------------------ | --------------------------------------------------------- |
-   | GitHub App name                                        | `Veerify` (or `Veerify Staging`, `Veerify Dev`)           |
-   | Homepage URL                                           | `https://veerify.example.com`                             |
-   | Callback URL 1                                         | `https://veerify.example.com/api/auth/callback/github`    |
-   | Callback URL 2                                         | `https://veerify.example.com/api/github/app/authorize`    |
-   | Expire user authorization tokens                       | On                                                        |
-   | Request user authorization (OAuth) during installation | **Off**                                                   |
-   | Enable Device Flow                                     | Off                                                       |
-   | Setup URL                                              | `https://veerify.example.com/api/github/app/setup`        |
-   | Redirect on update                                     | On                                                        |
-   | Webhook → Active                                       | On                                                        |
-   | Webhook URL                                            | `https://veerify.example.com/api/github/app/webhook`      |
-   | Webhook secret                                         | A random value, for example `openssl rand -hex 32`        |
-   | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**       |
-   | Organization permissions                               | Members: **Read-only**                                    |
-   | Account permissions                                    | Email addresses: **Read-only**                            |
-   | Subscribe to events                                    | **Issues**, **Issue comment**, **Label**                  |
-   | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App) |
+   | Setting                                                | Value                                                                             |
+   | ------------------------------------------------------ | --------------------------------------------------------------------------------- |
+   | GitHub App name                                        | `Veerify` (or `Veerify Staging`, `Veerify Dev`)                                   |
+   | Homepage URL                                           | `https://veerify.example.com`                                                     |
+   | Callback URL 1                                         | `https://veerify.example.com/api/auth/callback/github`                            |
+   | Callback URL 2                                         | `https://veerify.example.com/api/github/app/authorize`                            |
+   | Expire user authorization tokens                       | On                                                                                |
+   | Request user authorization (OAuth) during installation | **Off**                                                                           |
+   | Enable Device Flow                                     | Off                                                                               |
+   | Setup URL                                              | `https://veerify.example.com/api/github/app/setup`                                |
+   | Redirect on update                                     | On                                                                                |
+   | Webhook → Active                                       | On                                                                                |
+   | Webhook URL                                            | `https://veerify.example.com/api/github/app/webhook`                              |
+   | Webhook secret                                         | A random value, for example `openssl rand -hex 32`                                |
+   | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**; Pull requests: **Read-only** |
+   | Organization permissions                               | Members: **Read-only**                                                            |
+   | Account permissions                                    | Email addresses: **Read-only**                                                    |
+   | Subscribe to events                                    | **Issues**, **Issue comment**, **Label**, **Pull request**                        |
+   | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App)                         |
 
    Installation, installation repositories and authorization-revoked events reach every App without a checkbox.
    **Label** (renames and deletes of mapped labels) needs only the Metadata permission every App has, so existing
    installations are not asked to approve anything again; tick it in the App's settings. Without it, mappings still
    work: names are refreshed whenever the mapping dialog lists labels, and pushes use label node ids.
+
+   **Pull request** (#230: pull requests connected to tasks) needs Pull requests: Read-only. Adding that permission to
+   an existing App asks each installation's owner to approve it on GitHub; until they do, no pull request deliveries
+   arrive and tasks simply show none. A pull request is connected to a task when its title or body closes or refers
+   to the task's linked issue (`fixes #12`, `refs owner/repo#12`, the issue URL), or when its title or branch names the
+   task key (`TEAM-42`). Nothing is written to GitHub for pull requests.
 
 3. After saving: note the **App ID** and the **Client ID**, **generate a client secret**, and **generate a private
    key** (a `.pem` file downloads).
