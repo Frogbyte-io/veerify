@@ -163,7 +163,8 @@ pages is in the API and works with a personal key; `search_api` with the `tag` f
 | Newsletter settings (`/newsletter/settings`)   | `Newsletter`           | `listNewsletterLists`, `updateNewsletterList` (`showOnPublicSite`, `browserSignupsEnabled`, `allowedOrigins`, `apiConsentAllowed`)                                                                                                                                                                                                                             |
 
 Installing the GitHub App on a GitHub account is browser only (Workspace settings → GitHub); choosing and connecting
-the repository and how posts are filed on GitHub work through the API.
+the repository and how posts are filed on GitHub work through the API. `listFeedbackGithubRepositories` lists at most
+1,000 repositories per installation, so a repository missing from it may only be past that cap, not out of reach.
 
 ### "Create a server key for my website"
 
