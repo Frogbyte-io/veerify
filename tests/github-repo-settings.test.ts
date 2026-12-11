@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  autoImportScopeOf,
   connectionSummary,
   importDefaultsOf,
   repoSettingsChanges,
@@ -34,6 +35,7 @@ describe('repository settings helpers', () => {
   it('sends only what changed; an unanswered auto-import counts as off', () => {
     const form = {
       autoImport: false,
+      autoImportScope: 'assigned' as const,
       syncDirection: 'both' as const,
       defaultType: 'task' as const,
       defaultPriority: 'none' as const,
@@ -50,11 +52,27 @@ describe('repository settings helpers', () => {
       })
     ).toEqual({ autoImport: true, syncDirection: 'from_github', defaultType: 'bug', labelFilter: 'web' })
     expect(repoSettingsChanges({ ...connection, labelFilter: 'web' }, form)).toEqual({ labelFilter: null })
+    expect(repoSettingsChanges(connection, { ...form, autoImport: true, autoImportScope: 'all' })).toEqual({
+      autoImport: true,
+      autoImportScope: 'all',
+    })
+    expect(repoSettingsChanges({ ...connection, autoImportScope: 'all' }, form)).toEqual({
+      autoImportScope: 'assigned',
+    })
+  })
+
+  it('reads the stored auto-import scope, falling back to assigned', () => {
+    expect(autoImportScopeOf({ autoImportScope: 'all' })).toBe('all')
+    expect(autoImportScopeOf({ autoImportScope: 'everything' })).toBe('assigned')
+    expect(autoImportScopeOf({})).toBe('assigned')
   })
 
   it('summarises a row', () => {
     expect(connectionSummary({ ...connection, autoImport: true, labelFilter: 'web' })).toBe(
       'Two-way · imports assigned issues · label filter “web”'
+    )
+    expect(connectionSummary({ ...connection, autoImport: true, autoImportScope: 'all' })).toBe(
+      'Two-way · imports all open issues'
     )
     expect(connectionSummary({ ...connection, syncDirection: 'from_github' })).toBe(
       'One-way (GitHub → Veerify) · no automatic import'

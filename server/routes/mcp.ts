@@ -1,5 +1,5 @@
 /**
- * MCP endpoint for personal API keys (`claude mcp add --transport http veerify <host>/mcp
+ * MCP endpoint for personal API keys (`claude mcp add --scope user --transport http veerify <host>/mcp
  * --header "Authorization: Bearer vfy_usr_…"`) and OAuth connections (`vfy_oat_` access tokens, e.g. ChatGPT
  * dots; docs/plans/2026-12-09-dot-connection.md). A key gets the full server; an OAuth token gets the small
  * connection server limited to its grant.

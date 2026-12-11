@@ -447,7 +447,7 @@ export function renderAppLlmsTxt(origin: string) {
     `- MCP server: \`POST ${origin}/mcp\` (stateless Streamable HTTP). Authenticate with a personal API key ` +
       "(Settings → API keys, `vfy_usr_...`) as `Authorization: Bearer <key>`. The agent acts with the key owner's " +
       'permissions. Tools: `whoami`, `list_workspaces`, `list_projects`, `set_context`, `search_api`, `call_api`.',
-    `- Claude Code: \`claude mcp add --transport http veerify ${origin}/mcp --header "Authorization: Bearer vfy_usr_..."\``,
+    `- Claude Code: \`claude mcp add --scope user --transport http veerify ${origin}/mcp --header "Authorization: Bearer vfy_usr_..."\``,
     '- REST API: the same personal key works as a Bearer token on the dashboard API under `/api/`. Send ' +
       '`X-Veerify-Organization` / `X-Veerify-Project` to pick the workspace and project per request.',
     '- In-app feedback: `POST /api/v1/feedback` with a project app key (Feedback settings → App keys) as a Bearer ' +

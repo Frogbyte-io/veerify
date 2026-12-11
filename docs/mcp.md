@@ -19,8 +19,11 @@ browser session: a request made with a key gets 403, so an agent can never mint 
 ## 2. Connect Claude Code
 
 ```bash
-claude mcp add --transport http veerify https://<your-veerify-host>/mcp --header "Authorization: Bearer vfy_usr_..."
+claude mcp add --scope user --transport http veerify https://<your-veerify-host>/mcp --header "Authorization: Bearer vfy_usr_..."
 ```
+
+Keep `--scope user`. Without it Claude Code adds the server with its default `local` scope, only for the directory
+you ran the command in, and `veerify` is missing (or fails) in every other project.
 
 `/mcp` is POST only (stateless Streamable HTTP, JSON responses), accepts personal API keys and OAuth access tokens
 (`vfy_oat_`, section 8; they get the connection tools only), never cookies (a cookie-only request gets 401 with

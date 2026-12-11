@@ -152,6 +152,34 @@ test('People board: a personal task moved to Unassigned asks for a project first
   expect(moved.status()).toBe(200)
 })
 
+test('People board: a column holds and counts all its tasks, past the 100 a list page loads', async ({ page }) => {
+  await login(page)
+  const project = await page.request.post('/api/projects', { data: { name: `E2E Many ${RUN}`, slug: `${SLUG}-many` } })
+  expect(project.status(), await project.text()).toBe(201)
+  const manyId = (await project.json()).data.project.id as string
+  const on = await page.request.put(`/api/projects/${SLUG}-many`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+
+  const total = 110
+  const keys: string[] = []
+  for (let start = 0; start < total; start += 10) {
+    const batch = await Promise.all(
+      Array.from({ length: Math.min(10, total - start) }, (_, i) =>
+        createTask(page.request, manyId, { title: `Many ${start + i} ${RUN}`, assigneeIds: [owner.userId] })
+      )
+    )
+    keys.push(...batch.map((task) => task.key))
+  }
+
+  // Any status, so recently updated tasks of every status compete for the first page.
+  await page.goto(`/tasks?view=all&project=${manyId}&layout=people&status=`, { waitUntil: 'domcontentloaded' })
+  const mine = page.getByTestId(`task-people-column-${owner.userId}`)
+  await expect(mine.locator('h3 + span')).toHaveText(String(total), { timeout: PAGE_LOAD })
+  // The first task created is the least recently updated: the one a single page leaves out.
+  await expect(mine.getByTestId(`task-card-${keys[0]}`)).toHaveCount(1)
+  await expect(page.getByTestId('tasks-more')).toHaveCount(0)
+})
+
 test('New task with only a description takes its first sentence as the title', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectId}&layout=list`, { waitUntil: 'domcontentloaded' })

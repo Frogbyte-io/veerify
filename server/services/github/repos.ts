@@ -17,7 +17,13 @@ import {
 } from '~/server/database/schema/github'
 import { isModuleEnabled } from '~/lib/modules'
 import { task } from '~/server/database/schema/tasks'
-import { importDefaultsOf, syncDirectionOf, type SyncDirection } from '~/lib/github-repo-settings'
+import {
+  autoImportScopeOf,
+  importDefaultsOf,
+  syncDirectionOf,
+  type AutoImportScope,
+  type SyncDirection,
+} from '~/lib/github-repo-settings'
 import type { TaskPriority, TaskType } from '~/lib/tasks'
 import { isWorkspaceProject, resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -298,6 +304,8 @@ export interface ConnectionDto {
   accessLost: boolean
   /** Whether routed, assigned issues become tasks by themselves; `null` until an admin chooses (Stage 07). */
   autoImport: boolean | null
+  /** Which routed open issues auto-import takes: `assigned` (to someone who can open the project) or `all`. */
+  autoImportScope: AutoImportScope
   /** `public`, `private`, `internal`, or `null` while unknown (connections made before Stage 07). */
   visibility: RepoVisibility | null
   /**
@@ -358,6 +366,7 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
     defaultElsewhere: !row.isDefault && repoHasDefault,
     accessLost: Boolean(row.accessLostAt),
     autoImport: row.autoImport ?? null,
+    autoImportScope: autoImportScopeOf(row),
     visibility: (row.repoVisibility as RepoVisibility | null) ?? null,
     contentShared: connectionSharesContent(row),
     syncDirection: syncDirectionOf(row),
@@ -378,6 +387,8 @@ interface ConnectInput {
   userId: string
   repoId: number
   autoImport: boolean
+  /** Which issues auto-import takes; `assigned` when left out. */
+  autoImportScope?: AutoImportScope
   /**
    * The admin confirmed that a private or internal repository's issue titles, bodies and comments become visible to
    * everyone who can open the project. Without it such a repository connects, but nothing of it syncs.
@@ -449,6 +460,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
         repoFullName: repo.fullName,
         isDefault: !currentDefault,
         autoImport: input.autoImport,
+        autoImportScope: input.autoImportScope ?? 'assigned',
         repoVisibility: visibility,
         ...(visibility !== 'public' && input.confirmPrivate
           ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
@@ -549,6 +561,7 @@ export async function updateConnection(
     labelFilter?: string | null
     isDefault?: boolean
     autoImport?: boolean
+    autoImportScope?: AutoImportScope
     confirmPrivate?: boolean
     syncDirection?: SyncDirection
     defaultType?: TaskType
@@ -580,6 +593,10 @@ export async function updateConnection(
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
         ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
+        ...(changes.autoImportScope !== undefined ? { autoImportScope: changes.autoImportScope } : {}),
+        // Widening to every open issue starts the sweep over like a new connection's, so open issues it skipped while
+        // only assigned ones were imported come in too.
+        ...(changes.autoImportScope === 'all' && autoImportScopeOf(connection) !== 'all' ? { sinceSweptAt: null } : {}),
         ...(changes.syncDirection !== undefined && changes.syncDirection !== syncDirectionOf(connection)
           ? {
               syncDirection: changes.syncDirection,
