@@ -41,9 +41,22 @@ export interface SearchResult {
 
 export type SearchFetch = (url: string, options: { query: Record<string, string | number> }) => Promise<unknown>
 
+/** Longest query searched. */
+export const SEARCH_MAX_LENGTH = 200
+
+/**
+ * The first `max` UTF-16 units of `text`, never ending in half a surrogate pair (an emoji cut in two makes the URL
+ * encoder throw).
+ */
+export function truncateQuery(text: string, max: number): string {
+  if (text.length <= max) return text
+  const code = text.charCodeAt(max - 1)
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max)
+}
+
 export function searchableQuery(raw: string): string | null {
   const query = raw.trim()
-  return query.length >= SEARCH_MIN_LENGTH ? query.slice(0, 200) : null
+  return query.length >= SEARCH_MIN_LENGTH ? truncateQuery(query, SEARCH_MAX_LENGTH) : null
 }
 
 /** The projects in scope and what each kind may search there. */
@@ -85,7 +98,7 @@ function data<T>(response: unknown): T | undefined {
 async function searchTasks(fetcher: SearchFetch, query: string, scope: Scope): Promise<SearchResult[]> {
   const response = await fetcher('/api/tasks/list', {
     query: {
-      q: query.slice(0, TASK_QUERY_MAX_LENGTH),
+      q: truncateQuery(query, TASK_QUERY_MAX_LENGTH),
       status: 'any',
       limit: SEARCH_LIMIT,
       ...(scope.tasksProject ? { project: scope.tasksProject } : {}),

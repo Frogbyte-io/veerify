@@ -95,5 +95,4 @@ After regenerating, check these local changes are still there (the CLI overwrite
   phones).
 - `sidebar/SidebarProvider.vue`: keeps the open state in `localStorage` (our version, not upstream's cookie).
 - `command/Command.vue`: filters again when items mount while a search is typed (the command palette's record search
-  results arrive after the text changed); upstream filters only on text changes. It also ignores spaces around the typed text
-  (upstream compares the raw text, so a trailing space hid every result).
+  results arrive after the text changed); upstream filters only on text changes.

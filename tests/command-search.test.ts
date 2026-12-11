@@ -5,6 +5,7 @@ import {
   TASK_QUERY_MAX_LENGTH,
   searchableQuery,
   searchRecords,
+  truncateQuery,
   searchScope,
   type SearchFetch,
 } from '~/lib/command-search'
@@ -121,6 +122,19 @@ describe('command palette record search', () => {
       '/api/feedback',
       expect.objectContaining({ query: expect.objectContaining({ search: query }) })
     )
+  })
+
+  it('never cuts a query inside an emoji, so the URL stays encodable', async () => {
+    const emoji = '😀'
+    expect(truncateQuery('x'.repeat(99) + emoji, 100)).toBe('x'.repeat(99))
+    expect(truncateQuery('x'.repeat(98) + emoji, 100)).toBe('x'.repeat(98) + emoji)
+    expect(truncateQuery('short', 100)).toBe('short')
+    expect(searchableQuery('x'.repeat(199) + emoji)).toBe('x'.repeat(199))
+    const fetcher = fakeFetch({})
+    await searchRecords(fetcher, 'x'.repeat(99) + emoji + 'tail', searchScope(context('project'), true))
+    const sent = fetcher.mock.calls.find(([url]) => url === '/api/tasks/list')![1].query.q as string
+    expect(sent).toBe('x'.repeat(99))
+    expect(() => encodeURIComponent(sent)).not.toThrow()
   })
 
   it('searches contacts in the first projects with Inbox only, and counts the ones skipped', async () => {
