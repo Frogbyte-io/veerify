@@ -787,9 +787,8 @@ async function writeIssueFields(
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     let latest = issue
     // A label field counts as sent once GitHub's label set holds its value, even if a later label write stops.
-    const gone = new Set<string>()
     const markLabelsAtTarget = () => {
-      const names = labelNames(latest).filter((name) => !gone.has(name))
+      const names = labelNames(latest)
       for (const prefix of ['type', 'priority'] as const) {
         if (!pushed.includes(prefix) || sent.has(prefix)) continue
         const left = labelChanges(names, prefix, push[prefix]!)
@@ -810,7 +809,11 @@ async function writeIssueFields(
       } catch (error) {
         // Removed meanwhile; a person's token may only not see it.
         if (!goneForInstallation(error, as)) throw error
-        gone.add(name)
+        // Not on the issue any more: the label set written back must not keep it either.
+        latest = {
+          ...latest,
+          labels: (latest.labels ?? []).filter((label) => labelNames({ labels: [label] })[0] !== name),
+        }
       }
       markLabelsAtTarget()
     }
