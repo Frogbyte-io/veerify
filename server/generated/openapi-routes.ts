@@ -46,6 +46,49 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/avatars/critter/{finish}/{seed}.svg": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Critter avatar image",
+      "description": "The critter drawn from a seed, as a 256×256 SVG clipped to a circle. The same seed and finish always give the same image, so responses are cached for a year. This is the `user.image` of everyone without a photo.\n",
+      "operationId": "getCritterAvatar",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "finish",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "flat",
+              "clay",
+              "vinyl"
+            ]
+          }
+        },
+        {
+          "in": "path",
+          "name": "seed",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{4,24}$"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The avatar (image/svg+xml)"
+        },
+        "404": {
+          "description": "Unknown finish or invalid seed"
+        }
+      }
+    }
+  },
   "/api/changelog/combined": {
     "get": {
       "tags": [
@@ -24567,8 +24610,8 @@ export const openapiPaths = {
       "tags": [
         "User"
       ],
-      "summary": "Remove my avatar",
-      "description": "Removes the caller's avatar, so their initials show. An uploaded avatar is deleted; an image from GitHub sign-in is only unlinked. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Remove my photo",
+      "description": "Removes the caller's photo and goes back to their default critter. An uploaded avatar is deleted; an image from GitHub sign-in is only unlinked. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "removeUserAvatar",
       "security": [
         {
@@ -24580,7 +24623,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ user: { id, name, email, image: null } }"
+          "description": "{ user: { id, name, email, image } }"
         },
         "401": {
           "description": "Not authenticated"
@@ -24631,6 +24674,67 @@ export const openapiPaths = {
         },
         "400": {
           "description": "Invalid, expired or foreign upload, or not an image"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/user/avatar/critter": {
+    "put": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Use a critter as my avatar",
+      "description": "Makes the critter drawn from `seed` in `finish` the caller's avatar (Settings → Profile → Pick a critter). A previous uploaded photo is deleted; an image from GitHub sign-in is only replaced. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setUserCritterAvatar",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "seed"
+              ],
+              "properties": {
+                "seed": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]{4,24}$",
+                  "description": "Any 4 to 24 lowercase letters and digits"
+                },
+                "finish": {
+                  "type": "string",
+                  "enum": [
+                    "flat",
+                    "clay",
+                    "vinyl"
+                  ],
+                  "default": "flat"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ user: { id, name, email, image } }"
+        },
+        "400": {
+          "description": "Invalid seed or finish"
         },
         "401": {
           "description": "Not authenticated"

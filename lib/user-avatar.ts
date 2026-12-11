@@ -36,8 +36,10 @@ export async function uploadUserAvatar(file: File): Promise<string | null> {
   return response?.data?.user?.image ?? null
 }
 
-export async function deleteUserAvatar(): Promise<void> {
-  await api()('/api/user/avatar', { method: 'DELETE' })
+/** Removes the photo; returns the default critter the user goes back to. */
+export async function deleteUserAvatar(): Promise<string | null> {
+  const response = await api()('/api/user/avatar', { method: 'DELETE' })
+  return response?.data?.user?.image ?? null
 }
 
 /** Updates the cached session and tells the open shell, so the new avatar shows without a reload. */
@@ -45,4 +47,10 @@ export function announceUserImage(image: string | null) {
   const user = getCachedDashboardBootstrap()?.session?.user as Record<string, unknown> | undefined
   if (user) user.image = image
   if (import.meta.client) window.dispatchEvent(new CustomEvent(USER_IMAGE_EVENT, { detail: { image } }))
+}
+
+/** Makes the critter drawn from `seed` in `finish` the avatar; returns the new image URL. */
+export async function setUserCritterAvatar(seed: string, finish: string): Promise<string | null> {
+  const response = await api()('/api/user/avatar/critter', { method: 'PUT', body: { seed, finish } })
+  return response?.data?.user?.image ?? null
 }

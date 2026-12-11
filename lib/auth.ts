@@ -7,6 +7,7 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
+import { critterAvatarUrl, randomCritterSeed } from './critter-avatar'
 import { betterAuthSecrets } from '../server/utils/auth-secrets'
 import { readGithubAppConfig } from '../server/services/github/config'
 import {
@@ -185,6 +186,8 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
+        // Everyone starts with a critter avatar (lib/critter-avatar.ts) unless sign-up brought a picture (GitHub).
+        before: async (user) => (user.image ? undefined : { data: { image: critterAvatarUrl(randomCritterSeed()) } }),
         after: async (user) => claimImportedActivityInBackground(user),
       },
       update: {

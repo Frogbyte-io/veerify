@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
+import { critterAvatarUrl, type CritterFinish } from '~/lib/critter-avatar'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { createLogger } from '~/server/utils/logger'
@@ -18,6 +20,8 @@ import { createUploadToken, verifyUploadToken } from '~/server/utils/upload-toke
  * Personal avatars: a user uploads their own picture (Settings → Profile). It is stored as `user.image` (the field
  * Better-Auth and every avatar in the app already read), with the storage key in `user.settings.avatarAssetKey` so a
  * replaced or removed upload is deleted. An image that came from GitHub sign-in has no key and is never deleted.
+ * Everyone else has a critter (`lib/critter-avatar.ts`): new users get a random one, removing a photo goes back to
+ * the user's default one (`defaultCritterSeed`).
  */
 
 const logger = createLogger('user-avatar')
@@ -128,9 +132,24 @@ export async function setUserAvatarFromUpload(userId: string, uploadId: string):
   return result.user
 }
 
-/** No avatar any more (initials show); an uploaded one is deleted, a provider's image is only unlinked. */
+/**
+ * The critter a user gets when they have no picture. `scripts/backfill-critter-avatars.ts` computes the same seed in
+ * SQL (`substr(md5('critter:' || id), 1, 10)`): keep the two in step.
+ */
+export function defaultCritterSeed(userId: string) {
+  return createHash('md5').update(`critter:${userId}`).digest('hex').slice(0, 10)
+}
+
+/** Makes a critter the avatar; an uploaded photo it replaces is deleted. */
+export async function setUserCritterAvatar(userId: string, seed: string, finish: CritterFinish): Promise<AvatarUser> {
+  const result = await swapAvatar(userId, critterAvatarUrl(seed, finish), null)
+  deleteLater(result.replacedKey, 'replaced avatar')
+  return result.user
+}
+
+/** Back to the user's default critter; an uploaded photo is deleted, a provider's image is only unlinked. */
 export async function removeUserAvatar(userId: string): Promise<AvatarUser> {
-  const result = await swapAvatar(userId, null, null)
+  const result = await swapAvatar(userId, critterAvatarUrl(defaultCritterSeed(userId)), null)
   deleteLater(result.replacedKey, 'removed avatar')
   return result.user
 }

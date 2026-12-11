@@ -31,7 +31,7 @@
       <FieldGroup>
         <Field>
           <FieldLabel for="avatar-file"> Avatar </FieldLabel>
-          <div class="flex items-center gap-3" data-testid="settings-avatar">
+          <div class="flex flex-wrap items-center gap-3" data-testid="settings-avatar">
             <Avatar class="h-12 w-12">
               <AvatarImage v-if="avatarUrl" :src="avatarUrl" :alt="user.name" />
               <AvatarFallback>{{ initials }}</AvatarFallback>
@@ -57,10 +57,21 @@
                 :name="avatarBusy === 'upload' ? 'lucide:loader-2' : 'lucide:upload'"
                 :class="['h-4 w-4', avatarBusy === 'upload' && 'animate-spin']"
               />
-              {{ avatarUrl ? 'Change' : 'Upload' }}
+              {{ hasPhoto ? 'Change photo' : 'Upload photo' }}
             </Button>
             <Button
-              v-if="avatarUrl"
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="avatarBusy"
+              data-testid="settings-avatar-critter"
+              @click="critterPickerOpen = true"
+            >
+              <Icon name="lucide:shuffle" class="h-4 w-4" />
+              Pick a critter
+            </Button>
+            <Button
+              v-if="hasPhoto"
               type="button"
               variant="ghost"
               size="sm"
@@ -72,10 +83,13 @@
                 :name="avatarBusy === 'remove' ? 'lucide:loader-2' : 'lucide:trash-2'"
                 :class="['h-4 w-4', avatarBusy === 'remove' && 'animate-spin']"
               />
-              Remove
+              Remove photo
             </Button>
           </div>
-          <FieldDescription>JPEG, PNG or WebP, up to 2 MB. Shown to people in your workspaces.</FieldDescription>
+          <SettingsCritterPicker v-model:open="critterPickerOpen" :current-image="avatarUrl" @saved="onAvatarChanged" />
+          <FieldDescription>
+            A critter, or a JPEG, PNG or WebP photo up to 2 MB. Shown to people in your workspaces.
+          </FieldDescription>
         </Field>
 
         <Field :data-invalid="fieldErrors.name ? 'true' : undefined">
@@ -139,6 +153,7 @@
 import { authClient } from '~/lib/auth-client'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { parseCritterAvatarUrl } from '~/lib/critter-avatar'
 import { announceUserImage, avatarFileProblem, deleteUserAvatar, uploadUserAvatar } from '~/lib/user-avatar'
 
 export default {
@@ -165,6 +180,7 @@ export default {
       avatarBusy: '',
       /** The avatar after a change here, until the session reports it (`undefined`: the session's). */
       avatarOverride: undefined,
+      critterPickerOpen: false,
       // Shown after an email change until the page is reloaded: the new address needs verifying.
       verificationNotice: '',
     }
@@ -177,6 +193,11 @@ export default {
 
     avatarUrl() {
       return this.avatarOverride !== undefined ? this.avatarOverride : this.user?.image || null
+    },
+
+    /** A photo (uploaded or from GitHub) rather than a critter: only a photo can be removed. */
+    hasPhoto() {
+      return Boolean(this.avatarUrl) && !parseCritterAvatarUrl(this.avatarUrl)
     },
 
     initials() {
@@ -344,9 +365,7 @@ export default {
       }
       this.avatarBusy = 'upload'
       try {
-        const image = await uploadUserAvatar(file)
-        this.avatarOverride = image
-        announceUserImage(image)
+        this.onAvatarChanged(await uploadUserAvatar(file))
         toast.success('Avatar updated')
       } catch (error) {
         toast.error(apiErrorMessage(error, 'Could not update your avatar'))
@@ -355,13 +374,16 @@ export default {
       }
     },
 
+    onAvatarChanged(image) {
+      this.avatarOverride = image
+      announceUserImage(image)
+    },
+
     async removeAvatar() {
       this.avatarBusy = 'remove'
       try {
-        await deleteUserAvatar()
-        this.avatarOverride = null
-        announceUserImage(null)
-        toast.success('Avatar removed')
+        this.onAvatarChanged(await deleteUserAvatar())
+        toast.success('Photo removed')
       } catch (error) {
         toast.error(apiErrorMessage(error, 'Could not remove your avatar'))
       } finally {

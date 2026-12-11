@@ -3,15 +3,15 @@
  * /api/user/avatar:
  *   delete:
  *     tags: [User]
- *     summary: Remove my avatar
+ *     summary: Remove my photo
  *     description: >
- *       Removes the caller's avatar, so their initials show. An uploaded avatar is deleted; an image from GitHub sign-in is only unlinked. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Removes the caller's photo and goes back to their default critter. An uploaded avatar is deleted; an image from GitHub sign-in is only unlinked. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: removeUserAvatar
  *     security:
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "{ user: { id, name, email, image: null } }" }
+ *       200: { description: "{ user: { id, name, email, image } }" }
  *       401: { description: "Not authenticated" }
  *       429: { description: "Rate limit exceeded" }
  */
