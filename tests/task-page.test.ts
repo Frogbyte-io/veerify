@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { groupTasksForView, legacyTasksLocation, listQueryKey, taskListQuery } from '~/lib/task-page'
+import {
+  BOARD_TASK_LIMIT,
+  groupTasksForView,
+  legacyTasksLocation,
+  listQueryKey,
+  taskListQuery,
+  taskLoadMinimum,
+  TASK_PAGE_SIZE,
+} from '~/lib/task-page'
 import { defaultViewState } from '~/lib/task-view-config'
 
 const base = defaultViewState()
@@ -26,6 +34,15 @@ describe('taskListQuery', () => {
   it('a change of grouping or timeline scale does not change the request', () => {
     expect(listQueryKey({ ...base, group: 'status', scale: 'month' })).toBe(listQueryKey(base))
     expect(listQueryKey({ ...base, layout: 'board' })).not.toBe(listQueryKey(base))
+  })
+})
+
+describe('taskLoadMinimum', () => {
+  it('loads the whole list for column layouts and one page otherwise', () => {
+    expect(taskLoadMinimum('board')).toBe(BOARD_TASK_LIMIT)
+    expect(taskLoadMinimum('people')).toBe(BOARD_TASK_LIMIT)
+    expect(taskLoadMinimum('list')).toBe(TASK_PAGE_SIZE)
+    expect(taskLoadMinimum('timeline')).toBe(TASK_PAGE_SIZE)
   })
 })
 
