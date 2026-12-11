@@ -25,7 +25,8 @@ const logger = createConsola().withTag('veerify').withTag('auth')
  *    (`moveGithubAccount`).
  * 3. better-auth continues as for any Connect GitHub: the account now belongs to the linking user, so it stores the new
  *    tokens on it and redirects to Settings (`finishGithubMoveCallback` adds `github=moved`). GitHub is a trusted
- *    provider for explicit links (lib/auth.ts), so nothing after `mapProfileToUser` refuses the link.
+ *    provider for explicit links (lib/auth.ts), so nothing after `mapProfileToUser` refuses a link to the moved row.
+ *    (`allowGithubAccountCreate` only refuses creating a new row.)
  *
  * The callback is the proof: only someone signed in to GitHub as that account gets one, and that person could already
  * sign in to the other Veerify user with it. The other user is told by email and keeps signing in with an email link
@@ -38,6 +39,8 @@ const INTENT_PREFIX = 'github-move:'
 interface GithubCallbackScope {
   state?: string
   moveResult?: GithubMoveResult
+  /** `allowGithubAccountCreate` refused a second GitHub account for the linking user. */
+  secondGithubRefused?: boolean
 }
 const githubCallbackScope = new AsyncLocalStorage<GithubCallbackScope>()
 
@@ -64,6 +67,27 @@ export async function onVerifiedGithubProfile(profile: { id?: unknown }) {
       errorName: error instanceof Error ? error.name : typeof error,
     })
   }
+}
+
+/**
+ * better-auth `account.create.before`: one GitHub account per Veerify user. Settings, `user.githubId` and the Tasks
+ * sync all assume a single one, but a Connect GitHub started in two tabs (or during a move) could otherwise add a second
+ * GitHub account. Returns false to refuse; better-auth then answers `unable_to_link_account`, which
+ * `finishGithubMoveCallback` turns into `target_has_github`.
+ */
+export async function allowGithubAccountCreate(input: { providerId: string; accountId: string; userId: string }) {
+  if (input.providerId !== 'github' || !input.userId) return true
+  const [other] = await db
+    .select({ id: account.id })
+    .from(account)
+    .where(
+      and(eq(account.providerId, 'github'), eq(account.userId, input.userId), ne(account.accountId, input.accountId))
+    )
+    .limit(1)
+  if (!other) return true
+  const scope = githubCallbackScope.getStore()
+  if (scope) scope.secondGithubRefused = true
+  return false
 }
 
 /** Records that `userId` asked to move the GitHub account of the Connect GitHub with this OAuth `state` to them. */
@@ -172,14 +196,14 @@ export const GITHUB_MOVE_RETURN_PATH = '/settings?tab=integrations'
  */
 export function finishGithubMoveCallback(scope: GithubCallbackScope, response: Response): Response {
   const result = scope.moveResult
-  if (!result || response.status !== 302) return response
+  if ((!result && !scope.secondGithubRefused) || response.status !== 302) return response
   const location = response.headers.get('location')
   if (!location) return response
   const placeholder = 'http://placeholder.invalid'
   const target = new URL(location, placeholder)
   const error = target.searchParams.get('error')
-  if (result.moved && !error) target.searchParams.set('github', 'moved')
-  else if (!result.moved && result.reason === 'target_has_github' && error)
+  if (result?.moved && !error) target.searchParams.set('github', 'moved')
+  else if (error && (scope.secondGithubRefused || (result && !result.moved && result.reason === 'target_has_github')))
     target.searchParams.set('error', 'target_has_github')
   else return response
   return redirectTo(target.origin === placeholder ? `${target.pathname}${target.search}` : target.toString(), response)
