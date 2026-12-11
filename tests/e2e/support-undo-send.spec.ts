@@ -90,14 +90,21 @@ for (const { label, viewport } of [
 
         const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Reply sent' })
         await expect(toast).toBeVisible()
-        // Text typed after sending stays, after the undone reply.
+        // Text typed after sending stays, after the undone reply; a file attached since stays attached (the refresh
+        // after Undo keeps the composer mounted).
         await composer.fill('Dear customer,')
+        await page
+          .getByTestId('support-composer-file-input')
+          .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') })
+        const attachments = page.getByTestId('support-composer-attachments')
+        await expect(attachments).toContainText('notes.txt')
         await toast.getByRole('button', { name: 'Undo' }).click()
 
         await expect(composer).toHaveValue('Oops, this was meant for someone else.\n\nDear customer,', {
           timeout: 15_000,
         })
         await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Reply not sent' })).toBeVisible()
+        await expect(attachments).toContainText('notes.txt')
         const outgoing = await db
           .select()
           .from(conversationMessage)
