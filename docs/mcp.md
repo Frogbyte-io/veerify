@@ -504,6 +504,7 @@ No `call_api`, no imports, no mail setup. Tools you did not allow are not offere
 | `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
 | `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
 | `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
+| `get_my_focus`                  | `tasks:read`                   | Today's picks and Suggested for you, only granted projects (+ Personal)                          |
 | `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready` and `waiting`       |
 | `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
 | `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |

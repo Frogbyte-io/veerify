@@ -63,10 +63,10 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
     expect((await listDayPicks(f.orgId, f.memberId, TODAY)).map((t) => t.title)).toEqual(['Personal one'])
     await setDayPicks(f.orgId, f.memberId, TODAY, [])
     expect(await listDayPicks(f.orgId, f.memberId, TODAY)).toEqual([])
-    // Only the pick of the project the member can no longer open is left, never shown.
+    // Set today replaces the workspace's whole day, also the hidden pick of the project the member can no longer open.
     expect(
       (await db.select().from(taskDayPick).where(eq(taskDayPick.userId, f.memberId))).map((r) => r.taskId)
-    ).toEqual([c.id])
+    ).toEqual([])
   })
 
   it('plans a day per workspace: setting it in one keeps the picks of another', async () => {
@@ -80,11 +80,25 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
     try {
       const here = await createTask(f.proj, f.ownerId, { title: 'Here', status: 'todo' })
       const there = await createTask(otherProject, f.outsiderId, { title: 'There', status: 'todo' })
-      await setDayPicks(f.otherOrgId, f.memberId, TODAY, [there.id])
+      const personal = await createPersonalTask(f.memberId, { title: 'Personal there' })
+      await setDayPicks(f.otherOrgId, f.memberId, TODAY, [there.id, personal.id])
       await setDayPicks(f.orgId, f.memberId, TODAY, [here.id])
-      expect((await listDayPicks(f.otherOrgId, f.memberId, TODAY)).map((t) => t.title)).toEqual(['There'])
+      expect((await listDayPicks(f.otherOrgId, f.memberId, TODAY)).map((t) => t.title)).toEqual([
+        'There',
+        'Personal there',
+      ])
+      // A personal task picked in the other workspace is part of that day only.
+      expect((await listDayPicks(f.orgId, f.memberId, TODAY)).map((t) => t.title)).toEqual(['Here'])
+      expect((await listSuggestions(f.orgId, f.memberId, TODAY)).map((s) => s.task.id)).not.toContain(here.id)
       await setDayPicks(f.orgId, f.memberId, TODAY, [])
-      expect((await listDayPicks(f.otherOrgId, f.memberId, TODAY)).map((t) => t.title)).toEqual(['There'])
+      expect((await listDayPicks(f.otherOrgId, f.memberId, TODAY)).map((t) => t.title)).toEqual([
+        'There',
+        'Personal there',
+      ])
+      // Picking it here too keeps both days.
+      await addDayPick(f.orgId, f.memberId, TODAY, personal.id)
+      expect((await listDayPicks(f.orgId, f.memberId, TODAY)).map((t) => t.title)).toEqual(['Personal there'])
+      expect((await listDayPicks(f.otherOrgId, f.memberId, TODAY)).length).toBe(2)
     } finally {
       await db.delete(taskTable).where(eq(taskTable.projectId, otherProject.id))
       await db.delete(project).where(eq(project.id, otherProject.id))
@@ -92,7 +106,7 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
     }
   })
 
-  it('suggests what someone waits on, what comes back, what is due, and ready work nobody has', async () => {
+  it('suggests what someone waits on, what is due, and ready work nobody has; never Waiting or blocked tasks', async () => {
     const mine = await createTask(f.proj, f.ownerId, {
       title: 'Mine needed',
       status: 'todo',
@@ -118,13 +132,20 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
       dueDate: addDays(TODAY, 9),
       assigneeIds: [f.memberId],
     })
+    // Due soon but blocked by an open task: not startable, so not suggested.
+    const blocked = await createTask(f.proj, f.ownerId, {
+      title: 'Blocked due',
+      status: 'todo',
+      dueDate: addDays(TODAY, 1),
+      assigneeIds: [f.memberId],
+    })
+    await applyTaskDependencyChanges(f.ownerId, [{ action: 'add', taskId: blocked.id, needsTaskId: theirs.id }])
     await createTask(f.proj, f.ownerId, { title: 'Up for grabs', status: 'todo' })
     // Not a project the member works in: no grab from there.
     await createTask(f.other, f.ownerId, { title: 'Elsewhere', status: 'todo' })
 
     expect(await suggestionsOf(f.memberId)).toEqual([
       ['Mine needed', 'waited_on', expect.stringMatching(/is waiting on this · unlocks VEER-\d+/)],
-      ['Parts', 'back', expect.stringContaining('Back from Waiting')],
       ['Due soon', 'due', expect.stringContaining('not started')],
       ['Up for grabs', 'grab', 'Nobody on it · ready · Veerify'],
     ])
@@ -133,9 +154,9 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
     await addDayPick(f.orgId, f.memberId, TODAY, mine.id)
     const [due] = (await listSuggestions(f.orgId, f.memberId, TODAY)).filter((s) => s.kind === 'due')
     await dismissSuggestion(f.orgId, f.memberId, due!.task.id, due!.reasonKey)
-    expect((await suggestionsOf(f.memberId)).map((s) => s[0])).toEqual(['Parts', 'Up for grabs'])
+    expect((await suggestionsOf(f.memberId)).map((s) => s[0])).toEqual(['Up for grabs'])
     await updateTask(f.proj.id, due!.task.id, f.memberId, { dueDate: addDays(TODAY, 1) })
-    expect((await suggestionsOf(f.memberId)).map((s) => s[0])).toEqual(['Parts', 'Due soon', 'Up for grabs'])
+    expect((await suggestionsOf(f.memberId)).map((s) => s[0])).toEqual(['Due soon', 'Up for grabs'])
     // Someone else's task or another workspace: Not now refused.
     await expect(dismissSuggestion(f.otherOrgId, f.outsiderId, mine.id, 'grab')).rejects.toMatchObject({
       statusCode: 404,

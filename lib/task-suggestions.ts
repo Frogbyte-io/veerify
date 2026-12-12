@@ -1,19 +1,18 @@
 /**
  * Suggested for you (Stage 12E): the pure rules. The server gathers the candidates (`server/services/tasks/
  * suggestions.ts`); this decides which ones show, in what order, why, and the reason key "Not now" remembers. Shared
- * so the wording is the same in the app and over MCP.
+ * so the wording is the same in the app and over MCP. Only tasks someone can start now are suggested: never Waiting,
+ * blocked or finished ones (`isSuggestable`, applied to every source).
  */
 import { addDays } from '~/lib/task-timeline'
 
-export const SUGGESTION_KINDS = ['waited_on', 'back', 'due', 'grab'] as const
+export const SUGGESTION_KINDS = ['waited_on', 'due', 'grab'] as const
 export type SuggestionKind = (typeof SUGGESTION_KINDS)[number]
 
 /** At most this many suggestions show. */
 export const SUGGESTIONS_MAX = 6
 /** At most this many unowned tasks among them. */
 export const GRAB_SUGGESTIONS_MAX = 3
-/** Waiting tasks coming back within this many days. */
-export const BACK_WITHIN_DAYS = 7
 /** Your not-started tasks due within this many days (overdue too). */
 export const DUE_WITHIN_DAYS = 5
 export const REASON_KEY_MAX = 100
@@ -32,7 +31,6 @@ export type SuggestionTask = {
 
 export type SuggestionCandidate<T extends SuggestionTask = SuggestionTask> =
   | { kind: 'waited_on'; task: T; people: string[]; unlocks: { id: string; key: string }[] }
-  | { kind: 'back'; task: T }
   | { kind: 'due'; task: T }
   | { kind: 'grab'; task: T; projectName: string; unlocks: number }
 
@@ -80,12 +78,6 @@ export function describeSuggestion(candidate: SuggestionCandidate, today: string
         action: 'today',
       }
     }
-    case 'back': {
-      const until = candidate.task.waiting?.until ?? ''
-      const why = candidate.task.waiting?.reason ? `: ${candidate.task.waiting.reason}` : ''
-      const when = until <= today ? 'today' : shortDate(until)
-      return { kind: 'back', reason: `Back from Waiting ${when}${why}`, reasonKey: `back:${until}`, action: 'today' }
-    }
     case 'due': {
       const due = candidate.task.dueDate ?? ''
       const reason =
@@ -108,10 +100,13 @@ export function describeSuggestion(candidate: SuggestionCandidate, today: string
   }
 }
 
-/** Whether a task of yours fits "back from Waiting": Waiting with a back-on date within 7 days. */
-export function isBackSoon(task: SuggestionTask, today: string): boolean {
-  const until = task.waiting?.until
-  return task.status === 'waiting' && Boolean(until) && until! <= addDays(today, BACK_WITHIN_DAYS)
+/**
+ * Whether a task may be suggested at all: open, not Waiting (it comes back by itself on its date) and not blocked by
+ * open dependencies. Checked for every candidate, whatever its source.
+ */
+export function isSuggestable(task: SuggestionTask): boolean {
+  if (task.status === 'done' || task.status === 'waiting') return false
+  return task.readiness !== 'blocked'
 }
 
 /** Whether a task of yours fits "due and not started": To do or Backlog, not blocked, due within 5 days or overdue. */
@@ -122,8 +117,9 @@ export function isDueNotStarted(task: SuggestionTask, today: string): boolean {
 }
 
 /**
- * The suggestions to show: candidates in the given order (waited on, back, due, grab), each task once, without
- * today's picks and without those dismissed with the same reason key; at most 3 unowned, at most 6 in all.
+ * The suggestions to show: candidates in the given order (waited on, due, grab), each task once, only tasks that can
+ * start now (`isSuggestable`), without today's picks and without those dismissed with the same reason key; at most 3
+ * unowned, at most 6 in all.
  */
 export function pickSuggestions<T extends SuggestionTask>(
   candidates: SuggestionCandidate<T>[],
@@ -137,7 +133,7 @@ export function pickSuggestions<T extends SuggestionTask>(
   for (const candidate of sorted) {
     if (out.length >= SUGGESTIONS_MAX) break
     const id = candidate.task.id
-    if (seen.has(id) || options.picked.has(id)) continue
+    if (seen.has(id) || options.picked.has(id) || !isSuggestable(candidate.task)) continue
     if (candidate.kind === 'grab' && grabs >= GRAB_SUGGESTIONS_MAX) continue
     const described = describeSuggestion(candidate, options.today)
     // A task's first reason decides: dismissed with it, the task stays hidden until that reason changes.

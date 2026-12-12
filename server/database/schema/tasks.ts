@@ -575,7 +575,8 @@ export const taskViewBuiltin = pgTable(
 
 /**
  * Stage 12E: the tasks a person picked for one calendar day (Plan my day, Today). Nothing carries over: the next day
- * simply has no rows. Old days are pruned by the person's next write.
+ * simply has no rows. Old days are pruned by the person's next write. A day is planned per workspace: personal tasks
+ * belong to none, so the row says which workspace's plan it is part of.
  */
 export const taskDayPick = pgTable(
   'task_day_pick',
@@ -583,6 +584,9 @@ export const taskDayPick = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
     taskId: text('task_id')
       .notNull()
       .references(() => task.id, { onDelete: 'cascade' }),
@@ -593,8 +597,9 @@ export const taskDayPick = pgTable(
       .notNull(),
   },
   (table) => ({
-    pk: primaryKey({ columns: [table.userId, table.day, table.taskId] }),
+    pk: primaryKey({ columns: [table.userId, table.organizationId, table.day, table.taskId] }),
     taskIdx: index('task_day_pick_task_idx').on(table.taskId),
+    orgIdx: index('task_day_pick_org_idx').on(table.organizationId),
   })
 )
 

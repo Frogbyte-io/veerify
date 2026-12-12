@@ -23946,7 +23946,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Suggested for you (My focus)",
-      "description": "Up to 6 tasks worth doing next, computed on read, each with why: `waited_on` (yours, and an open task assigned to someone else needs it), `back` (yours, coming back from Waiting within 7 days), `due` (yours, due within 5 days or overdue and not started), `grab` (ready and unassigned, at most 3, in projects where you have an open assignment or finished a task in the last 30 days). Active workspace plus personal tasks; tasks picked for `today` and those dismissed with the same `reasonKey` are left out. `action`: `today` (add to the day) or `take` (assign yourself, then add to the day). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Up to 6 tasks worth doing next, computed on read, each with why: `waited_on` (yours, and an open task assigned to someone else needs it), `due` (yours, due within 5 days or overdue and not started), `grab` (ready and unassigned, at most 3, in projects where you have an open assignment or finished a task in the last 30 days). Active workspace plus personal tasks; Waiting, blocked and done tasks, tasks picked for `today` in this workspace and those dismissed with the same `reasonKey` are left out. `action`: `today` (add to the day) or `take` (assign yourself, then add to the day). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskSuggestions",
       "security": [
         {
@@ -23970,7 +23970,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ suggestions: [{ task, kind: waited_on|back|due|grab, reason, reasonKey, action: today|take }] }`"
+          "description": "`{ suggestions: [{ task, kind: waited_on|due|grab, reason, reasonKey, action: today|take }] }`"
         },
         "400": {
           "description": "Invalid date"

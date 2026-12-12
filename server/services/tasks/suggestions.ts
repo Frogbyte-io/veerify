@@ -1,14 +1,13 @@
 /**
- * Suggested for you (Stage 12E), computed on read and never stored: tasks of yours someone is waiting on, tasks coming
- * back from Waiting, yours due soon and not started, and ready unowned tasks in projects you work in. The rules and
- * wording are in `lib/task-suggestions.ts`; this gathers the candidates for the active workspace (plus personal tasks)
- * and applies "Not now" (`task_suggestion_dismissal`).
+ * Suggested for you (Stage 12E), computed on read and never stored: tasks of yours someone is waiting on,
+ * yours due soon and not started, and ready unowned tasks in projects you work in. The rules and wording are in
+ * `lib/task-suggestions.ts` (never Waiting, blocked or done tasks); this gathers the candidates for the active
+ * workspace (plus personal tasks), or for an OAuth grant's projects, and applies "Not now" (`task_suggestion_dismissal`).
  */
 import { createError } from 'h3'
 import { and, eq, gte, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
 import { isOpenStatus } from '~/lib/task-dependencies'
 import {
-  isBackSoon,
   isDueNotStarted,
   pickSuggestions,
   REASON_KEY_MAX,
@@ -32,7 +31,11 @@ const WORKED_WITHIN_DAYS = 30
  * The projects whose unowned ready tasks are suggested: those where you have an open task assigned or finished one in
  * the last 30 days. The hook Stage 12G replaces with your areas.
  */
-export async function suggestionProjectsFor(userId: string, scope: TaskListScope, mine: TaskDto[]): Promise<string[]> {
+export async function suggestionProjectsFor(
+  userId: string,
+  scope: Pick<TaskListScope, 'projectIds'>,
+  mine: TaskDto[]
+): Promise<string[]> {
   const inScope = new Set(scope.projectIds)
   const worked = new Set(mine.map((t) => t.projectId).filter((id): id is string => Boolean(id && inScope.has(id))))
   if (scope.projectIds.length) {
@@ -78,15 +81,34 @@ async function otherAssignees(taskIds: string[], userId: string): Promise<Map<st
   return byTask
 }
 
+/** Where suggestions come from: these projects (opened with Tasks on), personal tasks or not, minus the day's picks. */
+export type SuggestionScope = { projectIds: string[]; includePersonal: boolean; picked: ReadonlySet<string> }
+
+/** Suggested for you in the active workspace (its projects the user can open with Tasks on, plus personal tasks). */
 export async function listSuggestions(
   organizationId: string,
   userId: string,
   today: string
 ): Promise<Suggestion<TaskDto>[]> {
-  const scope = await resolveTaskListScope(organizationId, userId, undefined)
+  const [scope, picked] = await Promise.all([
+    resolveTaskListScope(organizationId, userId, undefined),
+    dayPickIds(userId, organizationId, today),
+  ])
+  return suggestionsIn(userId, today, { projectIds: scope.projectIds, includePersonal: true, picked: new Set(picked) })
+}
+
+/**
+ * Suggested for you within an explicit scope. The caller has already narrowed `projectIds` to projects the user can
+ * open now with Tasks on (the workspace scope, or an OAuth grant's allowed projects).
+ */
+export async function suggestionsIn(
+  userId: string,
+  today: string,
+  scope: SuggestionScope
+): Promise<Suggestion<TaskDto>[]> {
   const { tasks: mine } = await listTasksAcross({
     projectIds: scope.projectIds,
-    personalOwnerId: userId,
+    personalOwnerId: scope.includePersonal ? userId : null,
     actorUserId: userId,
     filters: { assignee: 'mine', openness: 'open' },
     sort: 'due',
@@ -95,14 +117,18 @@ export async function listSuggestions(
   })
 
   const candidates: SuggestionCandidate<TaskDto>[] = []
+  // Linked tasks outside the scope (another project, or personal ones not shared) are never named or counted.
+  const inScope = new Set(scope.projectIds)
+  const openUnlocks = (t: TaskDto) =>
+    t.unlocks.filter(
+      (ref) => isOpenStatus(ref.status) && (ref.projectId ? inScope.has(ref.projectId) : scope.includePersonal)
+    )
 
   // 1. Someone else's open task needs one of yours.
-  const unlockIds = [
-    ...new Set(mine.flatMap((t) => t.unlocks.filter((ref) => isOpenStatus(ref.status)).map((r) => r.id))),
-  ]
+  const unlockIds = [...new Set(mine.flatMap((t) => openUnlocks(t).map((r) => r.id)))]
   const others = await otherAssignees(unlockIds, userId)
   for (const t of mine) {
-    const waiting = t.unlocks.filter((ref) => isOpenStatus(ref.status) && others.has(ref.id))
+    const waiting = openUnlocks(t).filter((ref) => others.has(ref.id))
     if (!waiting.length) continue
     const people = [...new Set(waiting.flatMap((ref) => others.get(ref.id) ?? []))]
     candidates.push({
@@ -112,11 +138,10 @@ export async function listSuggestions(
       unlocks: waiting.map((ref) => ({ id: ref.id, key: ref.key })),
     })
   }
-  // 2. Back from Waiting within 7 days; 3. due within 5 days and not started.
-  for (const t of mine) if (isBackSoon(t, today)) candidates.push({ kind: 'back', task: t })
+  // 2. Due within 5 days and not started.
   for (const t of mine) if (isDueNotStarted(t, today)) candidates.push({ kind: 'due', task: t })
 
-  // 4. Ready tasks nobody is on, in projects you work in.
+  // 3. Ready tasks nobody is on, in projects you work in.
   const worked = await suggestionProjectsFor(userId, scope, mine)
   if (worked.length) {
     const [{ tasks: grabs }, refs] = await Promise.all([
@@ -132,7 +157,7 @@ export async function listSuggestions(
       listTaskProjectRefs(worked),
     ])
     const names = new Map(refs.map((ref) => [ref.id, ref.name]))
-    const unlocksOf = (t: TaskDto) => t.unlocks.filter((ref) => isOpenStatus(ref.status)).length
+    const unlocksOf = (t: TaskDto) => openUnlocks(t).length
     const ordered = [...grabs].sort((a, b) => unlocksOf(b) - unlocksOf(a))
     for (const t of ordered) {
       candidates.push({ kind: 'grab', task: t, projectName: names.get(t.projectId ?? '') ?? '', unlocks: unlocksOf(t) })
@@ -140,18 +165,15 @@ export async function listSuggestions(
   }
 
   const ids = [...new Set(candidates.map((c) => c.task.id))]
-  const [picked, dismissals] = await Promise.all([
-    dayPickIds(userId, today),
-    ids.length
-      ? db
-          .select({ taskId: taskSuggestionDismissal.taskId, reasonKey: taskSuggestionDismissal.reasonKey })
-          .from(taskSuggestionDismissal)
-          .where(and(eq(taskSuggestionDismissal.userId, userId), inArray(taskSuggestionDismissal.taskId, ids)))
-      : Promise.resolve([]),
-  ])
+  const dismissals = ids.length
+    ? await db
+        .select({ taskId: taskSuggestionDismissal.taskId, reasonKey: taskSuggestionDismissal.reasonKey })
+        .from(taskSuggestionDismissal)
+        .where(and(eq(taskSuggestionDismissal.userId, userId), inArray(taskSuggestionDismissal.taskId, ids)))
+    : []
   return pickSuggestions(candidates, {
     today,
-    picked: new Set(picked),
+    picked: scope.picked,
     dismissed: new Map(dismissals.map((row) => [row.taskId, row.reasonKey])),
   })
 }
