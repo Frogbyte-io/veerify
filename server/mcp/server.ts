@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { fetchImportFormat, IMPORT_SCHEMA_RESOURCE_URI, importTools } from './tools/imports'
 import { mailTools } from './tools/mail'
 import { projectToolTools } from './tools/project-tools'
+import { taskTools } from './tools/tasks'
 import { universalTools } from './tools/universal'
 import { McpToolError, type McpToolContext, type VeerifyTool } from './types'
 
@@ -23,6 +24,7 @@ export const MCP_INSTRUCTIONS = [
   "Each project has its own tools (Feedback, Roadmap, Changelog, Inbox, Marketing, Status, Newsletter, Tasks); new projects start with none. See them with `list_project_tools` and switch them with `set_project_tools` (project admin; never PUT /api/projects/{slug} with a partial `settings`, which replaces all settings). A tool's routes answer 403 while it is off. Ask before switching a tool off or making a project public.",
   'To import, call import_get_format, convert the source to that format, create a run, add records in batches of up to 1000, call import_preview and show the user the result, then import_commit.',
   'For project email (custom-domain addresses, catch-alls, forwarding to external mailboxes), use the `mail_*` tools: mail_add_domain, show the user the DNS records, mail_verify_domain once they are published, then show the MX record that appears (warn that it moves all mail for the domain when existingMxHosts is non-empty), then mail_create_address. Ask before deleting or stopping a forward.',
+  "To sort a project's new tasks (priority, when to start, who), call `sort_tasks` to list them, then with your `decisions` (or `suggest: true`), show the user the changes and call it again with `apply: true`.",
   'Results are JSON. API failures come back as a tool error whose content is `{ status, body }`, where body is `{ success: false, error: { code, message } }`.',
 ].join('\n')
 
@@ -45,7 +47,7 @@ export function createVeerifyMcpServer(ctx: McpToolContext): McpServer {
     { instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } }
   )
 
-  for (const tool of [...universalTools, ...importTools, ...mailTools, ...projectToolTools]) {
+  for (const tool of [...universalTools, ...importTools, ...mailTools, ...projectToolTools, ...taskTools]) {
     server.registerTool(
       tool.name,
       {

@@ -26,6 +26,7 @@ import { conversation } from '~/server/database/schema/support'
 import {
   epic,
   task,
+  taskActivity,
   taskAssignee,
   taskFeedbackLink,
   taskLabel,
@@ -1171,6 +1172,63 @@ export async function countOpenTasksBySpace(params: {
     .where(and(or(...spaces), isNull(task.deletedAt), ne(task.status, 'done')))
     .groupBy(task.projectId)
   return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
+}
+
+/**
+ * Stage 12D: a project's new tasks to sort (open, created since `since`, no priority or nobody assigned, and never
+ * triaged: nobody changed its status, priority or assignees since it was created, so a sorted task does not come
+ * back), newest first, at most `limit`, and how many there are in all. `limit: 0` only counts.
+ */
+/** Which tasks of a project are new for Sort in rounds (created since `since`). */
+export function sortCandidateWhere(projectId: string, since: Date) {
+  return and(
+    eq(task.projectId, projectId),
+    isNull(task.deletedAt),
+    ne(task.status, 'done'),
+    gte(task.createdAt, since),
+    or(eq(task.priority, 'none'), notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))),
+    notExists(
+      db
+        .select()
+        .from(taskActivity)
+        .where(
+          and(
+            eq(taskActivity.taskId, task.id),
+            // `sort_reviewed`: a sort placed it and changed nothing (Stage 12D, #273).
+            inArray(taskActivity.kind, ['status_changed', 'priority_changed', 'assignees_changed', 'sort_reviewed'])
+          )
+        )
+    )
+  )
+}
+
+export async function listSortCandidateTasks(
+  projectId: string,
+  since: Date,
+  limit: number
+): Promise<{ tasks: TaskDto[]; total: number }> {
+  const where = sortCandidateWhere(projectId, since)
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(task)
+    .where(where)
+  const total = Number(countRow?.n ?? 0)
+  if (!limit || !total) return { tasks: [], total }
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(where)
+    .orderBy(desc(task.createdAt), desc(task.number))
+    .limit(limit)
+  const key = rows[0]?.key ?? ''
+  return {
+    tasks: await toDtos(
+      rows.map((row) => row.task),
+      () => key
+    ),
+    total,
+  }
 }
 
 /** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */
