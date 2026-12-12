@@ -324,6 +324,9 @@ types in `lib/task-plan.ts`, plan `docs/plans/2026-12-12-task-planning/stage-12i
 tasks by themselves: only `applyPlanProposal` writes them, through the 12A dependency service and `updateTask` /
 `updateEpic`. Every change passes `validatePlanChanges` (refs of the proposal's project only, dependency dry run).
 The project read for agents and the model is `readProjectPlan` (`plan.ts`); never log the descriptions it carries.
+Storing, applying or dismissing a proposal publishes `plan.changed` on the project channel (`TaskPlanPanel` reloads);
+a new proposal also notifies the project's admins (`task_plan_proposed`, preference `taskPlanSuggestions`,
+`plan-notify.ts`).
 
 ### Notification channels and emails
 

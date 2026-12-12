@@ -27,4 +27,6 @@ export const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> =
   // "GitHub sync": issues imported for the user and tasks whose GitHub issue was changed differently.
   task_imported: 'githubSync',
   task_sync_conflict: 'githubSync',
+  // Plan suggestions proposed in a project the user administers (Stage 12I).
+  task_plan_proposed: 'taskPlanSuggestions',
 }

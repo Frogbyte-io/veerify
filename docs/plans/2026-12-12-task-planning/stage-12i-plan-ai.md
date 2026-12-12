@@ -138,8 +138,11 @@ title` — the format `get_project_plan` returns and the generator sends.
 | `POST /api/tasks/projects/[projectId]/plan-proposals/[proposalId]/dismiss` | `{ changeIds? }` (none: the whole proposal)                                             |
 
 All through `requireTasksAccess` (session or personal key). Proposing is limited to 30 per minute per user. OpenAPI on
-every route (`yarn openapi:generate`). Changes publish `tasks.changed`; proposals themselves are not pushed in
-realtime (the panel reads them on open and after its own writes).
+every route (`yarn openapi:generate`). Changes publish `tasks.changed`. Storing, applying or dismissing a proposal
+publishes `plan.changed` on the project channel, and open panels read their proposals again (#289). A new proposal
+notifies the project's admins except the proposer (`task_plan_proposed`, Settings → Notifications → "Plan
+suggestions", key `taskPlanSuggestions`, push offered), linking to `/tasks?view=all&project=<id>&layout=map&plan=1`
+(`server/services/tasks/plan-notify.ts`).
 
 A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, title, status, epicId, epicKey }`),
 `epic`, `parent` (`{ id, key, title }`), `area` (`{ id, name, color }`) and `stale: true` when a ref is gone.
@@ -224,3 +227,6 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    applied. A crash between the two leaves the change open; applying it again changes nothing and records it.
 9. **Plan with AI checks the open-proposal cap before asking the provider**, so a full project never pays for an
    answer it cannot store.
+10. **Proposal notifications go to project admins** (workspace owners/admins and project admins), never the proposer,
+    for agent proposals and for a teammate's Plan with AI alike (#289). Admins are the people who decide on the
+    project's structure; plain members see suggestions when they open the panel. One switch, on by default.
