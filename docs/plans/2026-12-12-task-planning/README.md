@@ -85,17 +85,17 @@ library), VEER-60 (dependencies), VEER-61 (sorting in rounds).
 
 ## Stage map
 
-| Stage | Title                                                                                               | Depends on | Status  |
-| ----- | --------------------------------------------------------------------------------------------------- | ---------- | ------- |
-| 12A   | Dependencies (Needs / Unlocks, Ready / Blocked, unlocks N) and the Waiting status with back-on date | —          | Planned |
-| 12B   | Checklists                                                                                          | —          | Planned |
-| 12C   | Agent prompt with Copy / Edit; Start in T3 only when a webhook is set and the task qualifies        | —          | Planned |
-| 12D   | Sort in rounds on the board, with Suggest                                                           | —          | Planned |
-| 12E   | Two entries (project Tasks, My tasks), My focus, quick capture, Plan my day, Suggested for you      | 12A        | Planned |
-| 12F   | Task library: blueprints, kits, variables, From library, Save to library                            | 12B        | Planned |
-| 12G   | Areas, nested epics, Map layout                                                                     | 12A        | Planned |
-| 12H   | Meeting mode with agenda, decisions, recap                                                          | 12D        | Planned |
-| 12I   | Plan with AI panel and the MCP planning tools                                                       | 12G        | Planned |
+| Stage | Title                                                                                               | Depends on | Status |
+| ----- | --------------------------------------------------------------------------------------------------- | ---------- | ------ |
+| 12A   | Dependencies (Needs / Unlocks, Ready / Blocked, unlocks N) and the Waiting status with back-on date | —          | #256   |
+| 12B   | Checklists                                                                                          | —          | #257   |
+| 12C   | Agent prompt with Copy / Edit; Start in T3 only when a webhook is set and the task qualifies        | —          | #258   |
+| 12D   | Sort in rounds on the board, with Suggest                                                           | —          | #259   |
+| 12E   | Two entries (project Tasks, My tasks), My focus, quick capture, Plan my day, Suggested for you      | 12A        | #260   |
+| 12F   | Task library: blueprints, kits, variables, From library, Save to library                            | 12B        | #261   |
+| 12G   | Areas, nested epics, Map layout                                                                     | 12A        | #262   |
+| 12H   | Meeting mode with agenda, decisions, recap                                                          | 12D        | #263   |
+| 12I   | Plan with AI panel and the MCP planning tools                                                       | 12G        | #264   |
 
 12A–12D are independent and start together from `main`. 12C and 12E pick up areas / Ready when 12A and 12G land
 (12C ships the rule with whatever exists on its base and a TODO-free fallback: no area → any project task qualifies;
