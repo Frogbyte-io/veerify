@@ -42,6 +42,7 @@ import { validateBody } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
 import { allowedFeedbackStatuses, changeFeedbackStatus } from '~/server/utils/feedback-status'
+import { requireFeedbackOn } from '~/server/utils/feedback-access'
 
 const updateStatusSchema = z.object({
   status: z.string().trim().min(1).max(100),
@@ -72,7 +73,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // Only team members can change status
-  await requireProjectAccess(fb.projectId, session.user.id)
+  requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id))
 
   // Validate that the provided status is allowed for this project
   const allowedValues = await allowedFeedbackStatuses(fb.projectId)

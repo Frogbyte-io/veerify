@@ -107,7 +107,9 @@ test.afterAll(async () => {
 test('dates set on the task page show as a bar on the timeline', async ({ page }) => {
   test.slow()
   await loginViaProgrammaticPage(page, owner)
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Timeline ${RUN}`, slug: SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Timeline ${RUN}`, slug: SLUG },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })

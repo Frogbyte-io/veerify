@@ -15,7 +15,11 @@ test('a project admin adds, edits, tests and removes a Discord webhook', async (
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
 
   const projectSlug = `e2e-discord-${Date.now()}`
-  const created = await createProjectViaApi(page.request, { name: 'Discord Webhooks', slug: projectSlug })
+  const created = await createProjectViaApi(page.request, {
+    name: 'Discord Webhooks',
+    slug: projectSlug,
+    tools: ['feedbackEnabled', 'supportEnabled', 'statusEnabled'],
+  })
   await setActiveProject(page.request, created.project.id)
 
   try {
@@ -73,7 +77,11 @@ test('@here is only kept while monitor_down is subscribed', async ({ page }) => 
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
 
   const projectSlug = `e2e-discord-mention-${Date.now()}`
-  const created = await createProjectViaApi(page.request, { name: 'Discord Mentions', slug: projectSlug })
+  const created = await createProjectViaApi(page.request, {
+    name: 'Discord Mentions',
+    slug: projectSlug,
+    tools: ['feedbackEnabled', 'supportEnabled', 'statusEnabled'],
+  })
   await setActiveProject(page.request, created.project.id)
   const base = `/api/projects/${projectSlug}/discord-webhooks`
 

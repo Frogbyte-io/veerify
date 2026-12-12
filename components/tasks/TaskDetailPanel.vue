@@ -30,8 +30,9 @@
           data-testid="task-detail-close"
           @click="$emit('close')"
         >
-          <Icon name="lucide:arrow-left" class="h-4 w-4 sm:hidden" />
-          <Icon name="lucide:x" class="hidden h-4 w-4 sm:block" />
+          <!-- Wrapped: the icon's own display style wins over `hidden` on the icon itself (both showed on phones). -->
+          <span class="flex sm:hidden"><Icon name="lucide:arrow-left" class="h-4 w-4" /></span>
+          <span class="hidden sm:flex"><Icon name="lucide:x" class="h-4 w-4" /></span>
         </Button>
         <span class="shrink-0 font-mono text-xs text-muted-foreground" data-testid="task-detail-key">{{
           task?.key || taskKey

@@ -29,6 +29,7 @@ import { recordImportTombstone } from '~/server/services/imports/tombstones'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { hasProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { requireFeedbackOnForProject } from '~/server/utils/feedback-access'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
@@ -50,6 +51,8 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
     })
   }
+  // Authors and members alike: nothing changes while the project's Feedback tool is off
+  await requireFeedbackOnForProject(item.projectId)
 
   // Allow deletion if user is the author
   const isAuthor = item.authorUserId === session.user.id

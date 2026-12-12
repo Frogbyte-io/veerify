@@ -71,7 +71,9 @@ test('due dates on cards and in the list, the due filter and quick-create with a
   // Often the first test on a cold dev server: it compiles the board on first visit.
   test.slow()
   await loginViaProgrammaticPage(page, owner)
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks Due ${RUN}`, slug: SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Tasks Due ${RUN}`, slug: SLUG },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })

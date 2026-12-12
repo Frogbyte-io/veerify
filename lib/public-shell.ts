@@ -43,3 +43,18 @@ const TAB_LABELS: Record<string, string> = {
 export function shellTitle(active: string, projectName?: string | null, pageTitle?: string | null): string {
   return [pageTitle, TAB_LABELS[active] ?? active, projectName].filter(Boolean).join(' · ')
 }
+
+/**
+ * The tab a project's public site opens on: the feedback board while Feedback is on, else the first other tab
+ * that has something to show, or `null` when the site has nothing public.
+ */
+export function firstPublicTab(
+  modules: Partial<Record<'feedbackEnabled' | 'roadmapEnabled' | 'changelogEnabled', boolean>> | null | undefined,
+  hasTestimonials = false
+): 'feedback' | 'roadmap' | 'changelog' | 'testimonials' | null {
+  if (modules?.feedbackEnabled) return 'feedback'
+  if (modules?.roadmapEnabled) return 'roadmap'
+  if (modules?.changelogEnabled) return 'changelog'
+  if (hasTestimonials) return 'testimonials'
+  return null
+}

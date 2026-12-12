@@ -34,7 +34,9 @@ test.afterAll(async () => {
 async function login(page: Page) {
   await loginViaProgrammaticPage(page, owner)
   if (!projectId) {
-    const created = await page.request.post('/api/projects', { data: { name: `E2E One Page ${RUN}`, slug: SLUG } })
+    const created = await page.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: `E2E One Page ${RUN}`, slug: SLUG },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
@@ -88,7 +90,7 @@ test('No project: a task created there gets its own key; settings have no GitHub
   await login(page)
   await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
   // Interactive first: a click on the server-rendered shortcut before hydration does nothing.
-  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
   await page.getByTestId('task-project-shortcut-none').click({ timeout: PAGE_LOAD })
   await expect.poll(() => params(page)).toEqual({ view: 'all', project: 'none' })
   await expect(page.getByTestId('tasks-empty')).toBeVisible({ timeout: PAGE_LOAD })
@@ -215,6 +217,8 @@ test.describe('on a phone', () => {
   test('the view name opens the views sheet; a project shortcut filters', async ({ page }) => {
     await login(page)
     await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+    // Interactive first: a tap on the server-rendered view name before hydration does nothing.
+    await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
     await page.getByTestId('tasks-view-title').click({ timeout: PAGE_LOAD })
     const sheet = page.getByTestId('tasks-views-sheet')
     await expect(sheet).toBeVisible()

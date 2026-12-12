@@ -1,5 +1,5 @@
 import { eq, inArray } from 'drizzle-orm'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project } from '../../server/database/schema/feedback'
@@ -21,6 +21,14 @@ import {
 import { transferBetweenProjects, transferToPersonal } from '../../server/services/tasks/transfer'
 import { personalSpace } from '../../server/services/tasks/space'
 import { taskFixture } from './task-fixtures'
+
+const published = vi.hoisted(() => [] as string[])
+vi.mock('~/server/utils/task-realtime', async (orig) => ({
+  ...(await (orig as () => Promise<Record<string, unknown>>)()),
+  publishTasksChanged: async (space: { kind: string; projectId?: string; userId?: string }) => {
+    published.push(space.kind === 'project' ? `p:${space.projectId}` : `u:${space.userId}`)
+  },
+}))
 
 const f = taskFixture('task_deps')
 
@@ -189,10 +197,13 @@ describe('task dependencies (real Postgres)', () => {
     await link(f.ownerId, add(b.id, a.id), add(c.id, b.id))
     await transferBetweenProjects(f.proj.id, b.id, f.other, f.ownerId)
     expect(await edges()).toHaveLength(2)
+    published.length = 0
     const moved = await transferToPersonal(f.other.id, b.id, { id: f.ownerId, canManage: true })
     expect(moved.needs).toEqual([])
     expect(moved.unlocks).toEqual([])
     expect(await edges()).toHaveLength(0)
+    // A and C stay in the first project and now read another readiness: its space is told to refresh.
+    expect(published).toContain(`p:${f.proj.id}`)
   })
 
   it('checks cycles in links walked, not paths: a wide layered graph stays fast', async () => {
