@@ -18,18 +18,18 @@ production build at 1280 px and 390 px, Options API, `components/ui` untouched, 
 
 New table `task_checklist_item` in `server/database/schema/tasks.ts` (one migration, `yarn db:generate`):
 
-| Column               | Type                          | Notes                                                    |
-| -------------------- | ----------------------------- | -------------------------------------------------------- |
-| `id`                 | text PK                       | UUID                                                     |
-| `task_id`            | text → `task.id`, cascade     | Moves with the task (project ↔ personal keeps the id)    |
-| `position`           | double precision              | Fractional, like task positions (`positionBetween`)      |
-| `text`               | text                          | 1–500 characters, trimmed, one line                      |
-| `done`               | boolean, default false        |                                                          |
-| `done_by_user_id`    | text → `user.id`, set null    | Who ticked it (null while open)                          |
-| `done_at`            | timestamp                     | When it was ticked (null while open)                     |
-| `created_by_user_id` | text → `user.id`, set null    |                                                          |
-| `created_at`         | timestamp                     |                                                          |
-| `updated_at`         | timestamp                     |                                                          |
+| Column               | Type                       | Notes                                                 |
+| -------------------- | -------------------------- | ----------------------------------------------------- |
+| `id`                 | text PK                    | UUID                                                  |
+| `task_id`            | text → `task.id`, cascade  | Moves with the task (project ↔ personal keeps the id) |
+| `position`           | double precision           | Fractional, like task positions (`positionBetween`)   |
+| `text`               | text                       | 1–500 characters, trimmed, one line                   |
+| `done`               | boolean, default false     |                                                       |
+| `done_by_user_id`    | text → `user.id`, set null | Who ticked it (null while open)                       |
+| `done_at`            | timestamp                  | When it was ticked (null while open)                  |
+| `created_by_user_id` | text → `user.id`, set null |                                                       |
+| `created_at`         | timestamp                  |                                                       |
+| `updated_at`         | timestamp                  |                                                       |
 
 Index `(task_id, position)`. At most **100 items per task** (`TASK_CHECKLIST_MAX` in `lib/task-checklist.ts`).
 
@@ -64,13 +64,13 @@ e.g. `added "Order parts" to the checklist`, `ticked "Order parts"`, `renamed a 
 Routes (under `server/api/tasks/projects/[projectId]/[taskRef]/checklist/`, access as links: any project member with
 Tasks on, or the owner of a personal task; session or personal key), each with OpenAPI:
 
-| Route                                  | Purpose                                              |
-| -------------------------------------- | ---------------------------------------------------- |
-| `GET …/checklist`                      | Items: id, text, done, position, doneBy, doneAt, …   |
-| `POST …/checklist`                     | Add `{ text, afterItemId? }` (end when absent), 201  |
-| `PATCH …/checklist/[itemId]`           | `{ text?, done? }`                                   |
-| `POST …/checklist/[itemId]/move`       | `{ afterItemId: string \| null }` (null = first)     |
-| `DELETE …/checklist/[itemId]`          | Remove                                               |
+| Route                            | Purpose                                             |
+| -------------------------------- | --------------------------------------------------- |
+| `GET …/checklist`                | Items: id, text, done, position, doneBy, doneAt, …  |
+| `POST …/checklist`               | Add `{ text, afterItemId? }` (end when absent), 201 |
+| `PATCH …/checklist/[itemId]`     | `{ text?, done? }`                                  |
+| `POST …/checklist/[itemId]/move` | `{ afterItemId: string \| null }` (null = first)    |
+| `DELETE …/checklist/[itemId]`    | Remove                                              |
 
 MCP (OAuth connection, `server/mcp/connection/tools.ts`): `get_task` returns `checklist: [{ id, text, done }]`;
 `update_task` takes `checklist: { add?: string[], check?: string[], uncheck?: string[], remove?: string[] }`

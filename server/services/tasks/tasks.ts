@@ -1,3 +1,5 @@
+import type { TaskChecklistSummary } from '~/lib/task-checklist'
+import { checklistSummaries } from './checklist'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
@@ -133,6 +135,8 @@ export type TaskDto = {
   github: TaskGithubDto | null
   /** Pull requests connected to the task on GitHub (#230): open first, then merged, then closed. */
   pullRequests: TaskPullRequestDto[]
+  /** Done and total checklist items (Stage 12B); `{ done: 0, total: 0 }` without a checklist. */
+  checklist: TaskChecklistSummary
 }
 
 const POSITION_STEP = 1024
@@ -321,7 +325,11 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const [github, pullRequests] = await Promise.all([githubStateOfTasks(rows), pullRequestsOfTasks(rows)])
+  const [github, pullRequests, checklists] = await Promise.all([
+    githubStateOfTasks(rows),
+    pullRequestsOfTasks(rows),
+    checklistSummaries(ids),
+  ])
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -365,6 +373,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     completedAt: row.completedAt?.toISOString() ?? null,
     github: github.get(row.id) ?? null,
     pullRequests: pullRequests.get(row.id) ?? [],
+    checklist: checklists.get(row.id) ?? { done: 0, total: 0 },
   }))
 }
 

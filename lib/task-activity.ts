@@ -1,3 +1,4 @@
+import { describeChecklistChange } from '~/lib/task-checklist'
 import { describeRecurrence, parseRecurrence, sameRecurrence } from '~/lib/task-recurrence'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from '~/lib/tasks'
 
@@ -26,6 +27,7 @@ export const TASK_ACTIVITY_KINDS = [
   'deleted',
   'restored',
   'handed_to_agent',
+  'checklist_changed',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -234,6 +236,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return entry.data.agent
         ? `handed the task to an agent (${String(entry.data.agent)})`
         : 'handed the task to an agent'
+    case 'checklist_changed':
+      return describeChecklistChange(entry.data)
     default:
       return 'changed the task'
   }
