@@ -91,13 +91,18 @@ export async function checklistSummaries(taskIds: string[]): Promise<Map<string,
 
 /** Spreads the items out again (positions 1024, 2048, …) when two neighbours got too close to split. */
 async function rebalance(tx: Tx, rows: TaskChecklistItemRow[]): Promise<TaskChecklistItemRow[]> {
-  const result: TaskChecklistItemRow[] = []
-  for (const [index, row] of rows.entries()) {
-    const position = positionBetween(null, null) * (index + 1)
-    if (row.position !== position) {
-      await tx.update(taskChecklistItem).set({ position }).where(eq(taskChecklistItem.id, row.id))
-    }
-    result.push({ ...row, position })
+  const result = rows.map((row, index) => ({ ...row, position: positionBetween(null, null) * (index + 1) }))
+  const moved = result.filter((row, index) => row.position !== rows[index]!.position)
+  if (moved.length) {
+    // One statement for the whole list (at most TASK_CHECKLIST_MAX rows).
+    const values = sql.join(
+      moved.map((row) => sql`(${row.id}::text, ${row.position}::double precision)`),
+      sql`, `
+    )
+    await tx.execute(sql`
+      update ${taskChecklistItem} set position = v.position
+      from (values ${values}) as v(id, position)
+      where ${taskChecklistItem.id} = v.id and ${taskChecklistItem.taskId} = ${rows[0]!.taskId}`)
   }
   return result
 }
