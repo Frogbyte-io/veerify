@@ -9,7 +9,8 @@
  *       priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a
  *       sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many
  *       there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total`
- *       is returned. `enabled` is false when the workspace hid Sort (Workspace settings; the app then shows no Sort button).
+ *       is returned. `enabled` is false when the workspace hid Sort (Workspace settings; the app then shows no Sort button);
+ *       `tools` has both workspace switches (`sort`, `meeting`).
  *       Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listTaskSortCandidates
@@ -27,7 +28,7 @@
  *         schema: { type: string, enum: ['1'] }
  *         description: "1: only the count"
  *     responses:
- *       200: { description: "`{ total, tasks, people, enabled }` (or `{ total, enabled }` with count=1)" }
+ *       200: { description: "`{ total, tasks, people, enabled, tools }` (or `{ total, enabled, tools }` with count=1)" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project not found }
@@ -45,6 +46,7 @@ export default defineEventHandler(async (event) => {
     loadSortCandidates(project, { countOnly }),
     loadTaskPlanningTools(project.organizationId),
   ])
+  // `tools`: both workspace switches, so the Tasks page learns the meeting's too from this one small read.
   const enabled = tools.sort
-  return createSuccessResponse(countOnly ? { total: result.total, enabled } : { ...result, enabled })
+  return createSuccessResponse(countOnly ? { total: result.total, enabled, tools } : { ...result, enabled, tools })
 })
