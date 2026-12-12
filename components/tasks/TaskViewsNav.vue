@@ -39,6 +39,14 @@
       </button>
     </section>
 
+    <section>
+      <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Add</h2>
+      <button type="button" :class="itemClass(false)" :data-testid="`${testid}-library`" @click="$emit('open-library')">
+        <Icon name="lucide:library" class="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span class="min-w-0 flex-1 truncate">Task library</span>
+      </button>
+    </section>
+
     <section v-if="projectEntries.length">
       <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Projects</h2>
       <ul class="space-y-0.5">
@@ -91,7 +99,7 @@ export default {
     /** A title above the views (the desktop pane). */
     heading: { type: String, default: '' },
   },
-  emits: ['select', 'select-project', 'new-view'],
+  emits: ['select', 'select-project', 'new-view', 'open-library'],
   computed: {
     entries() {
       const builtins = this.builtinViews.length
