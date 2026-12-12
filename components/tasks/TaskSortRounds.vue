@@ -17,7 +17,7 @@
         </b>
       </div>
       <div v-if="session && !session.finished" class="flex flex-wrap items-center gap-1" data-testid="task-sort-rounds">
-        <template v-for="(round, index) in rounds" :key="step.key">
+        <template v-for="(step, index) in rounds" :key="step.key">
           <Icon v-if="index" name="lucide:chevron-right" class="h-3.5 w-3.5 text-muted-foreground" />
           <button
             type="button"
