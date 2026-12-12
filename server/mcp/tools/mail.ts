@@ -36,7 +36,8 @@ interface ProjectRef {
 }
 
 /** `project`, or the active project when omitted, with its id (domain routes are keyed by id). */
-async function resolveProject(ctx: McpToolContext, project?: string): Promise<ProjectRef> {
+/** `project` (slug or id), else the active project; shared with the planning tools. */
+export async function resolveProject(ctx: McpToolContext, project?: string): Promise<ProjectRef> {
   const data = project
     ? await getData<{ id?: string; slug?: string }>(ctx, {
         method: 'GET',

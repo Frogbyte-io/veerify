@@ -6,11 +6,12 @@
  * 12F (library) plugs in here: add the workspace's blueprint titles to the input so `missing_tasks` can name them.
  */
 import { createError } from 'h3'
-import { PLAN_CHANGE_KINDS, type PlanProposalDto } from '~/lib/task-plan'
+import { PLAN_CHANGE_KINDS, planText, type PlanProposalDto } from '~/lib/task-plan'
 import { callOrgLlm } from '~/server/services/marketing/llm-call'
 import { createErrorResponse } from '~/server/utils/response'
 import { readProjectPlan, type ProjectPlan } from './plan'
 import {
+  assertRoomForProposal,
   createPlanProposal,
   getPlanProposal,
   loadPlanContext,
@@ -75,32 +76,37 @@ export const PLAN_SCHEMA = {
   additionalProperties: false,
 }
 
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, ' ').trim()
-}
-
 /** What the model reads: areas, epics, the outline and (when it fits) the start of each open task's description. */
 export function buildPlanInput(plan: ProjectPlan, options: { max?: number } = {}): string {
   const max = options.max ?? PLAN_INPUT_MAX
   const head = [
-    `Project: ${oneLine(plan.project.name)} (task keys ${plan.project.key}-n, epic keys ${plan.project.key}-En)`,
+    `Project: ${planText(plan.project.name)} (task keys ${plan.project.key}-n, epic keys ${plan.project.key}-En)`,
     `Areas: ${plan.areas.length ? plan.areas.map((area) => area.name).join(', ') : '(none)'}`,
     'Open epics (KEY | area | parent | done/total | title):',
     ...plan.epics.map(
       (item) =>
-        `${item.key} | ${item.area ?? '-'} | ${item.parent ?? '-'} | ${item.done}/${item.total} | ${oneLine(item.title)}`
+        `${item.key} | ${item.area ?? '-'} | ${item.parent ?? '-'} | ${item.done}/${item.total} | ${planText(item.title)}`
     ),
     `Tasks (${plan.tasks.length}${plan.truncated ? ', more not shown' : ''}):`,
   ]
   const withDescriptions = plan.tasks.flatMap((item, i) => {
     const line = plan.outline[i]!
-    const description = item.status === 'done' ? '' : oneLine(item.description).slice(0, PLAN_DESCRIPTION_MAX)
+    const description = item.status === 'done' ? '' : planText(item.description).slice(0, PLAN_DESCRIPTION_MAX)
     return description ? [line, `    ${description}`] : [line]
   })
   const full = [...head, ...withDescriptions].join('\n')
   if (full.length <= max) return full
   const bare = [...head, ...plan.outline].join('\n')
-  return bare.length <= max ? bare : bare.slice(0, max)
+  if (bare.length <= max) return bare
+  // Still too long: whole task lines only (a cut key could name another task), and say so.
+  const lines = [...head.slice(0, -1), `Tasks (${plan.tasks.length}, more not shown):`]
+  let length = lines.join('\n').length
+  for (const line of plan.outline) {
+    if (length + 1 + line.length > max) break
+    lines.push(line)
+    length += 1 + line.length
+  }
+  return lines.join('\n')
 }
 
 type LlmCall = typeof callOrgLlm
@@ -114,10 +120,14 @@ export async function generatePlanProposal(
   actorUserId: string,
   options: { timeoutMs?: number; call?: LlmCall; signal?: AbortSignal } = {}
 ): Promise<{ proposal: PlanProposalDto | null; tasksRead: number; dropped: number }> {
+  // A project at the open-proposal cap would pay for an answer it cannot store: refused before the provider is asked.
+  await assertRoomForProposal(project.id, 'ai')
   const plan = await readProjectPlan(project, actorUserId)
   const input = buildPlanInput(plan)
   const call = options.call ?? callOrgLlm
   const controller = new AbortController()
+  // The caller may have gone away while the plan was read: nothing is sent then.
+  if (options.signal?.aborted) controller.abort()
   options.signal?.addEventListener('abort', () => controller.abort(), { once: true })
   let timedOut = false
   const timer = setTimeout(() => {

@@ -7,7 +7,8 @@ import { z } from 'zod'
 import { isOpenStatus, TASK_DEPENDENCY_CHANGES_MAX, type TaskDependencyRef } from '~/lib/task-dependencies'
 import type { McpToolContext, VeerifyTool } from '../types'
 import { PLAN_CHANGE_KINDS, PLAN_CHANGES_IN_MAX } from '~/lib/task-plan'
-import { defineTool, getData, resolveProject } from './universal'
+import { resolveProject } from './mail'
+import { defineTool, getData } from './universal'
 
 const pair = z
   .object({
@@ -73,11 +74,9 @@ async function listReady(
   }
 }
 
-/** The project a planning tool works on: `project` (id or slug), else the active one. */
+/** The project a planning tool works on: `project` (slug or id), else the active one. */
 async function planProjectId(ctx: McpToolContext, project?: string): Promise<string> {
-  if (project) return (await resolveProject(ctx, project)).id
-  const active = await getData<{ project: { id: string } }>(ctx, { method: 'GET', path: '/api/projects/active' })
-  return active.project.id
+  return (await resolveProject(ctx, project)).id
 }
 
 const planRef = z.string().trim().min(1).max(200).nullable().optional()
@@ -141,7 +140,7 @@ export const taskTools: VeerifyTool[] = [
     name: 'get_project_plan',
     title: 'Get project plan',
     description:
-      'The whole project for planning in one call: areas, open epics (area, parent, done/total) and tasks (open first, then done in the last 14 days; at most 400, truncated says when there are more). outline has one line per task: KEY | status | area | epic | needs A,B | title (status todo/ready or todo/blocked for To do). tasks carry the same with priority, assignees, unlocks, readiness, due date and waiting. project: id or slug (list_projects); omitted means the active project. epic: an epic key to read only that epic and its child epics.',
+      'The whole project for planning in one call: areas, open epics (area, parent, done/total) and tasks (open first, then done in the last 14 days; at most 400, truncated says when there are more). outline has one line per task: KEY | status | area | epic | needs A,B | title (status todo/ready or todo/blocked for To do). tasks carry the same with priority, assignees, unlocks, readiness, due date and waiting. project: slug or id (list_projects); omitted means the active project. epic: an epic key to read only that epic and its child epics.',
     inputSchema: {
       project: z.string().trim().min(1).max(200).optional(),
       epic: z.string().trim().min(1).max(200).optional().describe('Epic key, e.g. ACME-E3'),
@@ -157,7 +156,7 @@ export const taskTools: VeerifyTool[] = [
   defineTool({
     name: 'propose_plan_changes',
     title: 'Propose plan changes',
-    description: `Sends changes to a project's structure for people to review: they land in Tasks → Map → Plan with AI and NOTHING changes until a person applies them there (use set_task_dependencies to edit links directly). Read the plan first with get_project_plan and use its keys. Kinds: add_dependency / remove_dependency (task, needs), set_area (task or epic, area name; null clears), set_parent_epic (task moves into the parent epic, or epic nests under a top-level parent; null takes it out), similar_tasks (a, b), risk (task, text), missing_tasks (epic, titles). Every change needs a one-line reason. Each is checked now: unknown keys, changes that change nothing, repeats and dependency changes a dry run refuses (cycles, access) are dropped and listed in dropped with why. Returns the stored proposal. At most ${PLAN_CHANGES_IN_MAX} changes per call; project: id or slug, omitted means the active project.`,
+    description: `Sends changes to a project's structure for people to review: they land in Tasks → Map → Plan with AI and NOTHING changes until a person applies them there (use set_task_dependencies to edit links directly). Read the plan first with get_project_plan and use its keys. Kinds: add_dependency / remove_dependency (task, needs), set_area (task or epic, area name; null clears), set_parent_epic (task moves into the parent epic, or epic nests under a top-level parent; null takes it out), similar_tasks (a, b), risk (task, text), missing_tasks (epic, titles). Every change needs a one-line reason. Each is checked now: unknown keys, changes that change nothing, repeats and dependency changes a dry run refuses (cycles, access) are dropped and listed in dropped with why. Returns the stored proposal. At most ${PLAN_CHANGES_IN_MAX} changes per call; project: slug or id, omitted means the active project.`,
     inputSchema: {
       project: z.string().trim().min(1).max(200).optional(),
       changes: z.array(planChange).min(1).max(PLAN_CHANGES_IN_MAX),

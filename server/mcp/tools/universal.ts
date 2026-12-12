@@ -55,11 +55,7 @@ function listProjectsRequest(organizationId?: string): ApiRequest {
     : { method: 'GET', path: '/api/projects' }
 }
 
-export async function resolveProject(
-  ctx: McpToolContext,
-  ref: string,
-  workspace?: WorkspaceEntry
-): Promise<ProjectEntry> {
+async function resolveProject(ctx: McpToolContext, ref: string, workspace?: WorkspaceEntry): Promise<ProjectEntry> {
   const projects = await getData<ProjectEntry[]>(ctx, listProjectsRequest(workspace?.id))
   const needle = ref.trim().toLowerCase()
   const match = projects.find((p) => p.id === ref.trim()) ?? projects.find((p) => p.slug.toLowerCase() === needle)

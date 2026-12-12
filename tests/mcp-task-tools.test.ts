@@ -52,10 +52,10 @@ beforeEach(async () => {
         ],
       })
     }
-    if (req.method === 'GET' && req.path === '/api/projects/active') return ok({ project: { id: 'proj-1' } })
-    if (req.method === 'GET' && req.path === '/api/projects') {
-      return ok([{ id: 'p1', slug: 'acme', name: 'Acme', organizationId: 'org-1' }])
+    if (req.method === 'GET' && req.path === '/api/projects/active') {
+      return ok({ project: { id: 'proj-1', slug: 'main' } })
     }
+    if (req.method === 'GET' && req.path === '/api/projects/acme') return ok({ id: 'p1', slug: 'acme' })
     if (req.method === 'GET' && req.path.startsWith('/api/tasks/projects/')) {
       return ok({ outline: ['ACME-1 | todo/ready | - | - | - | Board revision'] })
     }

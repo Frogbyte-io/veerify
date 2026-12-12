@@ -167,12 +167,23 @@ export type PlanTaskLine = {
   title: string
 }
 
-/** One cell of an outline line: no pipes or line breaks inside. */
-function cell(value: string): string {
-  return value
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\|/g, '/')
+/**
+ * Text on one line: whitespace runs (line breaks included) become one space, control characters go, and text longer
+ * than `max` is cut with an ellipsis. Used for stored reasons and for everything the outline and the model read.
+ */
+export function planText(value: unknown, max = Infinity): string {
+  if (typeof value !== 'string') return ''
+  const text = value
+    .replace(/\s+/g, ' ')
+    // eslint-disable-next-line no-control-regex -- control characters can never be stored
+    .replace(/[\u0000-\u001f\u007f]/g, '')
     .trim()
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+}
+
+/** One cell of an outline line: one line, no pipes. */
+function cell(value: string): string {
+  return planText(value).replace(/\|/g, '/')
 }
 
 /** `KEY | status | area | epic | needs A,B | title`: one line per task, the format agents and the model read. */

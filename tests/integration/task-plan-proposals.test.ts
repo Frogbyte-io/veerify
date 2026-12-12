@@ -311,6 +311,49 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
     expect(small).toContain('Only task')
   })
 
+  it('says truncated when done tasks are left out at the limit, and cuts the model input at whole lines', async () => {
+    await createTask(f.proj, f.ownerId, { title: 'Open one', status: 'todo' })
+    await createTask(f.proj, f.ownerId, { title: 'Open two', status: 'todo' })
+    await createTask(f.proj, f.ownerId, { title: 'Done one', status: 'done' })
+    const plan = await readProjectPlan(f.proj, f.ownerId, { limit: 2 })
+    expect(plan.counts).toEqual({ tasks: 2, open: 2, done: 0 })
+    expect(plan.truncated).toBe(true)
+
+    const all = await readProjectPlan(f.proj, f.ownerId)
+    const bare = buildPlanInput(all, { max: 1 }).split('\n')
+    // Only whole lines: the head and no task line that would not fit.
+    expect(bare.at(-1)).toBe('Tasks (3, more not shown):')
+    const cut = buildPlanInput(all, { max: buildPlanInput(all, { max: 1 }).length + all.outline[0]!.length + 3 })
+    expect(cut.split('\n').at(-1)).toBe(all.outline[0])
+  })
+
+  it('refuses Plan with AI before asking the provider when the project is at the open cap', async () => {
+    const a = await createTask(f.proj, f.ownerId, { title: 'A' })
+    for (let n = 0; n < PLAN_OPEN_PROPOSALS_MAX; n++) {
+      await propose([{ kind: 'risk', task: a.key, text: `Risk ${n}`, reason: 'x' }])
+    }
+    let asked = false
+    const call = (async () => {
+      asked = true
+      return { data: { changes: [] }, provider: 'anthropic', model: 'm', usage: {} }
+    }) as never
+    expect(errorOf(await caught(generatePlanProposal(f.proj, f.memberId, { call })))?.code).toBe('PLAN_PROPOSAL_LIMIT')
+    expect(asked).toBe(false)
+  })
+
+  it('does not ask the provider for a caller that already went away', async () => {
+    await createTask(f.proj, f.ownerId, { title: 'A' })
+    const gone = new AbortController()
+    gone.abort()
+    let signalAborted: boolean | undefined
+    const call = (async (_org: string, request: { signal: AbortSignal }) => {
+      signalAborted = request.signal.aborted
+      throw new Error('aborted')
+    }) as never
+    await caught(generatePlanProposal(f.proj, f.memberId, { call, signal: gone.signal }))
+    expect(signalAborted).toBe(true)
+  })
+
   it('refuses dependency proposals the proposer cannot make (an outsider sees no tasks)', async () => {
     const a = await createTask(f.proj, f.ownerId, { title: 'A' })
     const b = await createTask(f.proj, f.ownerId, { title: 'B' })

@@ -91,8 +91,8 @@ Actionable kinds (ticked by default, written by Apply): `add_dependency`, `remov
     cannot get a parent). On a task: the parent must be an open epic of the project.
   - Informational kinds: refs must exist; `risk.text` and `missing_tasks.titles` non-empty.
     At most 200 changes in, 100 kept. No valid change → 400 `NO_VALID_CHANGES` with the dropped list.
-- **Apply** (`applyPlanProposal`): the ticked open actionable changes of one proposal, under the proposal's row lock.
-  Dependency changes go in one `applyTaskDependencyChanges` call; task area / epic changes through `updateTask` (the
+- **Apply** (`applyPlanProposal`): the ticked open actionable changes of one proposal, written first, then their
+  outcomes recorded under the proposal's row lock. Dependency changes go in one `applyTaskDependencyChanges` call; task area / epic changes through `updateTask` (the
   PATCH route's service; area and epic changes notify nobody); epic area / parent through `updateEpic`. Each change is
   `applied` or stays `open` with its `error`. Spaces touched hear `tasks.changed` once. The proposal becomes `applied`
   once no change is open (any applied) or `dismissed` (none applied).
@@ -218,6 +218,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    them, and "Ask AI again" is a button.
 7. **Informational kinds are not ticked or applied**: they carry an action and are dismissed one by one or with the
    proposal.
-8. **Apply holds the proposal's row lock** for the duration (the services take their own locks on other
-   connections), so two people applying the same proposal cannot lose each other's states; the writes themselves are
-   idempotent.
+8. **Apply writes first, then records** the outcomes under the proposal's row lock (no transaction stays open around
+   the services' own ones, so Apply never holds two pool connections). The writes are idempotent, so two people
+   applying at once both end with the change applied; a change written while someone dismissed it is recorded as
+   applied. A crash between the two leaves the change open; applying it again changes nothing and records it.
+9. **Plan with AI checks the open-proposal cap before asking the provider**, so a full project never pays for an
+   answer it cannot store.

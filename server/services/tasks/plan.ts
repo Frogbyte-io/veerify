@@ -114,14 +114,13 @@ export async function readProjectPlan(
   const since = new Date(Date.now() - PLAN_DONE_DAYS * 24 * 60 * 60 * 1000)
   const open = await projectTaskDtos(project.id, and(ne(task.status, 'done'), scope)!, viewerUserId, limit + 1)
   const doneRoom = Math.max(0, Math.min(PLAN_DONE_LIMIT, limit - Math.min(open.length, limit)))
-  const done = doneRoom
-    ? await projectTaskDtos(
-        project.id,
-        and(eq(task.status, 'done'), gte(task.completedAt, since), scope)!,
-        viewerUserId,
-        doneRoom + 1
-      )
-    : []
+  // With no room left, one row still says whether recently done tasks were left out.
+  const done = await projectTaskDtos(
+    project.id,
+    and(eq(task.status, 'done'), gte(task.completedAt, since), scope)!,
+    viewerUserId,
+    doneRoom + 1
+  )
   const truncated = open.length > limit || done.length > doneRoom
   const tasks = [...open.slice(0, limit), ...done.slice(0, doneRoom)].map((dto) => planTask(dto, epicKeys))
   const openCount = tasks.filter((item) => item.status !== 'done').length

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createError, isError } from 'h3'
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { epic, task, taskArea, taskDependency, taskPlanProposal } from '~/server/database/schema/tasks'
@@ -23,6 +23,7 @@ import {
   PLAN_REASON_MAX,
   PLAN_RISK_TEXT_MAX,
   PLAN_SUMMARY_MAX,
+  planText,
   type PlanChange,
   type PlanChangeDto,
   type PlanChangeKind,
@@ -36,6 +37,7 @@ import { formatEpicKey, formatTaskKey, parseEpicRef, parseTaskRef } from '~/lib/
 import { createLogger } from '~/server/utils/logger'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { applyDependencyChanges } from '~/server/utils/task-dependency-route'
 import { applyTaskDependencyChanges, type DependencyChange } from './dependencies'
 import { updateEpic } from './epics'
 import { projectSpace } from './space'
@@ -77,16 +79,6 @@ function errorMessage(error: unknown): string {
   }
   logger.error('Applying a plan change failed', { error: error instanceof Error ? error.message : String(error) })
   return 'Something went wrong'
-}
-
-function oneLine(value: unknown, max: number): string {
-  if (typeof value !== 'string') return ''
-  const text = value
-    .replace(/\s+/g, ' ')
-    // eslint-disable-next-line no-control-regex -- control characters can never be stored
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .trim()
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -206,17 +198,17 @@ type Checked = { change: Omit<PlanChange, 'id' | 'state'>; identity: string } | 
 function checkOne(ctx: PlanContext, input: PlanChangeInput): Checked {
   const kind = input.kind as PlanChangeKind
   if (!(PLAN_CHANGE_KINDS as readonly string[]).includes(kind)) {
-    return { message: `Unknown kind "${oneLine(input.kind, 40)}"` }
+    return { message: `Unknown kind "${planText(input.kind, 40)}"` }
   }
-  const reason = oneLine(input.reason, PLAN_REASON_MAX)
+  const reason = planText(input.reason, PLAN_REASON_MAX)
   if (!reason) return { message: 'A reason is required' }
   const needTask = (ref: string | null | undefined, field: string): CtxTask | string => {
     if (!ref) return `${field} is required`
-    return findTask(ctx, ref) ?? `Task ${oneLine(ref, 40)} is not a task of this project`
+    return findTask(ctx, ref) ?? `Task ${planText(ref, 40)} is not a task of this project`
   }
   const needEpic = (ref: string | null | undefined, field: string): CtxEpic | string => {
     if (!ref) return `${field} is required`
-    return findEpic(ctx, ref) ?? `Epic ${oneLine(ref, 40)} is not an epic of this project`
+    return findEpic(ctx, ref) ?? `Epic ${planText(ref, 40)} is not an epic of this project`
   }
 
   switch (kind) {
@@ -244,7 +236,7 @@ function checkOne(ctx: PlanContext, input: PlanChangeInput): Checked {
       let areaId: string | null = null
       if (input.area) {
         const area = findArea(ctx, input.area)
-        if (!area) return { message: `Area ${oneLine(input.area, 40)} is not an area of this project` }
+        if (!area) return { message: `Area ${planText(input.area, 40)} is not an area of this project` }
         areaId = area.id
       }
       if (input.task) {
@@ -304,14 +296,14 @@ function checkOne(ctx: PlanContext, input: PlanChangeInput): Checked {
     case 'risk': {
       const self = needTask(input.task, 'task')
       if (typeof self === 'string') return { message: self }
-      const text = oneLine(input.text, PLAN_RISK_TEXT_MAX) || reason
+      const text = planText(input.text, PLAN_RISK_TEXT_MAX) || reason
       return { change: { kind, reason, taskId: self.id, text }, identity: `risk:${self.id}:${text.toLowerCase()}` }
     }
     case 'missing_tasks': {
       const target = needEpic(input.epic, 'epic')
       if (typeof target === 'string') return { message: target }
       const titles = [
-        ...new Set((input.titles ?? []).map((title) => oneLine(title, PLAN_MISSING_TITLE_MAX)).filter(Boolean)),
+        ...new Set((input.titles ?? []).map((title) => planText(title, PLAN_MISSING_TITLE_MAX)).filter(Boolean)),
       ].slice(0, PLAN_MISSING_TITLES_MAX)
       if (!titles.length) return { message: 'Name at least one missing task' }
       return { change: { kind, reason, epicId: target.id, titles }, identity: `missing:${target.id}` }
@@ -387,6 +379,30 @@ export async function validatePlanChanges(
 // ---------------------------------------------------------------------------------------------------------------
 // Storage and reads
 
+/**
+ * 409 `PLAN_PROPOSAL_LIMIT` when the project has the most open proposals it may have. An AI proposal replaces the
+ * open AI ones, so only the others count against it.
+ */
+export async function assertRoomForProposal(
+  projectId: string,
+  source: PlanProposalSource,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<void> {
+  const conditions = [eq(taskPlanProposal.projectId, projectId), eq(taskPlanProposal.status, 'open')]
+  if (source === 'ai') conditions.push(ne(taskPlanProposal.source, 'ai'))
+  const [open] = await executor
+    .select({ n: sql<number>`count(*)::int` })
+    .from(taskPlanProposal)
+    .where(and(...conditions))
+  if (Number(open?.n ?? 0) >= PLAN_OPEN_PROPOSALS_MAX) {
+    fail(
+      409,
+      PLAN_PROPOSAL_LIMIT,
+      `This project already has ${PLAN_OPEN_PROPOSALS_MAX} open plan proposals. Apply or dismiss some first.`
+    )
+  }
+}
+
 /** Stores a validated proposal. AI proposals dismiss the project's older open AI ones. 409 over the open cap. */
 export async function createPlanProposal(params: {
   projectId: string
@@ -411,6 +427,8 @@ export async function createPlanProposal(params: {
             eq(taskPlanProposal.status, 'open')
           )
         )
+        // Locked (and re-read after any Apply or Dismiss holding it commits), so their results are never overwritten.
+        .for('update')
       for (const row of older) {
         const changes = row.changes.map((change) =>
           change.state === 'open' ? { ...change, state: 'dismissed' as const } : change
@@ -421,24 +439,14 @@ export async function createPlanProposal(params: {
           .where(eq(taskPlanProposal.id, row.id))
       }
     }
-    const [open] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(taskPlanProposal)
-      .where(and(eq(taskPlanProposal.projectId, params.projectId), eq(taskPlanProposal.status, 'open')))
-    if (Number(open?.n ?? 0) >= PLAN_OPEN_PROPOSALS_MAX) {
-      fail(
-        409,
-        PLAN_PROPOSAL_LIMIT,
-        `This project already has ${PLAN_OPEN_PROPOSALS_MAX} open plan proposals. Apply or dismiss some first.`
-      )
-    }
+    await assertRoomForProposal(params.projectId, params.source, tx)
     await tx.insert(taskPlanProposal).values({
       id,
       organizationId: params.organizationId,
       projectId: params.projectId,
       source: params.source,
       status: 'open',
-      summary: params.summary ? oneLine(params.summary, PLAN_SUMMARY_MAX) : null,
+      summary: params.summary ? planText(params.summary, PLAN_SUMMARY_MAX) : null,
       tasksRead: params.tasksRead,
       changes: params.changes,
       createdByUserId: params.createdByUserId,
@@ -590,9 +598,10 @@ export type PlanApplyResult = {
 }
 
 /**
- * Applies the given open, actionable changes of a proposal as `actor`, under the proposal's row lock (the writes run
- * through the 12A / 12G services in their own transactions). A refused change stays open with its error. Returns a
- * result per id asked for, in order, and the proposal as it is afterwards.
+ * Applies the given open, actionable changes of a proposal as `actor` through the 12A / 12G services (each in its own
+ * transaction, as the direct routes do), then records the outcomes under the proposal's row lock. The writes are
+ * idempotent, so two people applying at once both end with the change applied; a write never waits on the proposal.
+ * A refused change stays open with its error. Returns a result per id asked for, in order, and the proposal after.
  */
 export async function applyPlanProposal(
   projectId: string,
@@ -601,104 +610,95 @@ export async function applyPlanProposal(
   actorUserId: string,
   changeIds: string[]
 ): Promise<{ results: PlanApplyResult[]; proposal: PlanProposalDto }> {
+  const before = await getPlanProposal(projectId, proposalId)
+  if (!before) proposalNotFound()
   const ids = [...new Set(changeIds)]
+  const byId = new Map(before.changes.map((change) => [change.id, change]))
   const results = new Map<string, PlanApplyResult>()
-  const spaces = new Map<string, ReturnType<typeof projectSpace>>()
+  const todo: PlanChangeDto[] = []
+  for (const id of ids) {
+    const change = byId.get(id)
+    if (!change) results.set(id, { id, outcome: 'skipped', error: 'No such change' })
+    else if (change.state !== 'open') results.set(id, { id, outcome: 'skipped', error: `Already ${change.state}` })
+    else if (!isActionablePlanKind(change.kind)) {
+      results.set(id, { id, outcome: 'skipped', error: 'Nothing to apply: dismiss it when handled' })
+    } else if (change.stale) {
+      results.set(id, { id, outcome: 'refused', error: 'A task or epic it names is gone' })
+    } else todo.push(change)
+  }
+  const done = (change: PlanChange) => results.set(change.id, { id: change.id, outcome: 'applied' })
+  const refuse = (change: PlanChange, error: string) =>
+    results.set(change.id, { id: change.id, outcome: 'refused', error })
   let projectChanged = false
+
+  // Links first (one 12A call: removals, then additions, each checked on its own; it publishes what changed).
+  const deps = todo.filter((change) => change.kind === 'add_dependency' || change.kind === 'remove_dependency')
+  if (deps.length) {
+    const asked: DependencyChange[] = deps.map((change) => ({
+      action: change.kind === 'add_dependency' ? 'add' : 'remove',
+      taskId: change.taskId!,
+      needsTaskId: change.needsTaskId!,
+    }))
+    const outcomes = await applyDependencyChanges(actorUserId, asked, { organizationId })
+    outcomes.forEach((result, i) => {
+      const change = deps[i]!
+      if (result.outcome === 'refused') refuse(change, result.error?.message ?? 'Refused')
+      else done(change)
+    })
+  }
+  const structural = (item: PlanChange) => item.kind === 'set_area' || item.kind === 'set_parent_epic'
+  // Epics before tasks: a task's area then reads its epic's new area.
+  for (const change of todo.filter((item) => structural(item) && item.epicId)) {
+    try {
+      await updateEpic(
+        projectId,
+        change.epicId!,
+        change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { parentEpicId: change.parentEpicId ?? null }
+      )
+      projectChanged = true
+      done(change)
+    } catch (error) {
+      refuse(change, errorMessage(error))
+    }
+  }
+  for (const change of todo.filter((item) => structural(item) && item.taskId)) {
+    try {
+      await updateTask(
+        projectId,
+        change.taskId!,
+        actorUserId,
+        change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { epicId: change.parentEpicId ?? null }
+      )
+      projectChanged = true
+      done(change)
+    } catch (error) {
+      refuse(change, errorMessage(error))
+    }
+  }
 
   await db.transaction(async (tx) => {
     const [row] = await tx
-      .select()
+      .select({ changes: taskPlanProposal.changes })
       .from(taskPlanProposal)
       .where(and(eq(taskPlanProposal.id, proposalId), eq(taskPlanProposal.projectId, projectId)))
       .for('update')
-    if (!row) proposalNotFound()
-    const changes = row.changes.map((change) => ({ ...change }))
-    const byId = new Map(changes.map((change) => [change.id, change]))
-    const [dto] = await toDtos(projectId, [row])
-    const stale = new Set(dto!.changes.filter((change) => change.stale).map((change) => change.id))
-
-    const todo: PlanChange[] = []
-    for (const id of ids) {
-      const change = byId.get(id)
-      if (!change) results.set(id, { id, outcome: 'skipped', error: 'No such change' })
-      else if (change.state !== 'open') results.set(id, { id, outcome: 'skipped', error: `Already ${change.state}` })
-      else if (!isActionablePlanKind(change.kind)) {
-        results.set(id, { id, outcome: 'skipped', error: 'Nothing to apply: dismiss it when handled' })
-      } else if (stale.has(id)) {
-        change.error = 'A task or epic it names is gone'
-        results.set(id, { id, outcome: 'refused', error: change.error })
-      } else todo.push(change)
-    }
-    const done = (change: PlanChange) => {
-      change.state = 'applied'
-      change.error = null
-      results.set(change.id, { id: change.id, outcome: 'applied' })
-    }
-    const refuse = (change: PlanChange, message: string) => {
-      change.error = message
-      results.set(change.id, { id: change.id, outcome: 'refused', error: message })
-    }
-
-    // Links first (one 12A call: removals, then additions, each checked on its own).
-    const deps = todo.filter((change) => change.kind === 'add_dependency' || change.kind === 'remove_dependency')
-    if (deps.length) {
-      const asked: DependencyChange[] = deps.map((change) => ({
-        action: change.kind === 'add_dependency' ? 'add' : 'remove',
-        taskId: change.taskId!,
-        needsTaskId: change.needsTaskId!,
-      }))
-      const outcome = await applyTaskDependencyChanges(actorUserId, asked, { organizationId })
-      for (const space of outcome.spaces) spaces.set(JSON.stringify(space), space)
-      outcome.results.forEach((result, i) => {
-        const change = deps[i]!
-        if (result.outcome === 'refused') refuse(change, result.error?.message ?? 'Refused')
-        else done(change)
-      })
-    }
-    // Epics before tasks: a task's area then reads its epic's new area.
-    for (const change of todo.filter(
-      (item) => item.epicId && (item.kind === 'set_area' || item.kind === 'set_parent_epic')
-    )) {
-      try {
-        await updateEpic(
-          projectId,
-          change.epicId!,
-          change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { parentEpicId: change.parentEpicId ?? null }
-        )
-        projectChanged = true
-        done(change)
-      } catch (error) {
-        refuse(change, errorMessage(error))
-      }
-    }
-    for (const change of todo.filter(
-      (item) => item.taskId && (item.kind === 'set_area' || item.kind === 'set_parent_epic')
-    )) {
-      try {
-        await updateTask(
-          projectId,
-          change.taskId!,
-          actorUserId,
-          change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { epicId: change.parentEpicId ?? null }
-        )
-        projectChanged = true
-        done(change)
-      } catch (error) {
-        refuse(change, errorMessage(error))
-      }
-    }
-
+    if (!row) return
+    const changes = row.changes.map((change) => {
+      const result = results.get(change.id)
+      // What was written stays recorded even if someone dismissed the change meanwhile.
+      if (result?.outcome === 'applied') return { ...change, state: 'applied' as const, error: null }
+      if (result?.outcome === 'refused' && change.state === 'open') return { ...change, error: result.error ?? null }
+      return change
+    })
     await tx
       .update(taskPlanProposal)
       .set({ changes, status: settledStatus(changes), updatedAt: new Date() })
-      .where(eq(taskPlanProposal.id, row.id))
+      .where(eq(taskPlanProposal.id, proposalId))
   })
 
-  if (projectChanged) spaces.set('project', projectSpace(projectId))
-  await Promise.all([...spaces.values()].map((space) => publishTasksChanged(space)))
+  if (projectChanged) await publishTasksChanged(projectSpace(projectId))
   const proposal = await getPlanProposal(projectId, proposalId)
-  return { results: ids.map((id) => results.get(id)!), proposal: proposal! }
+  return { results: ids.map((id) => results.get(id)!), proposal: proposal ?? before }
 }
 
 /** Dismisses the given open changes, or every open change (the whole proposal) when `changeIds` is absent. */
