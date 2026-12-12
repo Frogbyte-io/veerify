@@ -26,6 +26,12 @@ export const TASK_ACTIVITY_KINDS = [
   'deleted',
   'restored',
   'handed_to_agent',
+  // Stage 12A: `data.key` / `data.title` of the other task, as it was then.
+  'dependency_added',
+  'dependency_removed',
+  'unlock_added',
+  'unlock_removed',
+  'dependencies_dropped',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -138,6 +144,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       if (entry.data.source === 'github' && entry.data.issue) return `imported it from ${String(entry.data.issue)}`
       return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
+      if (entry.data.reason === 'waiting_back') return `came back from Waiting to ${label(TASK_STATUS_LABELS, to)}`
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
     case 'priority_changed':
       return `changed priority to ${label(TASK_PRIORITY_LABELS, to)}`
@@ -234,6 +241,18 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return entry.data.agent
         ? `handed the task to an agent (${String(entry.data.agent)})`
         : 'handed the task to an agent'
+    case 'dependency_added':
+      return `made it need ${String(entry.data.key ?? 'a task')}`
+    case 'dependency_removed':
+      return `removed its need for ${String(entry.data.key ?? 'a task')}`
+    case 'unlock_added':
+      return `made ${String(entry.data.key ?? 'a task')} need it`
+    case 'unlock_removed':
+      return `made ${String(entry.data.key ?? 'a task')} no longer need it`
+    case 'dependencies_dropped': {
+      const count = Number(entry.data.count) || 0
+      return `dropped ${count === 1 ? '1 dependency' : `${count} dependencies`} when it moved`
+    }
     default:
       return 'changed the task'
   }

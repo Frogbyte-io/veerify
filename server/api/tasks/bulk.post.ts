@@ -33,7 +33,9 @@
  *               patch:
  *                 type: object
  *                 properties:
- *                   status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *                   status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done] }
+ *                   waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *                   waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *                   priority: { type: string, enum: [none, low, medium, high, urgent] }
  *                   dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                   assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
@@ -54,7 +56,9 @@
  *                     patch:
  *                       type: object
  *                       properties:
- *                         status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *                         status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done] }
+ *                         waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *                         waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *                         priority: { type: string, enum: [none, low, medium, high, urgent] }
  *                         dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                         assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }

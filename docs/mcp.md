@@ -50,16 +50,18 @@ request, send these headers (on the MCP connection or on direct API calls):
 
 ## 4. Tools
 
-| Tool              | Purpose                                                              |
-| ----------------- | -------------------------------------------------------------------- |
-| `whoami`          | The user, credential type, workspace/project and `contextPinned`     |
-| `list_workspaces` | Workspaces you belong to, with your role                             |
-| `list_projects`   | Projects you can open                                                |
-| `set_context`     | Change the key's stored workspace and project                        |
-| `search_api`      | Find API operations by keyword or tag, or fetch one by `operationId` |
-| `call_api`        | Call an operation: `method`, `path`, optional `query` and `body`     |
-| `import_*`        | Move feedback from another tool into a project (see section 6)       |
-| `mail_*`          | Email domains, addresses and forwarding for a project (see below)    |
+| Tool                    | Purpose                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| `whoami`                | The user, credential type, workspace/project and `contextPinned`     |
+| `list_workspaces`       | Workspaces you belong to, with your role                             |
+| `list_projects`         | Projects you can open                                                |
+| `set_context`           | Change the key's stored workspace and project                        |
+| `search_api`            | Find API operations by keyword or tag, or fetch one by `operationId` |
+| `call_api`              | Call an operation: `method`, `path`, optional `query` and `body`     |
+| `import_*`              | Move feedback from another tool into a project (see section 6)       |
+| `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
+| `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
+| `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
 
 ### What `call_api` refuses, and why
 
@@ -280,6 +282,25 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 
+### "Plan the order of this work, then pick up what is ready"
+
+Tasks can need other tasks done first (Stage 12A). Every task response carries `needs` and `unlocks` (linked tasks
+you can open: key, title, status, readiness), `needsHidden` (open needs in projects you cannot open) and the computed
+`readiness`: `ready` (To do and nothing it needs is open), `blocked` (To do or Backlog needing an open task) or null.
+
+1. `set_task_dependencies` with `{ "add": [{ "task": "ACME-12", "needs": "ACME-10" }], "dry_run": true }` checks the
+   plan: every pair comes back `added`, `unchanged` or `refused` (no access, another workspace, personal with project,
+   or `DEPENDENCY_CYCLE` with the path). Show the user, then send it again without `dry_run`. `remove` takes the same
+   pairs. Personal tasks (`ME-n`) link only to each other.
+2. `list_ready_tasks` (`assignee` me / anyone / none, `project`) lists what can start now, soonest due first, then what
+   unlocks most. The same list is `GET /api/tasks/list?readiness=ready` (`readiness=blocked` for the rest).
+3. A task that waits on something outside the team (parts, a reply) gets the **Waiting** status: `PATCH
+/api/tasks/projects/{projectId}/{taskKey}` with `{ "status": "waiting", "waitingReason": "Parts from the supplier",
+"waitingUntil": "2027-01-15" }`. On that date it comes back to To do by itself and its assignees are told; the
+   task's `waiting` shows `reason`, `until` and `since` meanwhile.
+4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
+   `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
@@ -476,7 +497,7 @@ No `call_api`, no imports, no mail setup. Tools you did not allow are not offere
 | `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
 | `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
 | `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with comments and your reminders                                                 |
+| `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready` and `waiting`       |
 | `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
 | `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
 | `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |

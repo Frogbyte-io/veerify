@@ -18601,7 +18601,7 @@ export const openapiPaths = {
           "name": "status",
           "schema": {
             "type": "string",
-            "description": "backlog, todo, in_progress, review or done; comma separated"
+            "description": "backlog, todo, in_progress, waiting, review or done; comma separated"
           }
         },
         {
@@ -18755,9 +18755,22 @@ export const openapiPaths = {
                         "backlog",
                         "todo",
                         "in_progress",
+                        "waiting",
                         "review",
                         "done"
                       ]
+                    },
+                    "waitingReason": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "nullable": true,
+                      "description": "Why it waits (only with status waiting)"
+                    },
+                    "waitingUntil": {
+                      "type": "string",
+                      "format": "date",
+                      "nullable": true,
+                      "description": "Date it comes back to todo by itself (only with status waiting)"
                     },
                     "priority": {
                       "type": "string",
@@ -18838,9 +18851,22 @@ export const openapiPaths = {
                               "backlog",
                               "todo",
                               "in_progress",
+                              "waiting",
                               "review",
                               "done"
                             ]
+                          },
+                          "waitingReason": {
+                            "type": "string",
+                            "maxLength": 200,
+                            "nullable": true,
+                            "description": "Why it waits (only with status waiting)"
+                          },
+                          "waitingUntil": {
+                            "type": "string",
+                            "format": "date",
+                            "nullable": true,
+                            "description": "Date it comes back to todo by itself (only with status waiting)"
                           },
                           "priority": {
                             "type": "string",
@@ -18960,6 +18986,92 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/dependencies": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add and remove task dependencies in one call",
+      "description": "Sets dependencies between tasks of the active workspace (and your personal tasks): each change says that `task` needs `needs` done first (ids or keys such as `VEER-31`; `ME-n` for personal tasks, which link only to each other). Removals apply first, then additions, each checked on its own like the single-task routes (you must open both tasks; same workspace; no self-links; no cycles, refused with `DEPENDENCY_CYCLE`). A refused change does not stop the others: every change gets an `outcome` (added, removed, unchanged, refused) and refused ones an `error` with the status it would have had on its own. With `dryRun` every check runs, including cycles against the graph as the earlier changes leave it, and nothing is stored. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setTaskDependencies",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "add": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "task",
+                      "needs"
+                    ],
+                    "properties": {
+                      "task": {
+                        "type": "string",
+                        "description": "Id or key of the task that needs"
+                      },
+                      "needs": {
+                        "type": "string",
+                        "description": "Id or key of the task it needs first"
+                      }
+                    }
+                  }
+                },
+                "remove": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "task",
+                      "needs"
+                    ],
+                    "properties": {
+                      "task": {
+                        "type": "string"
+                      },
+                      "needs": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "dryRun": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Check every change and store nothing"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "dryRun and results: action, task, needs (keys), outcome, error { code, message, status }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
   "/api/tasks/github-account": {
     "get": {
       "tags": [
@@ -19075,6 +19187,7 @@ export const openapiPaths = {
               "backlog",
               "todo",
               "in_progress",
+              "waiting",
               "review"
             ],
             "default": "open"
@@ -19207,6 +19320,18 @@ export const openapiPaths = {
             "minimum": 0,
             "default": 0
           }
+        },
+        {
+          "in": "query",
+          "name": "readiness",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "blocked"
+            ],
+            "description": "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)"
+          }
         }
       ],
       "responses": {
@@ -19271,7 +19396,7 @@ export const openapiPaths = {
           "name": "status",
           "schema": {
             "type": "string",
-            "description": "backlog, todo, in_progress, review or done; comma separated"
+            "description": "backlog, todo, in_progress, waiting, review or done; comma separated"
           }
         },
         {
@@ -19363,7 +19488,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List tasks",
-      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `labels` (`none`, or up to 20 comma-separated label ids: tasks with any of them), `due` (a due bucket, measured from `today`, the viewer's calendar date). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, waiting, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `labels` (`none`, or up to 20 comma-separated label ids: tasks with any of them), `due` (a due bucket, measured from `today`, the viewer's calendar date). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTasks",
       "security": [
         {
@@ -19388,7 +19513,7 @@ export const openapiPaths = {
           "name": "status",
           "schema": {
             "type": "string",
-            "description": "backlog, todo, in_progress, review or done; comma separated"
+            "description": "backlog, todo, in_progress, waiting, review or done; comma separated"
           }
         },
         {
@@ -19482,6 +19607,18 @@ export const openapiPaths = {
             "format": "date",
             "description": "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing"
           }
+        },
+        {
+          "in": "query",
+          "name": "readiness",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "blocked"
+            ],
+            "description": "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)"
+          }
         }
       ],
       "responses": {
@@ -19563,10 +19700,23 @@ export const openapiPaths = {
                     "backlog",
                     "todo",
                     "in_progress",
+                    "waiting",
                     "review",
                     "done"
                   ],
                   "default": "backlog"
+                },
+                "waitingReason": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "nullable": true,
+                  "description": "Why it waits (only with status waiting)"
+                },
+                "waitingUntil": {
+                  "type": "string",
+                  "format": "date",
+                  "nullable": true,
+                  "description": "Date it comes back to todo by itself (only with status waiting)"
                 },
                 "priority": {
                   "type": "string",
@@ -19740,7 +19890,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get a task",
-      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key, title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason, until, since; null unless the status is waiting). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTask",
       "security": [
         {
@@ -19870,9 +20020,22 @@ export const openapiPaths = {
                     "backlog",
                     "todo",
                     "in_progress",
+                    "waiting",
                     "review",
                     "done"
                   ]
+                },
+                "waitingReason": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "nullable": true,
+                  "description": "Why it waits (only with status waiting)"
+                },
+                "waitingUntil": {
+                  "type": "string",
+                  "format": "date",
+                  "nullable": true,
+                  "description": "Date it comes back to todo by itself (only with status waiting)"
                 },
                 "priority": {
                   "type": "string",
@@ -20354,6 +20517,213 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project, task or comment not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/dependencies": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List a task's dependencies",
+      "description": "What the task needs done first (`needs`), what needs it (`unlocks`) and whether it is Ready or Blocked (`readiness`: ready, blocked or null). Linked tasks in projects you cannot open are not listed; `needsHidden` counts the open ones. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskDependencies",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "needs, unlocks (id, key, title, status, projectId, readiness), needsHidden, readiness"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a dependency to a task",
+      "description": "Links one task: `needs` (the task needs it done first) or `unlocks` (it needs this task). The other task is an id or a key of the same workspace (`ME-n` for personal tasks, which link only to your other personal tasks). You must be able to open both. No self-links and no cycles (409 `DEPENDENCY_CYCLE`, naming the path); adding a link that exists changes nothing. Returns the task's dependencies. Project tasks: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTaskDependency",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "Exactly one of needs and unlocks.",
+              "properties": {
+                "needs": {
+                  "type": "string",
+                  "description": "Id or key of the task this one needs first"
+                },
+                "unlocks": {
+                  "type": "string",
+                  "description": "Id or key of the task that needs this one"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The task's dependencies: needs, unlocks, needsHidden, readiness, and outcome (added, unchanged)"
+        },
+        "400": {
+          "description": "Validation failed (self-link, personal with project, another workspace, too many needs)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project",
+          "task or the other task not found": null
+        },
+        "409": {
+          "description": "DEPENDENCY_CYCLE: the other task already needs this one, directly or through others"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/dependencies/{otherRef}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Remove a dependency of a task",
+      "description": "Removes one link: with `direction` = `needs` the task no longer needs `otherRef`; with `unlocks`, `otherRef` no longer needs the task. Removing a link that does not exist changes nothing. You must be able to open both tasks. Returns the task's dependencies. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "removeTaskDependency",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "otherRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Id or key of the linked task"
+          }
+        },
+        {
+          "in": "query",
+          "name": "direction",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "needs",
+              "unlocks"
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The task's dependencies: needs, unlocks, needsHidden, readiness, and outcome (removed, unchanged)"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project",
+          "task or the other task not found": null
         }
       }
     }
@@ -21275,9 +21645,22 @@ export const openapiPaths = {
                     "backlog",
                     "todo",
                     "in_progress",
+                    "waiting",
                     "review",
                     "done"
                   ]
+                },
+                "waitingReason": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "nullable": true,
+                  "description": "Why it waits (only with status waiting)"
+                },
+                "waitingUntil": {
+                  "type": "string",
+                  "format": "date",
+                  "nullable": true,
+                  "description": "Date it comes back to todo by itself (only with status waiting)"
                 },
                 "beforeId": {
                   "type": "string",
@@ -23807,7 +24190,8 @@ export const openapiPaths = {
             "type": "string",
             "enum": [
               "my",
-              "all"
+              "all",
+              "waiting"
             ]
           }
         },
@@ -23877,7 +24261,8 @@ export const openapiPaths = {
             "type": "string",
             "enum": [
               "my",
-              "all"
+              "all",
+              "waiting"
             ]
           }
         }

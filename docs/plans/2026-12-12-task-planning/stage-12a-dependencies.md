@@ -29,12 +29,12 @@ arrows), 12I (AI proposes dependencies, applied through `setTaskDependencies`).
 
 ### `task_dependency` (new, `server/database/schema/tasks.ts`)
 
-| Column               | Type                                           | Notes                                       |
-| -------------------- | ---------------------------------------------- | ------------------------------------------- |
-| `task_id`            | text, FK → `task.id` on delete cascade          | the task that needs                         |
-| `needs_task_id`      | text, FK → `task.id` on delete cascade          | the task it needs (must be done first)      |
-| `created_by_user_id` | text, FK → `user.id` on delete set null         |                                             |
-| `created_at`         | timestamp                                      |                                             |
+| Column               | Type                                    | Notes                                  |
+| -------------------- | --------------------------------------- | -------------------------------------- |
+| `task_id`            | text, FK → `task.id` on delete cascade  | the task that needs                    |
+| `needs_task_id`      | text, FK → `task.id` on delete cascade  | the task it needs (must be done first) |
+| `created_by_user_id` | text, FK → `user.id` on delete set null |                                        |
+| `created_at`         | timestamp                               |                                        |
 
 Primary key `(task_id, needs_task_id)` (the unique pair), index on `needs_task_id` (unlocks), check
 `task_id <> needs_task_id` (no self-link).
@@ -85,11 +85,11 @@ creates a cycle; transfers drop edges under their space locks without the worksp
 
 `readiness` on a task:
 
-| status                              | any **open** need (live, not done) | readiness   |
-| ----------------------------------- | ---------------------------------- | ----------- |
-| `todo`                              | no                                 | `ready`     |
-| `todo`, `backlog`                   | yes                                | `blocked`   |
-| `backlog` without open needs, `in_progress`, `waiting`, `review`, `done` | — | `null`      |
+| status                                                                   | any **open** need (live, not done) | readiness |
+| ------------------------------------------------------------------------ | ---------------------------------- | --------- |
+| `todo`                                                                   | no                                 | `ready`   |
+| `todo`, `backlog`                                                        | yes                                | `blocked` |
+| `backlog` without open needs, `in_progress`, `waiting`, `review`, `done` | —                                  | `null`    |
 
 This follows the mock's `derive()`: a Backlog task is not "Ready" (it was not planned), but it is Blocked when it needs
 an open task. Deleted tasks count as gone (neither block nor show); restoring brings their links back.
@@ -98,8 +98,8 @@ an open task. Deleted tasks count as gone (neither block nor show); restoring br
 
 - **Move between projects of the same workspace:** links are kept (both tasks are still in the workspace).
 - **Project → personal, personal → project:** every link of the task is dropped (a personal task links only to the
-  owner's personal tasks). The move preview counts them (`dependencies` in the plan, so the `planToken` changes when
-  they do) and the activity records it.
+  owner's personal tasks) and the activity records how many (`dependencies_dropped`). These moves have no preview
+  (only moves between projects do), so nothing else changes.
 - **Delete (soft):** links stay; the deleted task is ignored until it is restored (Undo) or purged (rows cascade).
 
 ### What a viewer sees
@@ -131,25 +131,51 @@ task you can't open"). Readiness always counts every need.
 
 ```ts
 export type TaskDependencyRef = {
-  id: string; key: string; title: string; status: TaskStatus; projectId: string | null
+  id: string
+  key: string
+  title: string
+  status: TaskStatus
+  projectId: string | null
   /** The linked task's own readiness (for "now ready" after completing). */
   readiness: TaskReadiness
 }
-export type TaskDependencyInfo = { needs: TaskDependencyRef[]; unlocks: TaskDependencyRef[]; needsHidden: number; readiness: TaskReadiness }
+export type TaskDependencyInfo = {
+  needs: TaskDependencyRef[]
+  unlocks: TaskDependencyRef[]
+  needsHidden: number
+  readiness: TaskReadiness
+}
 
 /** Batched: 3–4 queries for any number of tasks (needs, unlocks, keys, access). */
-export async function dependencyInfoOfTasks(rows: TaskRow[], viewerUserId?: string | null): Promise<Map<string, TaskDependencyInfo>>
+export async function dependencyInfoOfTasks(
+  rows: TaskRow[],
+  viewerUserId?: string | null
+): Promise<Map<string, TaskDependencyInfo>>
 
-export function readinessOf(status: TaskStatus, openNeeds: number): TaskReadiness  // pure, in lib/task-dependencies.ts
+export function readinessOf(status: TaskStatus, openNeeds: number): TaskReadiness // pure, in lib/task-dependencies.ts
 
 export type DependencyChange = { taskId: string; needsTaskId: string }
-export async function setTaskDependencies(actorUserId: string, input: {
-  scope: { organizationId: string } | { personalOwnerId: string }
-  add?: DependencyChange[]; remove?: DependencyChange[]; dryRun?: boolean
-}): Promise<{ results: Array<DependencyChange & { action: 'add' | 'remove'; outcome: 'added' | 'removed' | 'unchanged' | 'refused'; error?: { code: string; message: string } }>; applied: boolean }>
-export async function addTaskDependency(actorUserId, taskId, needsTaskId, scope)   // wrappers that throw createError
+export async function setTaskDependencies(
+  actorUserId: string,
+  input: {
+    scope: { organizationId: string } | { personalOwnerId: string }
+    add?: DependencyChange[]
+    remove?: DependencyChange[]
+    dryRun?: boolean
+  }
+): Promise<{
+  results: Array<
+    DependencyChange & {
+      action: 'add' | 'remove'
+      outcome: 'added' | 'removed' | 'unchanged' | 'refused'
+      error?: { code: string; message: string }
+    }
+  >
+  applied: boolean
+}>
+export async function addTaskDependency(actorUserId, taskId, needsTaskId, scope) // wrappers that throw createError
 export async function removeTaskDependency(actorUserId, taskId, needsTaskId, scope)
-export async function dropTaskDependencies(tx, taskId)                               // transfer
+export async function dropTaskDependencies(tx, taskId) // transfer
 ```
 
 - `setTaskDependencies` applies removals first, then additions, in one transaction; each change is checked on its own
@@ -175,12 +201,12 @@ user) so cross-project refs are filtered per viewer.
 
 ### Routes
 
-| Route                                                                    | Who                                                    |
-| ------------------------------------------------------------------------ | ------------------------------------------------------ |
-| `GET /api/tasks/projects/[projectId]/[taskRef]/dependencies`             | who can open the task: `{ needs, unlocks, needsHidden, readiness }` |
-| `POST /api/tasks/projects/[projectId]/[taskRef]/dependencies`            | `{ needs: ref }` or `{ unlocks: ref }` (id or key; key looked up in the task's workspace, `ME-n` for personal) |
-| `DELETE /api/tasks/projects/[projectId]/[taskRef]/dependencies/[otherRef]?direction=needs|unlocks` | as POST |
-| `POST /api/tasks/dependencies`                                           | bulk set in the active workspace (and Personal): `{ add, remove, dryRun }`, per-change results |
+| Route                                                                                     | Who                                                                                                            |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------- |
+| `GET /api/tasks/projects/[projectId]/[taskRef]/dependencies`                              | who can open the task: `{ needs, unlocks, needsHidden, readiness }`                                            |
+| `POST /api/tasks/projects/[projectId]/[taskRef]/dependencies`                             | `{ needs: ref }` or `{ unlocks: ref }` (id or key; key looked up in the task's workspace, `ME-n` for personal) |
+| `DELETE /api/tasks/projects/[projectId]/[taskRef]/dependencies/[otherRef]?direction=needs | unlocks`                                                                                                       | as POST |
+| `POST /api/tasks/dependencies`                                                            | bulk set in the active workspace (and Personal): `{ add, remove, dryRun }`, per-change results                 |
 
 All take personal keys (agents), publish `publishTasksChanged` for every touched space after commit, and record
 `dependency_added` / `dependency_removed` activity on the task that needs (`lib/task-activity.ts`).
@@ -214,7 +240,7 @@ New routes documented; `status` enums gain `waiting` everywhere they are listed;
 - **Chips** on rows (`TaskRow`) and cards (`TaskCard`): `Ready · unlocks N` (primary soft), `Needs KEY +n` (dashed),
   Waiting `reason · back 18 Dec` (clock icon).
 - **Completion toast** (Mark done in the panel, the row's done check, bulk Done, board drag into Done): `KEY done ·
-  KEY2, KEY3 now ready` from the response's `unlocks` with readiness `ready`.
+KEY2, KEY3 now ready` from the response's `unlocks` with readiness `ready`.
 - **Waiting:** choosing Waiting anywhere (status menu, board drop into the Waiting column, bulk) opens
   `TaskWaitingDialog` (reason, back-on date with quick picks +3 days / next week / +2 weeks; Save, Cancel); the panel
   shows a Waiting box ("Waiting since …", reason, "Comes back to To do on …", buttons "It arrived" → To do, "Change
@@ -255,4 +281,4 @@ New routes documented; `status` enums gain `waiting` everywhere they are listed;
    the date be empty ("until I change it").
 7. **`set_task_dependencies` / `list_ready_tasks` are personal-key MCP tools** (agents act with keys); the OAuth
    connection gets the read fields only.
-8. **Links survive moves between projects, are dropped on moves to or from personal**, counted in the move preview.
+8. **Links survive moves between projects, are dropped on moves to or from personal** (recorded in the activity).

@@ -31,7 +31,9 @@
  *               title: { type: string, minLength: 1, maxLength: 300 }
  *               description: { type: string, maxLength: 50000, description: Markdown }
  *               type: { type: string, enum: [bug, story, task], default: task }
- *               status: { type: string, enum: [backlog, todo, in_progress, review, done], default: backlog }
+ *               status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done], default: backlog }
+ *               waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *               waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *               priority: { type: string, enum: [none, low, medium, high, urgent], default: none }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Labels of this project (activity labels_changed); refused on personal tasks" }

@@ -30,6 +30,7 @@ import { addTaskFollowers, keepOnlyFollower } from './followers'
 import { previewRelabelForMove, relabelForMove } from './labels'
 import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
+import { dropTaskDependencies } from './dependencies'
 import { lockTaskSpaces, nextWriteTime, personalSpace, projectSpace, spaceColumns } from './space'
 import { lastPosition, lockedTaskRow, spaceInfo, taskToDto, type TaskDto } from './tasks'
 
@@ -175,6 +176,8 @@ export async function transferToProject(
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
     if (!keepLink) await recordTaskActivity(tx, taskId, ownerUserId, [{ kind: 'inbox_unlinked', data: {} }])
+    // Personal tasks link only to their owner's personal tasks (Stage 12A): none of its links can come along.
+    await dropTaskDependencies(tx, taskId, ownerUserId)
     await restoreTaskMentions(tx, taskId, target.id)
     // Personal tasks carry no labels today; any would follow by name like a move between projects.
     const labels = await relabelForMove(tx, taskId, target.id)
@@ -195,7 +198,7 @@ export async function transferToProject(
     return updated!
   })
   if (options.result) options.result.addedAssigneeIds = added
-  return taskToDto(to, row)
+  return taskToDto(to, row, ownerUserId)
 }
 
 /**
@@ -224,6 +227,8 @@ export async function transferToPersonal(
     await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
     await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
     await keepOnlyFollower(tx, taskId, actor.id)
+    // A personal task links only to its owner's personal tasks (Stage 12A).
+    await dropTaskDependencies(tx, taskId, actor.id)
     // Personal tasks have no labels.
     const labels = await relabelForMove(tx, taskId, null)
     // Other people's reminders could never be sent any more.
@@ -248,7 +253,7 @@ export async function transferToPersonal(
     ])
     return updated!
   })
-  return taskToDto(to, row)
+  return taskToDto(to, row, actor.id)
 }
 
 /** A project a task moves into: the route has loaded it (and checked it) before the move. */
@@ -589,5 +594,5 @@ export async function transferBetweenProjects(
     return updated!
   })
   if (options.result) options.result.addedAssigneeIds = added
-  return taskToDto(to, row)
+  return taskToDto(to, row, actorUserId)
 }

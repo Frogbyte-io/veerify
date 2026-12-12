@@ -329,7 +329,7 @@ export async function requireGrantTask(
   if (resolved.projectId === PERSONAL_SPACE) {
     if (!ctx.grant.includePersonal) throw notFound()
     const space = personalSpace(ctx.user.id)
-    const task = await getTask(space, resolved.taskId)
+    const task = await getTask(space, resolved.taskId, ctx.user.id)
     if (!task) throw notFound()
     return { task, space, project: null }
   }
@@ -339,7 +339,7 @@ export async function requireGrantTask(
     if (error instanceof ConnectionToolError) throw notFound()
     throw error
   })
-  const task = await getTask(row.id, resolved.taskId)
+  const task = await getTask(row.id, resolved.taskId, ctx.user.id)
   if (!task) throw notFound()
   return { task, space: row.id, project: row }
 }
