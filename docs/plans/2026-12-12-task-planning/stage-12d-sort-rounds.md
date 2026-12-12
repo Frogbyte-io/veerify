@@ -123,7 +123,7 @@ were applied and how many failed (failed ones stay listed with their error and c
    shows the full count.
 6. **The Where round is left out** until areas exist (12G adds it as an optional round through the same round table).
 7. **No per-workspace switch yet.** The README allows hiding Sort per workspace while it is tried; the button only
-   shows when there is something to sort, which is quiet enough. 12H can add the switch with Meeting.
+   shows when there is something to sort, which is quiet enough. 12H adds the switch with Meeting (#273).
 8. **Suggest works per round** (so Start can follow the priorities just chosen) and sends the earlier rounds'
    decisions along. Each call is one model request for all cards of the round.
 9. **A sorted task is not new any more.** "No priority or nobody assigned" alone would bring an Up for grabs task
@@ -132,8 +132,13 @@ were applied and how many failed (failed ones stay listed with their error and c
 10. **Escape closes without asking**, as the mock does; nothing was saved, and the board shows the same banner again.
 11. **Suggest keeps what a task has.** A priority set already and a person already assigned are suggested as they
     are ("Already set", "Already assigned") and not sent to the model, so Accept never downgrades or unassigns.
-12. **A sort that changes nothing for a task leaves it new.** (None, no move, Up for grabs on an unassigned task
-    writes nothing.) It shows up again next time; that is the honest state, since nobody decided anything for it.
+12. **A sort that reviewed a task marks it as sorted, even when nothing changed** (changed after review, #273).
+    None, no move or Up for grabs on an unassigned task is a decision too, so it should not come back in every sort.
+    Apply sends such tasks (placed in at least one round, no change: `sortReviewedIds`) to
+    `POST …/sort/reviewed`, which records a `sort_reviewed` activity entry ("sorted the task and kept it as it was");
+    the candidate query treats it like a status / priority / assignee change. No new column. Cards left unsorted in
+    every round stay new. With only such tasks the button says "Mark as sorted". `sort_tasks` does the same on apply
+    (`markedSorted`).
 13. **`sort_tasks` never applies fresh suggestions.** It returns the full `decisions` behind a proposal; applying
     means sending those back with `apply: true`, and `suggest` with `apply` is refused, so what is written is what
     the user saw.

@@ -596,3 +596,14 @@ export const taskSortSuggestionsSchema = z
   .strict()
 
 export type TaskSortSuggestionsInput = z.infer<typeof taskSortSuggestionsSchema>
+
+/** `POST /api/tasks/projects/[projectId]/sort/reviewed`: tasks a sort placed without changing them. */
+export const taskSortReviewedSchema = z
+  .object({
+    taskIds: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each task may appear only once'),
+  })
+  .strict()

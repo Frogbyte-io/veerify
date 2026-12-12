@@ -4,9 +4,10 @@
  * workspace's own AI key (`callOrgLlm`, like task titles) and the rules of `lib/task-sort-rounds.ts` for anything the
  * model does not answer. Descriptions are sent to the provider and never logged or stored here.
  */
+import { randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { epic, task, taskAssignee } from '~/server/database/schema/tasks'
+import { epic, task, taskActivity, taskAssignee } from '~/server/database/schema/tasks'
 import { callOrgLlm } from '~/server/services/marketing/llm-call'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import type { ProjectRow } from '~/server/utils/project-access'
@@ -33,6 +34,31 @@ const DESCRIPTION_MAX = 400
 const REASON_MAX = 80
 
 export type SortPersonDto = { userId: string; name: string; image: string | null }
+
+/**
+ * Marks tasks a sort placed without changing them as sorted (a `sort_reviewed` activity entry), so they stop being
+ * new. Only live tasks of the project count; the others are left out. Returns the ids marked.
+ */
+export async function markSortReviewed(projectId: string, taskIds: string[], actorUserId: string): Promise<string[]> {
+  if (!taskIds.length) return []
+  const live = await db
+    .select({ id: task.id })
+    .from(task)
+    .where(and(eq(task.projectId, projectId), inArray(task.id, taskIds), isNull(task.deletedAt)))
+  if (!live.length) return []
+  const now = new Date()
+  await db.insert(taskActivity).values(
+    live.map((row) => ({
+      id: randomUUID(),
+      taskId: row.id,
+      actorUserId,
+      kind: 'sort_reviewed',
+      data: {},
+      createdAt: now,
+    }))
+  )
+  return live.map((row) => row.id)
+}
 
 export async function listSortPeople(proj: ProjectRow): Promise<SortPersonDto[]> {
   const members = await listProjectMembers(proj)

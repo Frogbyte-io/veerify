@@ -1197,7 +1197,8 @@ export async function listSortCandidateTasks(
         .where(
           and(
             eq(taskActivity.taskId, task.id),
-            inArray(taskActivity.kind, ['status_changed', 'priority_changed', 'assignees_changed'])
+            // `sort_reviewed`: a sort placed it and changed nothing (Stage 12D, #273).
+            inArray(taskActivity.kind, ['status_changed', 'priority_changed', 'assignees_changed', 'sort_reviewed'])
           )
         )
     )

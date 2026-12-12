@@ -14,6 +14,7 @@ import {
   SORT_UP_FOR_GRABS,
   sortBulkBody,
   sortChanges,
+  sortReviewedIds,
   type SortDecisions,
   type SortPerson,
   type SortSuggestion,
@@ -58,7 +59,7 @@ export const taskTools: VeerifyTool[] = [
       "Sorts a project's new tasks (open, created in the last 14 days, no priority or nobody assigned; newest 100) like Sort in rounds on the board: priority, when to start (now / next / later / wontdo) and who (a person, or up_for_grabs).",
       'Without `decisions` and `suggest` it only lists the tasks and the people to choose from.',
       '`suggest: true` fills every field you did not decide with the suggestion (workspace AI key, rules without one), each with a reason.',
-      'Returns the changes it would make and the full `decisions` behind them. Nothing is written unless `apply: true`: then the changes go out as one bulk update and the per-task results come back.',
+      'Returns the changes it would make and the full `decisions` behind them. Nothing is written unless `apply: true`: then the changes go out as one bulk update and the per-task results come back. Tasks you decided that would not change (None, no move, up_for_grabs while unassigned) are marked as sorted on apply (`markedSorted`), so they do not come back.',
       'Show the user the changes first, then apply exactly those by calling again with the returned `decisions` and `apply: true` (`suggest` cannot be combined with `apply`, since suggestions may differ the second time).',
     ].join(' '),
     inputSchema: {
@@ -141,6 +142,8 @@ export const taskTools: VeerifyTool[] = [
       }
 
       const changes = sortChanges(session, tasks, people)
+      // Placed but unchanged: applying marks them as sorted, so they do not come back.
+      const reviewed = sortReviewedIds(session, tasks, changes)
       // Everything decided, by the agent or by Suggest: sent back as is, it applies exactly these changes.
       const decided = session.decisions
       const allDecisions = tasks
@@ -175,17 +178,29 @@ export const taskTools: VeerifyTool[] = [
           ...(reasons[change.taskId] ? { reasons: reasons[change.taskId] } : {}),
         })),
       }
-      if (!input.apply || !changes.length) return { ...proposal, applied: false }
-      const result = await getData<BulkData>(ctx, {
-        method: 'POST',
-        path: '/api/tasks/bulk',
-        body: sortBulkBody(projectId, changes),
-      })
+      if (!input.apply || (!changes.length && !reviewed.length)) return { ...proposal, applied: false }
+      const marked = reviewed.length
+        ? (
+            await getData<{ marked: string[] }>(ctx, {
+              method: 'POST',
+              path: `/api/tasks/projects/${projectId}/sort/reviewed`,
+              body: { taskIds: reviewed },
+            })
+          ).marked
+        : []
+      const result = changes.length
+        ? await getData<BulkData>(ctx, {
+            method: 'POST',
+            path: '/api/tasks/bulk',
+            body: sortBulkBody(projectId, changes),
+          })
+        : { succeeded: 0, failed: 0, results: [] as BulkData['results'] }
       return {
         ...proposal,
         applied: true,
         succeeded: result.succeeded,
         failed: result.failed,
+        markedSorted: marked.length,
         errors: result.results.filter((r) => !r.ok).map((r) => ({ taskId: r.taskId, error: r.error })),
       }
     },

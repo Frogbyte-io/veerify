@@ -326,6 +326,20 @@ export function sortChanges(session: SortSession, tasks: SortTask[], people: Sor
     .map((entry) => entry.change)
 }
 
+/**
+ * Tasks the sort placed in at least one round that it does not change (None, no move, Up for grabs while nobody is
+ * assigned). Applying marks them as sorted (`POST …/sort/reviewed`), so they do not come back in the next sort.
+ * Cards left unsorted in every round stay new.
+ */
+export function sortReviewedIds(session: SortSession, tasks: SortTask[], changes: SortChange[]): string[] {
+  const known = new Set(tasks.map((task) => task.id))
+  const changed = new Set(changes.map((change) => change.taskId))
+  const { priority, start, who } = session.decisions
+  return session.taskIds.filter(
+    (id) => known.has(id) && !changed.has(id) && Boolean(priority[id] || start[id] || who[id])
+  )
+}
+
 /** The `POST /api/tasks/bulk` body for the changes (all tasks of one project). */
 export function sortBulkBody(projectId: string, changes: SortChange[]) {
   return {

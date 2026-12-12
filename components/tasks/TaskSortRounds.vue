@@ -104,7 +104,10 @@
     >
       <div class="max-w-3xl">
         <h2 class="text-lg font-semibold">{{ changesTitle }}</h2>
-        <p class="text-sm text-muted-foreground">Nothing is saved until you apply.</p>
+        <p class="text-sm text-muted-foreground">
+          Nothing is saved until you apply.
+          <span v-if="reviewed.length" data-testid="task-sort-reviewed">{{ reviewedText }}</span>
+        </p>
       </div>
       <div v-if="changes.length" class="max-w-3xl divide-y rounded-lg border bg-card">
         <div
@@ -124,7 +127,11 @@
         </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <Button :disabled="!changes.length || applying" data-testid="task-sort-apply" @click="apply">
+        <Button
+          :disabled="(!changes.length && !reviewed.length) || applying"
+          data-testid="task-sort-apply"
+          @click="apply"
+        >
           <Icon v-if="applying" name="lucide:loader-circle" class="mr-2 h-4 w-4 animate-spin" />
           {{ applyLabel }}
         </Button>
@@ -265,6 +272,7 @@ import {
   SORT_UP_FOR_GRABS,
   sortBulkBody,
   sortChanges,
+  sortReviewedIds,
   START_COLUMNS,
   stepSelection,
   undoLast,
@@ -307,6 +315,8 @@ export default {
       suggesting: false,
       suggestRequest: 0,
       applying: false,
+      /** Unchanged tasks already marked as sorted by an earlier Apply (a retry after failures does not mark again). */
+      marked: [],
       applyError: null,
       /** Task id → error message of the last Apply. */
       failures: {},
@@ -387,7 +397,19 @@ export default {
     },
     applyLabel() {
       const n = this.changes.length
+      if (!n && this.reviewed.length) return 'Mark as sorted'
       return n === 1 ? 'Apply 1 change' : `Apply ${n} changes`
+    },
+    /** Placed but unchanged: applying marks them as sorted, so they do not come back. */
+    reviewed() {
+      if (!this.session) return []
+      return sortReviewedIds(this.session, this.tasks, this.changes).filter((id) => !this.marked.includes(id))
+    },
+    reviewedText() {
+      const n = this.reviewed.length
+      return n === 1
+        ? '1 task stays as it is and is marked as sorted.'
+        : `${n} tasks stay as they are and are marked as sorted.`
     },
   },
   watch: {
@@ -425,6 +447,7 @@ export default {
         this.tasks = (data.tasks || []).filter((task) => !only || only.has(task.id))
         this.people = (data.people || []).map(({ userId, name, image }) => ({ userId, name, image }))
         this.session = createSortSession(this.tasks.map((task) => task.id))
+        this.marked = []
         this.suggestions = {}
         this.suggestSource = null
         this.failures = {}
@@ -568,14 +591,23 @@ export default {
 
     async apply() {
       const changes = this.changes
-      if (!changes.length || this.applying) return
+      const reviewed = this.reviewed
+      if ((!changes.length && !reviewed.length) || this.applying) return
       const body = sortBulkBody(this.projectId, changes)
-      this.$emit('finish', { changes, items: body.items })
+      this.$emit('finish', { changes, items: body.items, reviewed })
       if (!this.applyChanges) return
       this.applying = true
       this.applyError = null
       try {
-        const response = await $fetch('/api/tasks/bulk', { method: 'POST', body })
+        // Unchanged tasks are marked first: if the changes fail, they are still sorted.
+        if (reviewed.length) {
+          await $fetch(`/api/tasks/projects/${this.projectId}/sort/reviewed`, {
+            method: 'POST',
+            body: { taskIds: reviewed },
+          })
+          this.marked = [...this.marked, ...reviewed]
+        }
+        const response = changes.length ? await $fetch('/api/tasks/bulk', { method: 'POST', body }) : { data: {} }
         const data = response?.data || {}
         const failures = {}
         for (const result of data.results || []) {
@@ -587,6 +619,7 @@ export default {
           results: data.results || [],
           succeeded: data.succeeded || 0,
           failed: data.failed || 0,
+          reviewed: reviewed.length,
         })
         if (data.failed) {
           // The changed tasks are done; the failed ones stay listed to try again.

@@ -150,6 +150,35 @@ test('desktop: drag places a card; Escape closes without saving', async ({ page 
   await expect(page.getByTestId('tasks-sort-count')).toHaveText('1')
 })
 
+test('desktop: a sort that keeps a task as it is marks it as sorted', async ({ page }) => {
+  const projectId = await loginWithProject(page, 'kept')
+  const one = await createTask(page.request, projectId, { title: 'Check the backups' })
+  await page.goto(`/tasks?view=all&project=${projectId}&layout=list`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-sort-count')).toHaveText('1', { timeout: PAGE_LOAD })
+  await page.getByTestId('tasks-sort').click()
+  const sort = page.getByTestId('task-sort')
+  await expect(sort.getByTestId(`task-sort-card-${one.key}`)).toBeVisible()
+  await page.keyboard.press('5') // None: it has no priority already
+  await expect(sort.getByTestId('task-sort-column-none').getByTestId(`task-sort-placed-${one.key}`)).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(sort.getByTestId('task-sort-round-start')).toHaveAttribute('aria-current', 'step')
+  // Start and Who left unsorted.
+  await sort.getByTestId('task-sort-next').click()
+  await expect(sort.getByTestId('task-sort-round-who')).toHaveAttribute('aria-current', 'step')
+  await sort.getByTestId('task-sort-next').click()
+  const review = sort.getByTestId('task-sort-review')
+  await expect(review).toContainText('No changes')
+  await expect(review.getByTestId('task-sort-reviewed')).toContainText('1 task stays as it is')
+  await expect(review.getByTestId('task-sort-apply')).toHaveText('Mark as sorted')
+  await review.getByTestId('task-sort-apply').click()
+  await expect(sort).toBeHidden()
+  await expect(page.getByText('Marked 1 task as sorted')).toBeVisible()
+  expect(await stored(page.request, projectId, one.id)).toMatchObject({ priority: 'none', status: 'backlog' })
+  // It does not come back in the next sort.
+  const left = await page.request.get(`/api/tasks/projects/${projectId}/sort?count=1`)
+  expect((await left.json()).data.total).toBe(0)
+})
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
