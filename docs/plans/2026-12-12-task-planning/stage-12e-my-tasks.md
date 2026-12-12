@@ -240,3 +240,5 @@ and only picks made in a workspace of a granted project; dependency keys outside
 - Stack refresh: the Tasks header title and its crumb keep their full text. The title group no longer shrinks to an
   8rem basis (12A's header); when it and the toolbar do not fit on one line, the toolbar moves under it. The title
   truncates only when it alone is wider than the row, the crumb first, with the full "crumb › title" as its tooltip.
+- Stack refresh: a project's own Tasks pages (`/tasks/settings`, `/tasks/epics…`, `/tasks/github…`, `/tasks/meetings`)
+  light the project's Tasks entry in the sidebar and tab bar; a task's own page (`/tasks/ACME-12`) stays on My tasks.

@@ -165,6 +165,10 @@ describe('Tasks entries (Stage 12E)', () => {
     expect(sidebarActiveUrl(groups, '/tasks', { project: 'p1' })).toBe('/tasks?project=active')
     expect(sidebarActiveUrl(groups, '/tasks', { project: 'p1', layout: 'board' })).toBe('/tasks?project=active')
     expect(sidebarActiveUrl(groups, '/tasks/ACME-1', {})).toBe('/tasks')
+    // A project's own pages light the project entry, not My tasks.
+    expect(sidebarActiveUrl(groups, '/tasks/settings', { project: 'p1', tab: 'library' })).toBe('/tasks?project=active')
+    expect(sidebarActiveUrl(groups, '/tasks/epics', { project: 'p1' })).toBe('/tasks?project=active')
+    expect(sidebarActiveUrl(groups, '/tasks/epics/ACME-E1', {})).toBe('/tasks?project=active')
     expect(sidebarActiveUrl(groups, '/settings', { tab: 'notifications' })).toBe('/settings?tab=notifications')
     expect(sidebarActiveUrl(groups, '/settings', {})).toBe('/settings')
     expect(sidebarActiveUrl(groups, '/feedback/abc', {})).toBe('/feedback')

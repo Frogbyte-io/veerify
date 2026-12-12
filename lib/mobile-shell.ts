@@ -216,13 +216,20 @@ export function activeTabUrl(
   return deeper ? null : best
 }
 
+/** Pages under `/tasks` that belong to one project (its settings, epics, GitHub import, meeting history). */
+const PROJECT_TASKS_SUBPAGES = ['settings', 'epics', 'github', 'meetings']
+
 /**
  * Which Tasks entry the route belongs to (Stage 12E): the project entry (`/tasks?project=<one project>` without a
- * view) or My tasks (any other `/tasks` page); null elsewhere.
+ * view, and the project's own pages such as `/tasks/settings` or `/tasks/epics/…`) or My tasks (any other `/tasks`
+ * page, a task's page included); null elsewhere.
  */
 export function tasksEntryNavUrl(path: string, query: Record<string, unknown>): string | null {
   if (path !== MY_TASKS_URL && !path.startsWith(`${MY_TASKS_URL}/`)) return null
-  if (path !== MY_TASKS_URL) return MY_TASKS_URL
+  if (path !== MY_TASKS_URL) {
+    const section = path.slice(MY_TASKS_URL.length + 1).split('/')[0]
+    return PROJECT_TASKS_SUBPAGES.includes(section) ? PROJECT_TASKS_URL : MY_TASKS_URL
+  }
   return taskEntryOf(query) === 'project' ? PROJECT_TASKS_URL : MY_TASKS_URL
 }
 
