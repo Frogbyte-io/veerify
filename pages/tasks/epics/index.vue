@@ -18,7 +18,7 @@
       <form class="flex flex-wrap gap-2" @submit.prevent="create">
         <Input
           v-model="title"
-          class="min-w-0 flex-[2]"
+          class="min-w-0 flex-[2] max-sm:basis-full"
           maxlength="200"
           placeholder="New epic title"
           aria-label="Epic title"
@@ -32,22 +32,34 @@
       </form>
 
       <p v-if="!epics.length" class="text-sm text-muted-foreground">No epics yet.</p>
+      <!-- Child epics follow their parent, indented (Stage 12G). -->
       <NuxtLink
-        v-for="epic in epics"
-        :key="epic.id"
-        :to="{ path: `/tasks/epics/${epic.key}`, query: projectQuery }"
+        v-for="row in nestedEpics"
+        :key="row.epic.id"
+        :to="{ path: `/tasks/epics/${row.epic.key}`, query: projectQuery }"
         class="block rounded-xl border bg-card p-4 transition-colors hover:border-primary/50"
-        :data-testid="`epic-row-${epic.key}`"
+        :class="row.depth ? 'ml-6 sm:ml-8' : ''"
+        :data-testid="`epic-row-${row.epic.key}`"
+        :data-depth="row.depth"
       >
-        <div class="mb-2 flex items-center gap-2">
-          <span class="font-mono text-xs text-muted-foreground">{{ epic.key }}</span>
-          <span class="truncate font-medium">{{ epic.title }}</span>
-          <Badge v-if="epic.status === 'closed'" variant="secondary">Closed</Badge>
-          <span v-if="epic.targetDate" class="ml-auto shrink-0 text-xs text-muted-foreground">
-            Target {{ epic.targetDate }}
+        <div class="mb-2 flex min-w-0 items-center gap-2">
+          <Icon
+            v-if="row.depth"
+            name="lucide:corner-down-right"
+            class="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+            aria-label="Child epic"
+          />
+          <span class="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">{{ row.epic.key }}</span>
+          <span class="min-w-0 truncate font-medium">{{ row.epic.title }}</span>
+          <span v-if="row.parentTitle" class="min-w-0 truncate text-xs text-muted-foreground"
+            >in {{ row.parentTitle }}</span
+          >
+          <Badge v-if="row.epic.status === 'closed'" variant="secondary">Closed</Badge>
+          <span v-if="row.epic.targetDate" class="ml-auto shrink-0 text-xs text-muted-foreground">
+            Target {{ row.epic.targetDate }}
           </span>
         </div>
-        <TaskEpicProgress :counts="epic.counts" :total="epic.total" />
+        <TaskEpicProgress :counts="row.epic.counts" :total="row.epic.total" />
       </NuxtLink>
     </div>
   </PageContainer>
@@ -56,6 +68,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { nestEpics } from '~/lib/task-epic-tree'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 
 /** A project's epics with progress by status, and a quick create form. */
@@ -64,6 +77,11 @@ export default {
   mixins: [tasksPageMixin],
   data() {
     return { bootstrapOnProjectQuery: true, title: '', targetDate: '', creating: false }
+  },
+  computed: {
+    nestedEpics() {
+      return nestEpics(this.epics)
+    },
   },
   created() {
     useHead({ title: 'Epics' })
@@ -74,7 +92,9 @@ export default {
       const projectId = this.project.id
       const request = ++this.epicsRequest
       const response = await $fetch(this.tasksApi('/epics'))
-      if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response.data || []
+      if (request !== this.epicsRequest || this.project?.id !== projectId) return
+      this.epics = response.data || []
+      this.epicsFor = projectId
     },
     onTasksRealtimeChange() {
       if (this.ready) this.loadEpics()

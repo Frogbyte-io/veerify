@@ -107,7 +107,9 @@ test.afterAll(async ({ browser }) => {
 test('a task creates its GitHub issue from the task page and from quick-create', async ({ page }) => {
   test.slow()
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-  const created = await page.request.post('/api/projects', { data: { name: `E2E GitHub Push ${RUN}`, slug: SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E GitHub Push ${RUN}`, slug: SLUG },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id
   const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })

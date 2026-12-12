@@ -31,7 +31,7 @@ import { getAnonSession } from '~/server/utils/anonymous-session'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackComment } from '~/server/database/schema/feedback'
 import { user } from '~/server/database/schema/auth'
-import { requirePublicFeedback } from '~/server/utils/feedback-access'
+import { requirePublicFeedback, requireFeedbackOn } from '~/server/utils/feedback-access'
 
 export default defineEventHandler(async (event) => {
   const session = await optionalAuth(event)
@@ -60,7 +60,7 @@ export default defineEventHandler(async (event) => {
   let isTeamMember = false
   if (session?.user) {
     try {
-      await requireProjectAccess(fb.projectId, session.user.id)
+      requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id), { read: true })
       isTeamMember = true
     } catch {
       // If user doesn't have team access, check if project is public

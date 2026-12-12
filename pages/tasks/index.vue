@@ -1,5 +1,6 @@
 <template>
-  <PageContainer width="full" data-testid="tasks-page">
+  <!-- data-hydrated: end-to-end tests wait for it before clicking server-rendered controls. -->
+  <PageContainer width="full" data-testid="tasks-page" :data-hydrated="hydrated ? 'true' : 'false'">
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
@@ -21,62 +22,69 @@
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
-        <!-- Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. -->
-        <header class="flex items-center gap-2" data-testid="tasks-header">
-          <button
-            type="button"
-            class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
-            data-testid="tasks-view-title"
-            @click="showViews = true"
-          >
-            <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
-            <span
-              v-if="changedKeys.length"
-              class="h-2 w-2 shrink-0 rounded-full bg-primary"
-              title="Filters changed"
-              data-testid="tasks-view-changed-dot"
-            />
-            <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
-          </button>
-          <DropdownMenu v-if="singleProjectId">
-            <DropdownMenuTrigger as-child>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-8 w-8 shrink-0"
-                aria-label="Project menu"
-                data-testid="tasks-project-menu"
-              >
-                <Icon name="lucide:ellipsis" class="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-settings"
+        <!--
+          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with the
+          project menu) truncates down to an 8rem basis; below that (docked pane, more tools) the buttons wrap under it
+          instead of being cut off, and wrap among themselves if one line cannot hold them: New task and search stay
+          visible.
+        -->
+        <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
+          <div class="flex min-w-0 shrink grow basis-32 items-center gap-2">
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-1.5 rounded-md text-left sm:max-w-80 md:pointer-events-none"
+              data-testid="tasks-view-title"
+              @click="showViews = true"
+            >
+              <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+              <span
+                v-if="changedKeys.length"
+                class="h-2 w-2 shrink-0 rounded-full bg-primary"
+                title="Filters changed"
+                data-testid="tasks-view-changed-dot"
+              />
+              <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
+            </button>
+            <DropdownMenu v-if="singleProjectId">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8 shrink-0"
+                  aria-label="Project menu"
+                  data-testid="tasks-project-menu"
                 >
-                  <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
-                  Tasks settings
-                </NuxtLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-epics"
-                >
-                  <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
-                  Epics
-                </NuxtLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem v-if="planAvailable" data-testid="tasks-project-plan" @select="openPlan">
-                <Icon name="lucide:sparkles" class="mr-2 h-4 w-4" />
-                Plan with AI
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <div class="ml-auto flex shrink-0 items-center gap-1">
-            <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
+                  <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-settings"
+                  >
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    Tasks settings
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-epics"
+                  >
+                    <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
+                    Epics
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="planAvailable" data-testid="tasks-project-plan" @select="openPlan">
+                  <Icon name="lucide:sparkles" class="mr-2 h-4 w-4" />
+                  Plan with AI
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="tasks-toolbar">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
               <button
                 v-for="option in layouts"
                 :key="option.value"
@@ -164,7 +172,12 @@
             >
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
-            <Button class="ml-1 max-sm:hidden" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
+            <Button
+              class="ml-1 shrink-0 max-sm:hidden"
+              :disabled="!hydrated"
+              data-testid="tasks-new"
+              @click="showCreate = true"
+            >
               <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
               New task
             </Button>
@@ -756,6 +769,7 @@ import {
   TASK_PAGE_SIZE,
 } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { loadScopedList, resetScopedLists, scopedListData } from '~/lib/task-scoped-lists'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
@@ -789,6 +803,8 @@ import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/
 
 /** One empty list of proposed links, so the Map's layout is not recomputed on every render. */
 const NO_EDGES = Object.freeze([])
+/** The per-project choice lists of the filter chips (`lib/task-scoped-lists.ts`). */
+const SCOPED_LISTS = ['people', 'labels', 'epics', 'areas']
 const COUNTS_DEBOUNCE_MS = 800
 
 /**
@@ -820,28 +836,12 @@ export default {
       counts: {},
       countsTimer: null,
       countsRequest: 0,
-      // Bumped per load: an answer for other filters or another workspace is dropped.
-      peopleRequest: 0,
-      labelsRequest: 0,
-      epicsRequest: 0,
-      people: [],
-      peopleFor: null,
-      peopleLoading: false,
-      peopleError: '',
-      labels: [],
-      labelsFor: null,
-      labelsLoading: false,
-      labelsError: '',
-      epics: [],
-      epicsFor: null,
-      epicsLoading: false,
-      epicsError: '',
-      // Areas of the projects in view (Stage 12G): the Area chip and the order of Group by area.
-      areasRequest: 0,
-      areas: [],
-      areasFor: null,
-      areasLoading: false,
-      areasError: '',
+      // Choices of the filter chips for the projects in view (`lib/task-scoped-lists.ts`); areas (Stage 12G) also
+      // order Group by area.
+      ...scopedListData('people'),
+      ...scopedListData('labels'),
+      ...scopedListData('epics'),
+      ...scopedListData('areas'),
       // Bumped on realtime changes: the Map reads again.
       mapRefresh: 0,
       // Stage 12I: the ticked proposed links of the Plan suggestions panel, drawn on the epic map.
@@ -1474,15 +1474,7 @@ export default {
         if (this.loading) this.load()
         return
       }
-      this.peopleFor = null
-      this.labelsFor = null
-      this.epicsFor = null
-      this.areasFor = null
-      this.peopleRequest++
-      this.labelsRequest++
-      this.epicsRequest++
-      this.areasRequest++
-      this.peopleLoading = this.labelsLoading = this.epicsLoading = this.areasLoading = false
+      resetScopedLists(this, SCOPED_LISTS, { cancel: true })
       this.request++
       this.loading = true
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
@@ -1646,28 +1638,19 @@ export default {
       }
     },
 
-    async loadPeople() {
-      const key = this.state.project
-      const request = ++this.peopleRequest
-      if (this.peopleFor === key && !this.peopleError) {
-        // A lookup for another scope still running must not replace these.
-        this.peopleLoading = false
-        return
-      }
-      this.peopleLoading = true
-      this.peopleError = ''
-      try {
-        const response = await $fetch('/api/tasks/list', {
-          query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
-        })
-        if (request !== this.peopleRequest || this.left || this.state.project !== key) return
-        this.people = response?.data?.people || []
-        this.peopleFor = key
-      } catch (err) {
-        if (request === this.peopleRequest) this.peopleError = apiErrorMessage(err, 'Could not load people')
-      } finally {
-        if (request === this.peopleRequest) this.peopleLoading = false
-      }
+    loadPeople() {
+      const key = this.state.project || ''
+      return loadScopedList(this, 'people', {
+        key,
+        read: async () => {
+          const response = await $fetch('/api/tasks/list', {
+            query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
+          })
+          return response?.data?.people || []
+        },
+        current: () => !this.left && (this.state.project || '') === key,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load people'),
+      })
     },
 
     labelProjectIds() {
@@ -1675,53 +1658,30 @@ export default {
     },
 
     /** Labels of the projects in view (one request per project; labels match by name across them). */
-    async loadLabels() {
-      const ids = this.labelProjectIds()
-      const key = ids.join(',')
-      const request = ++this.labelsRequest
-      if (this.labelsFor === key && !this.labelsError) {
-        this.labelsLoading = false
-        return
-      }
-      this.labelsLoading = true
-      this.labelsError = ''
-      try {
-        const lists = await Promise.all(
-          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/labels`))
-        )
-        if (request !== this.labelsRequest || this.left || this.labelProjectIds().join(',') !== key) return
-        this.labels = lists.flatMap((response) => response?.data || [])
-        this.labelsFor = key
-      } catch (err) {
-        if (request === this.labelsRequest) this.labelsError = apiErrorMessage(err, 'Could not load labels')
-      } finally {
-        if (request === this.labelsRequest) this.labelsLoading = false
-      }
+    loadLabels() {
+      return this.loadProjectsList('labels', 'Could not load labels')
     },
 
     /** Areas of the projects in view, in lane order per project (one request per project, like labels). */
-    async loadAreas() {
+    loadAreas() {
+      return this.loadProjectsList('areas', 'Could not load areas')
+    },
+
+    /** A per-project list (`/api/tasks/projects/<id>/<name>`) of every project in view, as one list. */
+    loadProjectsList(name, message) {
       const ids = this.labelProjectIds()
       const key = ids.join(',')
-      const request = ++this.areasRequest
-      if (this.areasFor === key && !this.areasError) {
-        this.areasLoading = false
-        return
-      }
-      this.areasLoading = true
-      this.areasError = ''
-      try {
-        const lists = await Promise.all(
-          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/areas`))
-        )
-        if (request !== this.areasRequest || this.left || this.labelProjectIds().join(',') !== key) return
-        this.areas = lists.flatMap((response) => response?.data || [])
-        this.areasFor = key
-      } catch (err) {
-        if (request === this.areasRequest) this.areasError = apiErrorMessage(err, 'Could not load areas')
-      } finally {
-        if (request === this.areasRequest) this.areasLoading = false
-      }
+      return loadScopedList(this, name, {
+        key,
+        read: async () => {
+          const lists = await Promise.all(
+            ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/${name}`))
+          )
+          return lists.flatMap((response) => response?.data || [])
+        },
+        current: () => !this.left && this.labelProjectIds().join(',') === key,
+        errorMessage: (err) => apiErrorMessage(err, message),
+      })
     },
 
     /** The Map's epic (Stage 12G): in the URL so Back returns to the project map; never part of a view. */
@@ -1771,25 +1731,20 @@ export default {
       this.openCreate(this.singleProjectId)
     },
 
-    async loadEpics() {
+    loadEpics() {
       const id = this.singleProjectId
-      const request = ++this.epicsRequest
-      if (!id || (this.epicsFor === id && !this.epicsError)) {
+      if (!id) {
+        // Bumped so an answer for the project shown before is dropped.
+        this.epicsRequest++
         this.epicsLoading = false
         return
       }
-      this.epicsLoading = true
-      this.epicsError = ''
-      try {
-        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`)
-        if (request !== this.epicsRequest || this.left || this.singleProjectId !== id) return
-        this.epics = response?.data || []
-        this.epicsFor = id
-      } catch (err) {
-        if (request === this.epicsRequest) this.epicsError = apiErrorMessage(err, 'Could not load epics')
-      } finally {
-        if (request === this.epicsRequest) this.epicsLoading = false
-      }
+      return loadScopedList(this, 'epics', {
+        key: id,
+        read: async () => (await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`))?.data || [],
+        current: () => !this.left && this.singleProjectId === id,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load epics'),
+      })
     },
 
     // Quick actions (lib/task-actions-mixin.ts).

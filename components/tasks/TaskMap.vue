@@ -1,5 +1,5 @@
 <template>
-  <div class="grid rounded-lg border bg-card" data-testid="task-map">
+  <div ref="root" class="grid rounded-lg border bg-card" data-testid="task-map">
     <!-- No single project: pick one (a map is one project's goals and parts). -->
     <div v-if="!projectId" class="grid">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2.5 text-[13px]">
@@ -105,24 +105,33 @@
           :node-class-of="projectNodeClass"
           @open="openTile"
         >
-          <template #node="{ node }">
+          <template #node="{ node, titleLines }">
             <template v-if="node.item.kind === 'epic'">
-              <span class="line-clamp-1 font-semibold leading-tight">{{ node.item.epic.title }}</span>
-              <span class="h-1 overflow-hidden rounded-full bg-muted">
+              <span
+                class="shrink-0 break-words font-semibold leading-[15px]"
+                :class="clampClass(titleLines)"
+                :title="node.item.epic.title"
+                >{{ node.item.epic.title }}</span
+              >
+              <span class="h-1 shrink-0 overflow-hidden rounded-full bg-muted">
                 <span
                   class="block h-full bg-primary"
                   :style="{ width: `${percent(node.item.done, node.item.total)}%` }"
                 />
               </span>
-              <span class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span class="font-mono">{{ node.item.epic.key }}</span>
-                <span>{{ node.item.done }}/{{ node.item.total }}</span>
-                <span v-if="node.item.parentTitle" class="truncate">· in {{ node.item.parentTitle }}</span>
+              <span
+                class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11px] leading-[15px] text-muted-foreground"
+              >
+                <span class="shrink-0 font-mono">{{ node.item.epic.key }}</span>
+                <span class="shrink-0">{{ node.item.done }}/{{ node.item.total }}</span>
+                <span v-if="node.item.parentTitle" class="min-w-0 truncate">· in {{ node.item.parentTitle }}</span>
               </span>
             </template>
             <template v-else>
-              <span class="line-clamp-1 font-semibold leading-tight">No epic yet</span>
-              <span class="text-[11px] text-muted-foreground">{{ looseText(node.item.open) }}</span>
+              <span class="shrink-0 font-semibold leading-[15px]">No epic yet</span>
+              <span class="mt-auto whitespace-nowrap text-[11px] leading-[15px] text-muted-foreground">{{
+                looseText(node.item.open)
+              }}</span>
             </template>
           </template>
         </TaskMapCanvas>
@@ -160,11 +169,20 @@
           @open="(node) => $emit('open', node.item)"
           @link="link"
         >
-          <template #node="{ node }">
-            <span class="line-clamp-2 font-semibold leading-tight">{{ node.item.title }}</span>
-            <span class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span class="font-mono">{{ node.item.key }}</span>
-              <span>{{ node.item.external ? 'other epic' : stateLabels[stateOf(node.item)] }}</span>
+          <template #node="{ node, titleLines }">
+            <span
+              class="shrink-0 break-words font-semibold leading-[15px]"
+              :class="clampClass(titleLines)"
+              :title="node.item.title"
+              >{{ node.item.title }}</span
+            >
+            <span
+              class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11px] leading-[15px] text-muted-foreground"
+            >
+              <span class="shrink-0 font-mono">{{ node.item.key }}</span>
+              <span class="min-w-0 truncate">{{
+                node.item.external ? 'other epic' : stateLabels[stateOf(node.item)]
+              }}</span>
             </span>
           </template>
         </TaskMapCanvas>
@@ -191,10 +209,12 @@
               @pointerdown="startTrayDrag(task, $event)"
               @click="openTray(task)"
             >
-              <span class="line-clamp-2 font-semibold leading-tight">{{ task.title }}</span>
-              <span class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span class="font-mono">{{ task.key }}</span>
-                <span>{{ stateLabels[stateOf(task)] }}</span>
+              <span class="line-clamp-2 break-words font-semibold leading-[15px]" :title="task.title">{{
+                task.title
+              }}</span>
+              <span class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground">
+                <span class="shrink-0 font-mono">{{ task.key }}</span>
+                <span class="min-w-0 truncate">{{ stateLabels[stateOf(task)] }}</span>
               </span>
             </button>
           </div>
@@ -210,7 +230,18 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
-import { layoutEpicMap, layoutProjectMap, MAP_NODE_STATE_LABELS, mapNodeState, NO_AREA_LANE } from '~/lib/task-map'
+import {
+  layoutEpicMap,
+  layoutProjectMap,
+  MAP_COMPACT_GUTTER,
+  MAP_GUTTER,
+  MAP_NODE_STATE_LABELS,
+  mapNodeState,
+  NO_AREA_LANE,
+} from '~/lib/task-map'
+
+/** Below this width (px) the map uses the compact lane gutter. */
+const COMPACT_BELOW = 560
 
 const STATE_CLASSES = {
   done: 'border-task-closed/40 bg-muted/60',
@@ -260,9 +291,15 @@ export default {
       trayDrag: null,
       stateLabels: MAP_NODE_STATE_LABELS,
       legendStates: ['ready', 'progress', 'blocked', 'waiting', 'done'],
+      width: 0,
+      resizeObserver: null,
     }
   },
   computed: {
+    /** A narrow map (phones, a squeezed column) gives the lane names less room. */
+    gutter() {
+      return this.width && this.width < COMPACT_BELOW ? MAP_COMPACT_GUTTER : MAP_GUTTER
+    },
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}`
     },
@@ -273,7 +310,10 @@ export default {
       return this.epicData?.epic?.title || this.epicRef
     },
     projectLayout() {
-      return layoutProjectMap(this.projectData || { areas: [], epics: [], edges: [], loose: [] })
+      return layoutProjectMap({
+        ...(this.projectData || { areas: [], epics: [], edges: [], loose: [] }),
+        gutter: this.gutter,
+      })
     },
     projectEdges() {
       return (this.projectData?.edges || []).map((edge) => ({ from: edge.from, to: edge.to, kind: 'suggested' }))
@@ -281,7 +321,7 @@ export default {
     epicLayout() {
       const data = this.epicData || { areas: [], tasks: [], external: [], edges: [] }
       // Proposed links (12I) place their tasks too, so a suggestion between two tasks of the tray can be drawn.
-      return layoutEpicMap({ ...data, edges: [...data.edges, ...this.proposedEdges] })
+      return layoutEpicMap({ ...data, edges: [...data.edges, ...this.proposedEdges], gutter: this.gutter })
     },
     epicEdges() {
       const byId = new Map(this.epicLayout.nodes.map((node) => [node.id, node.item]))
@@ -325,10 +365,21 @@ export default {
   },
   mounted() {
     this.load()
+    this.width = this.$refs.root?.clientWidth || 0
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => (this.width = this.$refs.root?.clientWidth || 0))
+      this.resizeObserver.observe(this.$refs.root)
+    }
+  },
+  beforeUnmount() {
+    this.resizeObserver?.disconnect()
   },
   methods: {
     percent(done, total) {
       return total ? Math.round((100 * done) / total) : 0
+    },
+    clampClass(lines) {
+      return lines === 1 ? 'line-clamp-1' : 'line-clamp-2'
     },
     looseText(open) {
       return open === 1 ? '1 open task' : `${open} open tasks`

@@ -5,11 +5,21 @@
       description="Server keys let your own backend send data into this project. One key works for every tool that accepts it."
     >
       <SettingsRow
+        v-if="!modules.supportEnabled && !modules.newsletterEnabled"
+        icon="lucide:layout-grid"
+        label="No tool uses server keys yet"
+        description="Inbox website forms and Newsletter signups take server keys. Switch one on in Tools."
+        muted
+        data-testid="project-api-keys-no-tools"
+      />
+      <SettingsRow
+        v-if="modules.supportEnabled"
         icon="lucide:inbox"
         label="Inbox website forms"
         description="Submit a form from your site's backend into a conversation."
       />
       <SettingsRow
+        v-if="modules.newsletterEnabled"
         icon="lucide:mail"
         label="Newsletter signups"
         description="Add subscribers from your server, and mark them confirmed on lists that allow it."
@@ -93,11 +103,14 @@
     </SettingsSection>
 
     <p class="text-[13px] text-muted-foreground" data-testid="project-api-keys-app-keys-note">
-      Looking for app keys? Keys that post feedback from your desktop or mobile app belong to one product and are not
-      secret, so they live in
-      <NuxtLink to="/feedback/settings?tab=app-keys" class="underline hover:no-underline"
-        >Feedback settings → App keys</NuxtLink
-      >. Personal keys for agents and MCP are in
+      <template v-if="modules.feedbackEnabled">
+        Looking for app keys? Keys that post feedback from your desktop or mobile app belong to one product and are not
+        secret, so they live in
+        <NuxtLink to="/feedback/settings?tab=app-keys" class="underline hover:no-underline"
+          >Feedback settings → App keys</NuxtLink
+        >.
+      </template>
+      Personal keys for agents and MCP are in
       <NuxtLink to="/settings?tab=api-keys" class="underline hover:no-underline">your account settings</NuxtLink>.
     </p>
 
@@ -184,6 +197,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { resolveProjectModules } from '~/lib/modules'
 
 /**
  * Project settings → API keys: the project's server keys (`vfy_srv_`, `project_api_key.kind = 'server'`).
@@ -216,6 +230,9 @@ export default {
     }
   },
   computed: {
+    modules() {
+      return resolveProjectModules(this.project?.settings)
+    },
     projectSlug() {
       return this.project?.slug || ''
     },

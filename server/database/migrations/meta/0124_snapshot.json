@@ -1,6 +1,6 @@
 {
-  "id": "8e1a11d5-1ce3-4964-8adc-3ab9f8f94b91",
-  "prevId": "698d7132-b6f8-4477-88eb-187a0b6e4448",
+  "id": "644ca786-f162-4c56-b14b-d717db498028",
+  "prevId": "b88cca0c-96a7-4f92-b277-9bc0d3cc1219",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -15777,6 +15777,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "heartbeat_resumed_at": {
+          "name": "heartbeat_resumed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
         "claimed_until": {
           "name": "claimed_until",
           "type": "timestamp",
@@ -18838,164 +18844,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.task_plan_proposal": {
-      "name": "task_plan_proposal",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "summary": {
-          "name": "summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tasks_read": {
-          "name": "tasks_read",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "changes": {
-          "name": "changes",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_plan_proposal_project_status_idx": {
-          "name": "task_plan_proposal_project_status_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_plan_proposal_organization_id_organization_id_fk": {
-          "name": "task_plan_proposal_organization_id_organization_id_fk",
-          "tableFrom": "task_plan_proposal",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_plan_proposal_project_id_project_id_fk": {
-          "name": "task_plan_proposal_project_id_project_id_fk",
-          "tableFrom": "task_plan_proposal",
-          "tableTo": "project",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_plan_proposal_created_by_user_id_user_id_fk": {
-          "name": "task_plan_proposal_created_by_user_id_user_id_fk",
-          "tableFrom": "task_plan_proposal",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "task_plan_proposal_source_check": {
-          "name": "task_plan_proposal_source_check",
-          "value": "\"task_plan_proposal\".\"source\" in ('ai','agent')"
-        },
-        "task_plan_proposal_status_check": {
-          "name": "task_plan_proposal_status_check",
-          "value": "\"task_plan_proposal\".\"status\" in ('open','applied','dismissed')"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.task_project_settings": {

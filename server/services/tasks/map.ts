@@ -1,12 +1,15 @@
-import { aliasedTable, and, count, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { aliasedTable, and, asc, count, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { task, taskDependency } from '~/server/database/schema/tasks'
+import { user } from '~/server/database/schema/auth'
+import { task, taskAssignee, taskDependency } from '~/server/database/schema/tasks'
+import { userDisplayName } from '~/server/utils/user-display-name'
 import type { EffectiveArea } from '~/lib/task-areas'
 import type { TaskReadiness } from '~/lib/task-dependencies'
-import type { TaskStatus } from '~/lib/tasks'
+import { formatTaskKey, type TaskStatus } from '~/lib/tasks'
 import { areasOfTasks, listAreas, type TaskAreaDto } from './areas'
 import { listEpics, type EpicDto } from './epics'
-import { projectTaskDtos } from './tasks'
+import { dependencyInfoOfTasks } from './dependencies'
+import { spaceInfo } from './tasks'
 
 /**
  * Read models of the Map layout (Stage 12G). The server says what is there; the client lays it out
@@ -98,27 +101,69 @@ export async function projectMap(projectId: string): Promise<ProjectMapDto> {
   }
 }
 
-/** The epic map of `epic` (already read and access-checked by the route) for `viewerUserId`. */
+/**
+ * The epic map of `epic` (already read and access-checked by the route) for `viewerUserId`. A slim read: the map
+ * re-reads on every realtime change, so it selects only what a node shows and batches links, areas and assignees.
+ */
 export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: string): Promise<EpicMapDto> {
   const epicIds = [epic.id, ...epic.children.map((child) => child.id)]
-  const [areas, dtos] = await Promise.all([
+  const [areas, settings, rows] = await Promise.all([
     listAreas(projectId),
-    projectTaskDtos(projectId, inArray(task.epicId, epicIds), viewerUserId, EPIC_MAP_TASK_LIMIT + 1),
+    spaceInfo({ kind: 'project', projectId }),
+    db
+      .select({
+        id: task.id,
+        number: task.number,
+        title: task.title,
+        status: task.status,
+        projectId: task.projectId,
+        ownerUserId: task.ownerUserId,
+        epicId: task.epicId,
+        areaId: task.areaId,
+      })
+      .from(task)
+      .where(and(eq(task.projectId, projectId), isNull(task.deletedAt), inArray(task.epicId, epicIds)))
+      .orderBy(asc(task.number))
+      .limit(EPIC_MAP_TASK_LIMIT + 1),
   ])
-  const truncated = dtos.length > EPIC_MAP_TASK_LIMIT
-  const shown = dtos.slice(0, EPIC_MAP_TASK_LIMIT)
+  if (!settings) return { epic, areas, tasks: [], external: [], edges: [], truncated: false }
+  const truncated = rows.length > EPIC_MAP_TASK_LIMIT
+  const shown = rows.slice(0, EPIC_MAP_TASK_LIMIT)
   const inside = new Set(shown.map((item) => item.id))
+  const ids = [...inside]
+  const [links, areaOfShown, assigneeRows] = await Promise.all([
+    dependencyInfoOfTasks(shown, viewerUserId),
+    areasOfTasks(shown),
+    ids.length
+      ? db
+          .select({ taskId: taskAssignee.taskId, id: user.id, name: userDisplayName, image: user.image })
+          .from(taskAssignee)
+          .innerJoin(user, eq(user.id, taskAssignee.userId))
+          // Only while the task is still in this project: one that moved meanwhile shows no assignees of its new one.
+          .innerJoin(task, eq(task.id, taskAssignee.taskId))
+          .where(and(inArray(taskAssignee.taskId, ids), eq(task.projectId, projectId)))
+          .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
+      : Promise.resolve([]),
+  ])
+  const assigneesOf = new Map<string, MapNode['assignees']>()
+  for (const { taskId, ...person } of assigneeRows) {
+    const list = assigneesOf.get(taskId) ?? []
+    list.push(person)
+    assigneesOf.set(taskId, list)
+  }
 
   const edges = new Map<string, { from: string; to: string }>()
   const outside = new Map<string, MapNode>()
   const addEdge = (from: string, to: string) => edges.set(`${from}>${to}`, { from, to })
   for (const item of shown) {
+    // One entry per row passed in.
+    const info = links.get(item.id)!
     // `needs` / `unlocks` hold only tasks the viewer can open (12A), so external nodes never leak other projects.
-    for (const ref of item.needs) {
+    for (const ref of info.needs) {
       addEdge(ref.id, item.id)
       if (!inside.has(ref.id)) outside.set(ref.id, { ...ref, epicId: null, area: null, assignees: [] })
     }
-    for (const ref of item.unlocks) {
+    for (const ref of info.unlocks) {
       addEdge(item.id, ref.id)
       if (!inside.has(ref.id)) outside.set(ref.id, { ...ref, epicId: null, area: null, assignees: [] })
     }
@@ -126,12 +171,12 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
   // External nodes' epic and area, in one read (a few queries for their areas). A task of this epic cut off by the
   // limit is not external: it is left out, with its links.
   if (outside.size) {
-    const rows = await db
+    const externalRows = await db
       .select({ id: task.id, projectId: task.projectId, areaId: task.areaId, epicId: task.epicId })
       .from(task)
       .where(inArray(task.id, [...outside.keys()]))
-    const areaOf = await areasOfTasks(rows)
-    for (const row of rows) {
+    const areaOf = await areasOfTasks(externalRows)
+    for (const row of externalRows) {
       if (row.epicId && epicIds.includes(row.epicId)) {
         outside.delete(row.id)
         continue
@@ -146,14 +191,14 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
     areas,
     tasks: shown.map((item) => ({
       id: item.id,
-      key: item.key,
+      key: formatTaskKey(settings.key, item.number),
       title: item.title,
-      status: item.status,
-      readiness: item.readiness,
+      status: item.status as TaskStatus,
+      readiness: links.get(item.id)!.readiness,
       projectId: item.projectId,
       epicId: item.epicId,
-      area: item.area,
-      assignees: item.assignees,
+      area: areaOfShown.get(item.id) ?? null,
+      assignees: assigneesOf.get(item.id) ?? [],
     })),
     external: [...outside.values()],
     // A link to a task cut off by the limit has no node to point at.
