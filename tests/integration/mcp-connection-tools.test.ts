@@ -202,6 +202,29 @@ describe('OAuth connection tools (real Postgres)', () => {
       expect(personal.body.key).toMatch(/^ME-\d+$/)
     })
 
+    it('reads and changes a checklist through get_task and update_task', async () => {
+      const created = await call(full, 'create_task', { project: f.proj.id, title: 'Checklist from the dot' })
+      const key = created.body.key
+      const added = await call(full, 'update_task', { key, checklist: { add: ['Write tests', 'Open PR'] } })
+      expect(added.body.checklist.map((item: { text: string }) => item.text)).toEqual(['Write tests', 'Open PR'])
+      const ticked = await call(full, 'update_task', {
+        key,
+        checklist: { check: ['write tests'], remove: ['Open PR'] },
+      })
+      expect(ticked.body.checklist).toEqual([{ id: expect.any(String), text: 'Write tests', done: true }])
+      const got = await call(full, 'get_task', { key })
+      expect(got.body.checklist).toEqual([{ id: expect.any(String), text: 'Write tests', done: true }])
+      // An unknown item changes nothing, not even the other fields of the call.
+      await expectToolError(
+        full,
+        'update_task',
+        { key, status: 'done', checklist: { check: ['No such item'] } },
+        'CHECKLIST_ITEM_NOT_FOUND'
+      )
+      expect((await call(full, 'get_task', { key })).body.status).toBe('backlog')
+      await expectToolError(readOnly, 'update_task', { key, checklist: { add: ['x'] } }, 'INSUFFICIENT_SCOPE')
+    })
+
     it('a write without tasks:write fails, and so do tasks outside the grant', async () => {
       const result = await expectToolError(
         readOnly,

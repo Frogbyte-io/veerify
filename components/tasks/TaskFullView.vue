@@ -77,6 +77,12 @@
           @keydown.enter.prevent="$event.target.blur()"
           @blur="saveTitle"
         />
+        <TaskChecklist
+          :api="taskApi"
+          :github-linked="Boolean(task.github)"
+          :remote-summary="task.checklist"
+          @changed="onChecklistChanged"
+        />
         <div class="space-y-1" @focusin="onDescriptionFocusIn" @focusout="onDescriptionFocusOut">
           <div class="flex items-center justify-between gap-2">
             <Label for="task-description">Description</Label>
@@ -174,9 +180,17 @@
           :task-status="task.status"
           @changed="refreshActivity"
         />
-        <TaskLinks ref="links" :api="taskApi" />
+        <TaskLinks ref="links" :api="taskApi" @changed="$refs.agent?.refresh()" />
         <!-- Stage 12A: what a Waiting task waits on (what it needs / unlocks is in the sidebar). -->
         <TaskWaitingBox v-if="task.status === 'waiting'" :task="task" :disabled="busy" @save="save" />
+        <TaskAgentSection
+          ref="agent"
+          :key="taskApi"
+          :api="taskApi"
+          :task-key="task.key"
+          :version="task.updatedAt"
+          @handed="refreshActivity"
+        />
         <TaskComments
           ref="comments"
           :api="taskApi"
@@ -1049,6 +1063,7 @@ export default {
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
+      this.$refs.agent?.refresh()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
@@ -1098,6 +1113,10 @@ export default {
       }
     },
 
+    onChecklistChanged(summary) {
+      this.task = { ...this.task, checklist: summary }
+      this.refreshActivity()
+    },
     refreshActivity() {
       this.$refs.activity?.load()
       // An assignment or a mention may have made someone (the viewer too) follow the task.
