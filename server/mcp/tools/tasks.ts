@@ -58,13 +58,19 @@ export const taskTools: VeerifyTool[] = [
       "Sorts a project's new tasks (open, created in the last 14 days, no priority or nobody assigned; newest 100) like Sort in rounds on the board: priority, when to start (now / next / later / wontdo) and who (a person, or up_for_grabs).",
       'Without `decisions` and `suggest` it only lists the tasks and the people to choose from.',
       '`suggest: true` fills every field you did not decide with the suggestion (workspace AI key, rules without one), each with a reason.',
-      'Returns the changes it would make. Nothing is written unless `apply: true`: then the same changes go out as one bulk update and the per-task results come back. Show the user the changes before applying.',
+      'Returns the changes it would make and the full `decisions` behind them. Nothing is written unless `apply: true`: then the changes go out as one bulk update and the per-task results come back.',
+      'Show the user the changes first, then apply exactly those by calling again with the returned `decisions` and `apply: true` (`suggest` cannot be combined with `apply`, since suggestions may differ the second time).',
     ].join(' '),
     inputSchema: {
       project: z.string().trim().min(1).optional().describe('Project id or slug; defaults to the active project'),
       decisions: z.array(decisionSchema).max(SORT_MAX_TASKS).optional(),
       suggest: z.boolean().optional().describe('Fill undecided fields with suggestions'),
       apply: z.boolean().optional().describe('Write the changes (default false: propose only)'),
+    },
+    refine: {
+      check: (input) => !(input.suggest && input.apply),
+      message:
+        'Propose with `suggest` first, then apply the returned `decisions` with `apply: true` (without `suggest`)',
     },
     annotations: { destructiveHint: false },
     handler: async (ctx, input) => {
@@ -135,6 +141,16 @@ export const taskTools: VeerifyTool[] = [
       }
 
       const changes = sortChanges(session, tasks, people)
+      // Everything decided, by the agent or by Suggest: sent back as is, it applies exactly these changes.
+      const decided = session.decisions
+      const allDecisions = tasks
+        .filter((t) => decided.priority[t.id] || decided.start[t.id] || decided.who[t.id])
+        .map((t) => ({
+          task: t.key,
+          ...(decided.priority[t.id] ? { priority: decided.priority[t.id] } : {}),
+          ...(decided.start[t.id] ? { start: decided.start[t.id] } : {}),
+          ...(decided.who[t.id] ? { assignee: decided.who[t.id] } : {}),
+        }))
       const proposal = {
         projectId,
         total: data.total,
@@ -149,6 +165,7 @@ export const taskTools: VeerifyTool[] = [
         })),
         people,
         ...(source ? { suggestionSource: source } : {}),
+        decisions: allDecisions,
         changes: changes.map((change) => ({
           taskId: change.taskId,
           key: change.key,

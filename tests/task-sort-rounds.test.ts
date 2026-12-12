@@ -4,7 +4,6 @@ import {
   columnForKey,
   createSortSession,
   goToRound,
-  isSortCandidate,
   placeCard,
   placeCards,
   PRIORITY_COLUMNS,
@@ -219,17 +218,6 @@ describe('sortChanges', () => {
   })
 })
 
-describe('isSortCandidate', () => {
-  const now = new Date('2026-12-12T12:00:00Z')
-  it('takes open tasks of the last 14 days without priority or assignee', () => {
-    expect(isSortCandidate(task('1'), now)).toBe(true)
-    expect(isSortCandidate(task('1', { priority: 'high' }), now)).toBe(true)
-    expect(isSortCandidate(task('1', { priority: 'high', assignees: [{ id: 'u', name: 'A' }] }), now)).toBe(false)
-    expect(isSortCandidate(task('1', { status: 'done' }), now)).toBe(false)
-    expect(isSortCandidate(task('1', { createdAt: '2026-11-20T00:00:00Z' }), now)).toBe(false)
-  })
-})
-
 describe('ruleSuggestion', () => {
   const today = '2026-12-12'
   it('suggests a priority from words, type and due date', () => {
@@ -245,6 +233,15 @@ describe('ruleSuggestion', () => {
     expect(ruleSuggestion('priority', task('1', { dueDate: '2027-01-05' }), { today }).column).toBe('medium')
     expect(ruleSuggestion('priority', task('1', { type: 'story' }), { today }).column).toBe('medium')
     expect(ruleSuggestion('priority', task('1'), { today }).column).toBe('low')
+    expect(ruleSuggestion('priority', task('1', { dueDate: '2026-11-01' }), { today })).toEqual({
+      column: 'high',
+      reason: 'Overdue',
+    })
+    // A priority set already is kept.
+    expect(ruleSuggestion('priority', task('1', { priority: 'urgent', type: 'bug' }), { today })).toEqual({
+      column: 'urgent',
+      reason: 'Already set',
+    })
   })
 
   it('suggests a start from the chosen priority', () => {
@@ -252,6 +249,14 @@ describe('ruleSuggestion', () => {
     expect(ruleSuggestion('start', task('1'), { today, priority: 'medium' }).column).toBe('next')
     expect(ruleSuggestion('start', task('1'), { today, priority: 'low' }).column).toBe('later')
     expect(ruleSuggestion('start', task('1'), { today }).column).toBe('next')
+  })
+
+  it('keeps the person already assigned', () => {
+    const assigned = task('1', { assignees: [{ id: 'u-anna', name: 'Anna Berg' }] })
+    expect(ruleSuggestion('who', assigned, { today, people: PEOPLE })).toEqual({
+      column: 'u-anna',
+      reason: 'Already assigned',
+    })
   })
 
   it('suggests who worked on the epic, then the type, else up for grabs', () => {

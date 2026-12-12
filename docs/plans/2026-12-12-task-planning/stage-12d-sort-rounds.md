@@ -20,7 +20,7 @@ Nothing is saved until the review list is applied, as one `POST /api/tasks/bulk`
   - `GET /api/tasks/projects/[projectId]/sort` — `{ total, tasks, people }` (`?count=1`: `{ total }` only, for the
     banner and the header button). Tasks access (project member, Tasks on).
   - `POST /api/tasks/sort-suggestions` — `{ projectId, round, tasks: [{ id, priority?, start? }] }` →
-    `{ suggestions: [{ taskId, column, reason }], source: 'ai' | 'rules' }`. Tasks access to the project; 10 per minute
+    `{ suggestions: [{ taskId, column, reason }], source: 'ai' | 'rules' }`. Tasks access to the project; 20 per minute
     per user; workspace AI key through `callOrgLlm` (like `title-suggestion`), 12 s deadline, rules for anything the
     model leaves out or gets wrong. Descriptions are sent to the provider, never logged or stored.
   - Apply goes through the existing `POST /api/tasks/bulk` (no new write path).
@@ -130,3 +130,10 @@ were applied and how many failed (failed ones stay listed with their error and c
    back for 14 days, so a task also counts as new only while nobody has changed its status, priority or assignees
    (`task_activity`): no new column, and tasks triaged by hand drop out too.
 10. **Escape closes without asking**, as the mock does; nothing was saved, and the board shows the same banner again.
+11. **Suggest keeps what a task has.** A priority set already and a person already assigned are suggested as they
+    are ("Already set", "Already assigned") and not sent to the model, so Accept never downgrades or unassigns.
+12. **A sort that changes nothing for a task leaves it new.** (None, no move, Up for grabs on an unassigned task
+    writes nothing.) It shows up again next time; that is the honest state, since nobody decided anything for it.
+13. **`sort_tasks` never applies fresh suggestions.** It returns the full `decisions` behind a proposal; applying
+    means sending those back with `apply: true`, and `suggest` with `apply` is refused, so what is written is what
+    the user saw.

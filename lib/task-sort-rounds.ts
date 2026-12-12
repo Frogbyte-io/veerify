@@ -111,10 +111,6 @@ export function columnForKey(columns: SortColumn[], key: string): SortColumn | n
   return columns.find((column) => column.key === upper) ?? null
 }
 
-export function columnLabel(round: SortRound, id: string, people: SortPerson[] = []): string {
-  return roundColumns(round, people).find((column) => column.id === id)?.label ?? id
-}
-
 export type SortDecisions = {
   priority: Record<string, TaskPriority>
   start: Record<string, SortStart>
@@ -338,16 +334,6 @@ export function sortBulkBody(projectId: string, changes: SortChange[]) {
   }
 }
 
-/** Whether a task counts as new for sorting: open, created in the window, no priority or nobody assigned. */
-export function isSortCandidate(
-  task: Pick<SortTask, 'status' | 'priority' | 'assignees' | 'createdAt'>,
-  now: Date = new Date()
-): boolean {
-  if (task.status === 'done') return false
-  if (Date.parse(task.createdAt) < now.getTime() - SORT_WINDOW_DAYS * 86_400_000) return false
-  return task.priority === 'none' || task.assignees.length === 0
-}
-
 export type SortSuggestion = { taskId: string; column: string; reason: string }
 
 /** Who did similar work: the most assigned person per epic and per task type in the project lately. */
@@ -380,11 +366,14 @@ export function ruleSuggestion(
   }
 ): { column: string; reason: string } {
   if (round === 'priority') {
+    // A priority set already is kept: Accept never overwrites it.
+    if (task.priority !== 'none') return { column: task.priority, reason: 'Already set' }
     const text = `${task.title}\n${task.description ?? ''}`
     if (URGENT_WORDS.test(text)) return { column: 'urgent', reason: 'Security or data at risk' }
     if (task.type === 'bug' || HIGH_WORDS.test(text)) return { column: 'high', reason: 'Users run into it' }
     if (task.dueDate) {
       const days = daysUntil(task.dueDate, context.today)
+      if (days < 0) return { column: 'high', reason: 'Overdue' }
       if (days <= 7) return { column: 'high', reason: 'Due soon' }
       if (days <= 30) return { column: 'medium', reason: 'Due this month' }
     }
@@ -401,6 +390,9 @@ export function ruleSuggestion(
     return { column: 'next', reason: 'No priority chosen' }
   }
   const known = new Set((context.people ?? []).map((person) => person.userId))
+  // Someone on it already stays on it: Accept never unassigns.
+  const current = task.assignees.find((a) => known.has(a.id))
+  if (current) return { column: current.id, reason: 'Already assigned' }
   const owners = context.owners
   const epicOwner = task.epic && owners?.byEpic[task.epic.id]
   if (epicOwner && known.has(epicOwner)) return { column: epicOwner, reason: `Works on ${task.epic!.title}` }

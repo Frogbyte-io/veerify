@@ -293,7 +293,8 @@ last 14 days that have no priority or nobody assigned and that nobody has triage
    `userId` from `people`, or `up_for_grabs` to clear the assignees). `suggest: true` fills what you left out with the
    board's Suggest (workspace AI key, rules without one), each with `reasons`. It returns `changes`: only what would
    really change, in words and as the patch.
-3. Show the user the changes. Then call it once more with the same arguments and `apply: true`: the changes go out
+3. Show the user the changes. Then call it once more with the returned `decisions` and `apply: true` (not with
+   `suggest`, whose answers may differ the second time): the changes go out
    as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back.
 
 The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`

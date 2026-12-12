@@ -1525,8 +1525,8 @@ export default {
     onSortApplied({ succeeded, failed }) {
       if (succeeded) toast.success(succeeded === 1 ? 'Applied 1 change' : `Applied ${succeeded} changes`)
       if (!failed) this.sortOpen = false
+      // The refresh re-reads the counts, the Sort count included.
       this.refresh()
-      this.loadSortCount()
     },
 
     /** Sidebar counts: built-in views, saved views and projects. Extra: failures keep the last ones. */

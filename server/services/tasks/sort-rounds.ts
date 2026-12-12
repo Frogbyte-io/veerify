@@ -71,6 +71,23 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
     .from(task)
     .leftJoin(epic, eq(epic.id, task.epicId))
     .where(and(eq(task.projectId, projectId), inArray(task.id, ids), isNull(task.deletedAt)))
+  const assigned = rows.length
+    ? await db
+        .select({ taskId: taskAssignee.taskId, userId: taskAssignee.userId })
+        .from(taskAssignee)
+        .where(
+          inArray(
+            taskAssignee.taskId,
+            rows.map((row) => row.id)
+          )
+        )
+    : []
+  const assigneesOf = new Map<string, { id: string; name: string }[]>()
+  for (const row of assigned) {
+    const list = assigneesOf.get(row.taskId) ?? []
+    list.push({ id: row.userId, name: '' })
+    assigneesOf.set(row.taskId, list)
+  }
   const order = new Map(ids.map((id, index) => [id, index]))
   return rows
     .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
@@ -83,7 +100,7 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
       status: row.status as TaskStatus,
       priority: row.priority as TaskPriority,
       dueDate: row.dueDate,
-      assignees: [],
+      assignees: assigneesOf.get(row.id) ?? [],
       epic: row.epicId && row.epicTitle ? { id: row.epicId, title: row.epicTitle } : null,
       createdAt: row.createdAt.toISOString(),
     }))
@@ -200,9 +217,16 @@ export async function suggestSortRound(
     }),
   })
   if (!tasks.length) return { suggestions: [], source: 'rules' }
+  // A priority set already, or someone already on the task, is kept as it is (the rules say so); only the rest
+  // goes to the model, so Accept never overwrites a value the task has.
+  const peopleIds = new Set(context.people.map((person) => person.userId))
+  const kept = (t: SortTask) =>
+    (round === 'priority' && t.priority !== 'none') || (round === 'who' && t.assignees.some((a) => peopleIds.has(a.id)))
+  const open = tasks.filter((t) => !kept(t))
+  if (!open.length) return { suggestions: tasks.map(rules), source: 'rules' }
 
   // Short refs (T1, T2…) instead of ids: fewer tokens, and nothing the model can confuse with a real id.
-  const refs = tasks.map((t, index) => ({ ref: `T${index + 1}`, task: t }))
+  const refs = open.map((t, index) => ({ ref: `T${index + 1}`, task: t }))
   const input = JSON.stringify({
     round,
     choices: columns,

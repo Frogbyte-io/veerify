@@ -80,7 +80,7 @@
             {{ isLastRound ? 'Review changes' : 'Next round' }}
           </Button>
         </template>
-        <Button variant="ghost" size="sm" data-testid="task-sort-close" @click="$emit('close')">
+        <Button variant="ghost" size="sm" :disabled="applying" data-testid="task-sort-close" @click="$emit('close')">
           {{ closeLabel }}
         </Button>
       </div>
@@ -634,7 +634,8 @@ export default {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        this.$emit('close')
+        // Applying: the result still has to reach the page.
+        if (!this.applying) this.$emit('close')
         return
       }
       if (event.key === 'Tab' || event.metaKey || event.ctrlKey || event.altKey) return

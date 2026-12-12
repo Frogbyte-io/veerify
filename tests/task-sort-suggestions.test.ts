@@ -86,4 +86,17 @@ describe('suggestSortRound', () => {
     const result = await suggestSortRound('o1', 'who', [task('a')], context, { call: call as never })
     expect(result.suggestions).toEqual([{ taskId: 'a', column: 'u-alex', reason: 'Did the last ones' }])
   })
+
+  it('keeps a priority set already and does not ask the model about it', async () => {
+    const call = vi.fn(async () => ({ data: { suggestions: [{ ref: 'T1', column: 'low', reason: 'Small' }] } }))
+    const result = await suggestSortRound('o1', 'priority', [task('a', { priority: 'urgent' }), task('b')], context, {
+      call: call as never,
+    })
+    expect(result.suggestions).toEqual([
+      { taskId: 'a', column: 'urgent', reason: 'Already set' },
+      { taskId: 'b', column: 'low', reason: 'Small' },
+    ])
+    const [, request] = call.mock.calls[0] as unknown as [string, { input: string }]
+    expect(JSON.parse(request.input).tasks).toHaveLength(1)
+  })
 })

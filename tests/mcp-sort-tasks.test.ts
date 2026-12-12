@@ -69,6 +69,8 @@ async function call(args: Record<string, unknown>) {
     isError?: boolean
     content: { text: string }[]
   }
+  // Input validation errors are plain text, not JSON.
+  if (result.isError && !result.content[0]!.text.startsWith('{')) return { isError: true, json: null }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- assertions index freely into tool JSON
   return { isError: result.isError === true, json: JSON.parse(result.content[0]!.text) as any }
 }
@@ -125,6 +127,13 @@ describe('sort_tasks', () => {
     ])
     expect(json.suggestionSource).toBe('rules')
     expect(json.changes[0]).toMatchObject({ key: 'ACME-1', reasons: { priority: 'Rule', start: 'Rule', who: 'Rule' } })
+  })
+
+  it('returns the decisions to apply exactly, and refuses suggest with apply', async () => {
+    const { json } = await call({ suggest: true })
+    expect(json.decisions).toContainEqual({ task: 'ACME-1', priority: 'high', start: 'now', assignee: 'up_for_grabs' })
+    expect((await call({ suggest: true, apply: true })).isError).toBe(true)
+    expect(paths()).not.toContain('POST /api/tasks/bulk')
   })
 
   it('refuses unknown tasks and people', async () => {
