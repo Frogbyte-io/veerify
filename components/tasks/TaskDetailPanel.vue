@@ -142,6 +142,9 @@
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem v-if="task && !loading" data-testid="task-detail-save-library" @select="saveToLibrary">
+                <Icon name="lucide:library" class="mr-2 h-4 w-4" />Save to library
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -693,6 +696,24 @@ export default {
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
+    },
+    /** ⋯ → Save to library (Stage 12F): a blueprint made from this task, in the workspace's task library. */
+    async saveToLibrary() {
+      const api = this.taskApi
+      const project = this.isPersonal ? '' : this.space
+      try {
+        await $fetch(`${api}/save-to-library`, { method: 'POST', body: {} })
+        toast.success('Saved to the task library with its checklist and links', {
+          action: project
+            ? {
+                label: 'Edit',
+                onClick: () => navigateTo({ path: '/tasks/settings', query: { project, tab: 'library' } }),
+              }
+            : undefined,
+        })
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not save the task to the library'))
+      }
     },
     async copyLink() {
       try {
