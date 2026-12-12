@@ -183,9 +183,10 @@ export function roundProgress(session: SortSession, round: SortRound) {
 }
 
 function withDecision(decisions: SortDecisions, round: SortRound, taskId: string, value: string | undefined) {
-  const next = { ...(decisions[round] as Record<string, string>) }
-  if (value === undefined) delete next[taskId]
-  else next[taskId] = value
+  const next = Object.fromEntries(
+    Object.entries(decisions[round] as Record<string, string>).filter(([id]) => id !== taskId)
+  )
+  if (value !== undefined) next[taskId] = value
   return { ...decisions, [round]: next } as SortDecisions
 }
 
