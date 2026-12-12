@@ -154,13 +154,16 @@ export default {
       stale: false,
       editingId: null,
       editText: '',
-      pending: 0,
-      /** The writes in flight, run one after another. */
-      queue: Promise.resolve(),
+      /** Writes not finished yet, per task API path (a task switched away from keeps its own). */
+      pendingByApi: {},
       maxText: TASK_CHECKLIST_TEXT_MAX,
     }
   },
   computed: {
+    /** Writes of the task shown that are still on their way. */
+    pending() {
+      return this.pendingByApi[this.api] || 0
+    },
     summary() {
       return summarizeChecklist(this.items)
     },
@@ -190,6 +193,13 @@ export default {
       this.load()
     },
   },
+  created() {
+    /**
+     * One write queue per task (API path): writes of one task run one after another, and switching to another task
+     * does not make its writes wait for the previous task's.
+     */
+    this.queues = new Map()
+  },
   mounted() {
     this.load()
   },
@@ -211,12 +221,12 @@ export default {
       this.$emit('changed', { ...this.summary })
     },
     /**
-     * Runs a write after the ones before it (so quick ticks, moves and renames reach the server in the order they
-     * were made); on failure says so and reads the checklist again, which undoes the optimistic change.
+     * Runs a write after the earlier ones of the same task (so quick ticks, moves and renames reach the server in the
+     * order they were made); on failure says so and reads the checklist again, which undoes the optimistic change.
      */
     write(run, failure) {
-      this.pending++
       const api = this.api
+      this.pendingByApi[api] = (this.pendingByApi[api] || 0) + 1
       const step = async () => {
         try {
           // A request that never answers must not hold up every later change.
@@ -228,16 +238,23 @@ export default {
           if (api === this.api) this.stale = true
           return false
         } finally {
-          this.pending--
+          const left = this.pendingByApi[api] - 1
+          if (left) this.pendingByApi[api] = left
+          else this.pendingByApi = Object.fromEntries(Object.entries(this.pendingByApi).filter(([key]) => key !== api))
           // Read again once the queue is empty, so writes still waiting keep their optimistic changes until then.
-          if (!this.pending && this.stale && api === this.api) {
+          if (!left && this.stale && api === this.api) {
             this.stale = false
             this.load()
           }
         }
       }
-      const result = this.queue.then(step)
-      this.queue = result.then(() => undefined)
+      const result = (this.queues.get(api) ?? Promise.resolve()).then(step)
+      const tail = result.then(() => undefined)
+      this.queues.set(api, tail)
+      // Forget an empty queue, so a panel open for a long time does not keep one per task it showed.
+      tail.then(() => {
+        if (this.queues.get(api) === tail) this.queues.delete(api)
+      })
       return result
     },
     async toggle(item, done) {
