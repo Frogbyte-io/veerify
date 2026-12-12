@@ -20080,6 +20080,144 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-handoff": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Hand a task to the workspace agent",
+      "description": "Sends the task to the workspace's agent webhook (Workspace settings → Integrations), signed like every agent handoff. The payload's `prompt` is the task's agent prompt (see getTaskAgentPrompt), or `prompt` from the body when given (an edited copy, for this handoff only; nothing is stored). The agent reports back by commenting on the task. Refused for personal tasks, done tasks and without an active webhook; one handoff per task every 5 minutes and 30 per person per hour. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "handOffTaskToAgent",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id (personal tasks are never handed off)"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "maxLength": 20000,
+                  "description": "An edited prompt to send instead of the built one"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A note added to the built prompt (ignored with prompt)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Handed off: handedOff, task (key), agent (webhook name), deliveryId"
+        },
+        "400": {
+          "description": "Validation failed, or a personal task (PERSONAL_TASK)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        },
+        "409": {
+          "description": "NO_WEBHOOK, TASK_DONE, TOO_SOON or WEBHOOK_CHANGED"
+        },
+        "429": {
+          "description": "RATE_LIMITED: 30 handoffs per person per hour"
+        },
+        "502": {
+          "description": "DELIVERY_FAILED: the webhook did not accept the task"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-prompt": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a task's agent prompt",
+      "description": "The prompt an agent gets for this task (the same text the agent handoff sends: task, project, epic, labels, description, links and how to report back), whether the task can be handed to the workspace's agent now and, if not, why (`personal`, `done`, `blocked`, `area`, `no_webhook`), and the last handoff. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task only (never handed off). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskAgentPrompt",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`prompt`; `handoff` { available, reason (personal | done | blocked | area | no_webhook | null), message, agentName, setupUrl }; `lastHandoff` { at, byUserId, byName, agent } or null\n"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/comments": {
     "get": {
       "tags": [

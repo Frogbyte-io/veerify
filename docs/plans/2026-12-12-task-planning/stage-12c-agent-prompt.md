@@ -65,7 +65,7 @@ accepts an edited prompt. A REST handoff route lets the panel (and personal API 
 - `buildHandoffPayload` uses `buildAgentPrompt`; `handOffTask` loads the context in its send transaction, takes
   `prompt` (override) and refuses done tasks.
 - `GET /api/tasks/projects/[projectId]/[taskRef]/agent-prompt` (personal space too): `{ prompt, handoff: { available,
-  reason, message, agentName, setupUrl }, lastHandoff }`.
+reason, message, agentName, setupUrl }, lastHandoff }`.
 - `POST /api/tasks/projects/[projectId]/[taskRef]/agent-handoff` `{ prompt?, note? }`: 409 for each refusal code,
   publishes the tasks change.
 - OpenAPI docs on both; `corepack yarn openapi:check`.

@@ -142,6 +142,13 @@
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="task && !loading"
+                data-testid="task-detail-copy-agent-prompt"
+                @select="copyAgentPrompt"
+              >
+                <Icon name="lucide:bot" class="mr-2 h-4 w-4" />Copy agent prompt
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -248,6 +255,26 @@
             />
             <p v-else class="text-sm text-muted-foreground">No description.</p>
           </section>
+
+          <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
+          <TaskAgentSection
+            v-if="shows('agent')"
+            ref="agent"
+            :key="taskApi"
+            :api="taskApi"
+            :task-key="task.key"
+            :version="task.updatedAt"
+            :class="dimmed('agent')"
+          >
+            <template v-if="customize" #switch>
+              <TaskPanePartSwitch
+                part="agent"
+                label="Agent"
+                :on="!off.includes('agent')"
+                @toggle="$emit('toggle-part', $event)"
+              />
+            </template>
+          </TaskAgentSection>
 
           <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('comments')">
             <TaskPanePartSwitch
@@ -671,6 +698,20 @@ export default {
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
+    },
+    /** ⋯ → Copy agent prompt: through the Agent section, or read here when it is switched off. */
+    async copyAgentPrompt() {
+      if (this.$refs.agent) {
+        await this.$refs.agent.copyPrompt()
+        return
+      }
+      try {
+        const response = await $fetch(`${this.taskApi}/agent-prompt`)
+        await navigator.clipboard.writeText(response.data.prompt)
+        toast.success('Prompt copied')
+      } catch {
+        toast.error('Could not copy the agent prompt. Show the Agent section (Choose fields…) to copy it from there.')
+      }
     },
     async copyLink() {
       try {

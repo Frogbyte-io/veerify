@@ -167,6 +167,13 @@
           @changed="refreshActivity"
         />
         <TaskLinks ref="links" :api="taskApi" />
+        <TaskAgentSection
+          :key="taskApi"
+          :api="taskApi"
+          :task-key="task.key"
+          :version="task.updatedAt"
+          @handed="refreshActivity"
+        />
         <TaskComments
           ref="comments"
           :api="taskApi"
