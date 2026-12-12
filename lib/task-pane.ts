@@ -32,6 +32,7 @@ export const PANE_PARTS = [
   { key: 'epic', label: 'Epic' },
   { key: 'github', label: 'GitHub' },
   { key: 'description', label: 'Description' },
+  { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const
 
