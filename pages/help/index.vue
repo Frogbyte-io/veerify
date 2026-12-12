@@ -16,13 +16,13 @@
       <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
         <Icon name="lucide:book-open" class="mb-3 h-4 w-4 text-muted-foreground" />
         <h3 class="mb-1 text-sm font-medium text-card-foreground">User Guide</h3>
-        <p class="text-[13px] text-muted-foreground">Complete guide to using Veerify for feedback management</p>
+        <p class="text-[13px] text-muted-foreground">Complete guide to Veerify and its tools</p>
       </div>
 
       <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
         <Icon name="lucide:video" class="mb-3 h-4 w-4 text-muted-foreground" />
         <h3 class="mb-1 text-sm font-medium text-card-foreground">Video Tutorials</h3>
-        <p class="text-[13px] text-muted-foreground">Step-by-step tutorials for managing feedback</p>
+        <p class="text-[13px] text-muted-foreground">Step-by-step tutorials for each tool</p>
       </div>
 
       <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
@@ -38,120 +38,29 @@
       </div>
     </div>
 
-    <!-- Popular Articles -->
+    <!-- Questions and first steps -->
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <!-- FAQ Section -->
       <SettingsSection title="Frequently Asked Questions">
-        <div>
-          <div class="divide-y">
-            <div>
-              <button
-                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <h3 class="text-sm font-medium text-card-foreground">How do I create a feedback board?</h3>
-                <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
-              </button>
-              <div class="hidden px-4 pb-3 text-[13px] text-muted-foreground">
-                To create a new feedback board, navigate to your dashboard and click "Create Board"...
-              </div>
-            </div>
-
-            <div>
-              <button
-                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <h3 class="text-sm font-medium text-card-foreground">How can I invite users to submit feedback?</h3>
-                <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
-              </button>
-            </div>
-
-            <div>
-              <button
-                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <h3 class="text-sm font-medium text-card-foreground">Can I customize the feedback forms?</h3>
-                <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
-              </button>
-            </div>
-
-            <div>
-              <button
-                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <h3 class="text-sm font-medium text-card-foreground">How do I manage feature requests?</h3>
-                <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
-              </button>
-            </div>
-
-            <div>
-              <button
-                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
-              >
-                <h3 class="text-sm font-medium text-card-foreground">Can I integrate Veerify with other tools?</h3>
-                <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
-              </button>
-            </div>
+        <dl class="divide-y" data-testid="help-faq">
+          <div v-for="item in faq" :key="item.q" class="px-4 py-3">
+            <dt class="text-sm font-medium text-card-foreground">{{ item.q }}</dt>
+            <dd class="mt-1 text-[13px] text-muted-foreground">{{ item.a }}</dd>
           </div>
-        </div>
+        </dl>
       </SettingsSection>
 
-      <!-- Getting Started -->
       <SettingsSection title="Getting Started" padded>
-        <div>
-          <div class="space-y-4">
-            <div class="flex items-start gap-3">
-              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                <span class="text-[11px] font-medium text-muted-foreground">1</span>
-              </div>
-              <div>
-                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Set up your workspace</h3>
-                <p class="text-[13px] text-muted-foreground">Create your first feedback board and customize settings</p>
-              </div>
+        <ol class="space-y-4">
+          <li v-for="(step, index) in steps" :key="step.title" class="flex items-start gap-3">
+            <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+              <span class="text-[11px] font-medium text-muted-foreground">{{ index + 1 }}</span>
             </div>
-
-            <div class="flex items-start gap-3">
-              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                <span class="text-[11px] font-medium text-muted-foreground">2</span>
-              </div>
-              <div>
-                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Invite your users</h3>
-                <p class="text-[13px] text-muted-foreground">Share your feedback board with customers and users</p>
-              </div>
+            <div>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">{{ step.title }}</h3>
+              <p class="text-[13px] text-muted-foreground">{{ step.body }}</p>
             </div>
-
-            <div class="flex items-start gap-3">
-              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                <span class="text-[11px] font-medium text-muted-foreground">3</span>
-              </div>
-              <div>
-                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Organize feedback</h3>
-                <p class="text-[13px] text-muted-foreground">
-                  Use tags, categories, and statuses to organize submissions
-                </p>
-              </div>
-            </div>
-
-            <div class="flex items-start gap-3">
-              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                <span class="text-[11px] font-medium text-muted-foreground">4</span>
-              </div>
-              <div>
-                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Create your roadmap</h3>
-                <p class="text-[13px] text-muted-foreground">Plan and share your product development roadmap</p>
-              </div>
-            </div>
-
-            <div class="flex items-start gap-3">
-              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
-                <span class="text-[11px] font-medium text-muted-foreground">5</span>
-              </div>
-              <div>
-                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Engage with users</h3>
-                <p class="text-[13px] text-muted-foreground">Respond to feedback and keep users updated</p>
-              </div>
-            </div>
-          </div>
-        </div>
+          </li>
+        </ol>
       </SettingsSection>
     </div>
 
@@ -171,7 +80,7 @@
             <Icon name="lucide:code" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
               <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Widget Integration</h3>
-              <p class="text-[13px] text-muted-foreground">Embed feedback widgets in your app</p>
+              <p class="text-[13px] text-muted-foreground">Embed your feedback board, forms and signups</p>
             </div>
           </div>
 
@@ -179,7 +88,7 @@
             <Icon name="lucide:bell" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
               <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Notification Setup</h3>
-              <p class="text-[13px] text-muted-foreground">Configure alerts for new feedback</p>
+              <p class="text-[13px] text-muted-foreground">Choose which alerts each tool sends you</p>
             </div>
           </div>
 
@@ -197,7 +106,7 @@
             <Icon name="lucide:bar-chart" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
               <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Analytics Guide</h3>
-              <p class="text-[13px] text-muted-foreground">Understanding your feedback analytics</p>
+              <p class="text-[13px] text-muted-foreground">Read the Overview and each tool's numbers</p>
             </div>
           </div>
 
@@ -205,7 +114,7 @@
             <Icon name="lucide:settings" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
               <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Custom Branding</h3>
-              <p class="text-[13px] text-muted-foreground">Customize your feedback portal appearance</p>
+              <p class="text-[13px] text-muted-foreground">Give your public site your logo and colours</p>
             </div>
           </div>
         </div>
@@ -230,8 +139,8 @@
               <div>
                 <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Turn on Marketing</h4>
                 <p class="text-[13px] text-muted-foreground">
-                  Enable the Marketing tool in Settings, under Tools. Then turn it on for each product in that product's
-                  Features tab. Marketing only appears for a product when both switches are on.
+                  Switch on Marketing for the project in Project settings, under Tools (or pick it when you create the
+                  project). It then appears in the sidebar.
                 </p>
               </div>
             </div>
@@ -518,8 +427,56 @@
 </template>
 
 <script>
+// Tool-neutral answers: a project only has the tools it switched on.
+const FAQ = [
+  {
+    q: 'What are tools, and how do I switch them on?',
+    a: 'Each project picks its tools: Feedback, Roadmap, Changelog, Inbox, Marketing, Status, Newsletter and Tasks. You choose them when you create the project, and switch them on or off any time in Project settings → Tools. Switching a tool off hides it; its data is kept.',
+  },
+  {
+    q: 'Who can see my public site?',
+    a: 'Feedback, Roadmap and Changelog have public pages. In Project settings → General → Visibility you choose whether anyone can visit them or only your team. Each product can also be public or private.',
+  },
+  {
+    q: 'How do I invite my team?',
+    a: 'Workspace owners and admins invite people in Workspace settings → Members. New projects are open to everyone in the workspace; restrict a project in Project settings → Members & access.',
+  },
+  {
+    q: 'How do I collect feedback from users?',
+    a: 'Switch on Feedback, then share the public board link, embed it on your site (Project settings → Embed), or send feedback from your app with an app key (Feedback settings → App keys).',
+  },
+  {
+    q: 'Can I connect Veerify to other tools?',
+    a: 'Yes: Discord webhooks (Project settings → Integrations), the GitHub App for Tasks and Feedback, server API keys for website forms and newsletter signups, and personal API keys or MCP for agents.',
+  },
+]
+
+const STEPS = [
+  {
+    title: 'Create a project and pick its tools',
+    body: 'A project is a brand or product line. Pick only the tools it needs; you can add more later.',
+  },
+  { title: 'Invite your team', body: 'Add colleagues in Workspace settings → Members.' },
+  {
+    title: 'Set up each tool',
+    body: 'The dashboard lists the first step for each tool you switched on, such as adding an Inbox address or a first monitor.',
+  },
+  {
+    title: 'Decide what is public',
+    body: 'With Feedback, Roadmap or Changelog on, choose who can see the public site and give it your logo and colours.',
+  },
+  {
+    title: 'Connect your integrations',
+    body: 'Send events to Discord, connect GitHub, or create API keys for your backend and agents.',
+  },
+]
+
 export default {
   name: 'HelpPage',
+  data() {
+    return { faq: FAQ, steps: STEPS }
+  },
+
   created() {
     useHead({ title: 'Help' })
   },

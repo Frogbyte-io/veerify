@@ -47,7 +47,9 @@ async function login(page: Page) {
     await loginViaProgrammaticPage(page, owner)
   }
   if (!projectId) {
-    const created = await page.request.post('/api/projects', { data: { name: `E2E Quick ${RUN}`, slug: SLUG } })
+    const created = await page.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: `E2E Quick ${RUN}`, slug: SLUG },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
@@ -215,7 +217,9 @@ test('All tasks: New task asks for the project and creates the task there', asyn
   test.slow()
   await login(page)
   const slugB = `${SLUG}-b`
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Second ${RUN}`, slug: slugB } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Second ${RUN}`, slug: slugB },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectB = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${slugB}`, { data: { settings: { tasksEnabled: true } } })

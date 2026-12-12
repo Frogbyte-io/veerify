@@ -282,3 +282,24 @@ KEY2, KEY3 now ready` from the response's `unlocks` with readiness `ready`.
 7. **`set_task_dependencies` / `list_ready_tasks` are personal-key MCP tools** (agents act with keys); the OAuth
    connection gets the read fields only.
 8. **Links survive moves between projects, are dropped on moves to or from personal** (recorded in the activity).
+9. **The picker searches the task's own workspace** (#276) through a small route under the task,
+   `GET …/[taskRef]/dependencies/candidates?q=`, rather than a `workspace` parameter on `/api/tasks/list`: the route
+   knows the task's workspace, the client does not (the task DTO carries no workspace), so a task of another workspace
+   opened through a link finds its own workspace's tasks.
+10. **`openableTaskProjectIds` lives in `server/utils/project-access.ts`** next to `resolveProjectRole`, the one place
+    the "who can open a project" rule is written down (batch form, plus Tasks on).
+11. **A move to or from personal tasks tells the dropped links' spaces to refresh**: `dropTaskDependencies` returns
+    their spaces and the transfer publishes them after commit.
+12. **Row and card meta lines wrap instead of clipping** (layout fixes after the combined screenshots): badges never
+    shrink by default, so a Needs / Ready / Waiting chip inside a shrinking wrapper painted over priority and labels.
+    The chips now shrink and truncate, and the row's meta line wraps to a second (or third) line on narrow widths; the
+    project name moved after priority so it is the first to wrap. Rows are no longer always two lines.
+13. **Dependencies stack** unless the section is at least 36rem wide (container query): the docked pane, the sheet and
+    phones show Needs first above Unlocks.
+14. **The Tasks header wraps**: the title (with the project menu) keeps an 8rem basis; below that the toolbar moves
+    under it and wraps among itself, so New task and search never leave the screen, whatever other stages add.
+15. **The task sheet focuses itself on open**, not its first button (no focus ring drawn on the back button on every
+    open); Tab still starts at the header buttons.
+16. **Board columns are drawn again from the model after each drop.** A drop across columns could leave a copy of the
+    card behind in the column it left (outside Vue's list); the next drag from that column then took the wrong card.
+    This is what broke the "moves still pending" board e2e. The board's edges fade while more columns lie that way.

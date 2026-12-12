@@ -66,6 +66,8 @@ async function openPanel(page: Page, task: { key: string }) {
   })
   const panel = page.getByTestId('task-detail-panel')
   await expect(panel.getByTestId('task-detail-fields')).toBeVisible({ timeout: PAGE_LOAD })
+  // The panel's buttons answer only once the page is hydrated.
+  await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
   return panel
 }
 

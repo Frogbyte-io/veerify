@@ -1,16 +1,22 @@
 <template>
-  <section class="space-y-2" data-testid="task-dependencies">
+  <!-- A container: the two groups sit side by side only when the section itself is wide (full task page). -->
+  <section class="@container space-y-2" data-testid="task-dependencies">
     <h3 class="flex items-center gap-2 text-sm font-semibold"><slot name="switch" />Dependencies</h3>
     <p v-if="task.needsHidden" class="text-xs text-muted-foreground" data-testid="task-dependencies-hidden">
       Also needs {{ task.needsHidden === 1 ? 'a task' : `${task.needsHidden} tasks` }} in a project you can't open.
     </p>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div v-for="side in sides" :key="side.key" class="grid content-start gap-1" :data-testid="`task-${side.key}`">
+    <div class="grid grid-cols-1 gap-3 @xl:grid-cols-2">
+      <div
+        v-for="side in sides"
+        :key="side.key"
+        class="grid min-w-0 grid-cols-1 content-start gap-1"
+        :data-testid="`task-${side.key}`"
+      >
         <span class="text-xs font-medium text-muted-foreground">{{ side.label }}</span>
         <div
           v-for="ref in side.refs"
           :key="ref.id"
-          class="group flex h-8 items-center gap-2 rounded-md border px-2 text-sm"
+          class="group flex h-8 min-w-0 items-center gap-2 rounded-md border px-2 text-sm"
           :data-testid="`task-${side.key}-${ref.key}`"
         >
           <TaskStatusIcon :status="ref.status" :size="14" class="shrink-0" />
@@ -39,6 +45,7 @@
         <p v-if="!side.refs.length" class="text-xs text-muted-foreground">{{ side.empty }}</p>
         <TaskDependencyPicker
           :label="side.add"
+          :api="api"
           :task-id="task.id"
           :personal="personal"
           :exclude="side.refs.map((ref) => ref.id)"

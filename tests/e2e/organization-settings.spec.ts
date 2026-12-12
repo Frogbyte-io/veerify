@@ -53,7 +53,9 @@ async function activateOrganizationWithProject(request: APIRequestContext, organ
     )
     .toBe(organization.slug)
 
-  const project = await request.post('/api/projects', { data: { name: `Project ${organization.slug}` } })
+  const project = await request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `Project ${organization.slug}` },
+  })
   expect(project.status()).toBe(201)
   const projectId = (await project.json()).data.project.id as string
   const activate = await request.post('/api/projects/active', { data: { projectId } })

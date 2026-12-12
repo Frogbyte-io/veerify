@@ -34,6 +34,11 @@ const otherConversationId = `task_inbox_conv2_${suffix}`
 describe('tasks from Inbox conversations (real Postgres)', () => {
   beforeAll(async () => {
     await f.setup()
+    // Inbox conversations are only reachable while the project's Inbox tool is on
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: true, supportEnabled: true } })
+      .where(eq(project.id, f.proj.id))
     const now = new Date()
     await db.insert(supportInbox).values({
       id: inboxId,

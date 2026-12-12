@@ -57,9 +57,10 @@ export async function getActiveProjectViaApi(request: APIRequestContext): Promis
 /** Creates a project (and its default product) in the active workspace. Does not switch to it. */
 export async function createProjectViaApi(
   request: APIRequestContext,
-  input: { name: string; slug?: string; isPublic?: boolean }
+  input: { name: string; slug?: string; isPublic?: boolean; tools?: string[] }
 ): Promise<{ project: ActiveProject; product: { id: string; name: string; slug: string } }> {
-  const response = await request.post('/api/projects', { data: input })
+  // New projects start without tools; most tests were written against a project with Feedback on.
+  const response = await request.post('/api/projects', { data: { tools: ['feedbackEnabled'], ...input } })
   expect(response.status()).toBe(201)
   const payload = await response.json()
   return payload.data

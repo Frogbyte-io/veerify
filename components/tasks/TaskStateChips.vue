@@ -1,5 +1,5 @@
 <template>
-  <span v-if="chips.length" class="inline-flex min-w-0 items-center gap-1" data-testid="task-state-chips">
+  <span v-if="chips.length" class="inline-flex min-w-0 max-w-full items-center gap-1" data-testid="task-state-chips">
     <Badge
       v-for="chip in chips"
       :key="chip.kind"
@@ -64,8 +64,9 @@ export default {
   },
   methods: {
     chipClass(kind) {
-      // As tall as the line it sits on (rows stay one line high).
-      const base = 'h-4 py-0 leading-4'
+      // As tall as the line it sits on. Badges never shrink by default; these do (and truncate their text), so a chip
+      // never paints over its neighbours when the meta line is short of room.
+      const base = 'h-4 min-w-0 shrink py-0 leading-4'
       if (kind === 'blocked') return `${base} max-w-40 border-dashed font-normal text-muted-foreground`
       if (kind === 'waiting') return `${base} max-w-52 border-transparent bg-task-waiting-soft text-task-waiting`
       return `${base} max-w-40`

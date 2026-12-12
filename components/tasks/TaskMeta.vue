@@ -10,7 +10,7 @@
       :title="priorityLabel"
       :data-priority="priority"
     >
-      <Icon :name="priorityStyle.icon" :class="['h-3.5 w-3.5', priorityStyle.color]" aria-hidden="true" />
+      <Icon :name="priorityStyle.icon" :class="['h-3.5 w-3.5 shrink-0', priorityStyle.color]" aria-hidden="true" />
       <span :class="{ 'sr-only': !labels }">{{ priorityLabel }}</span>
     </span>
   </span>

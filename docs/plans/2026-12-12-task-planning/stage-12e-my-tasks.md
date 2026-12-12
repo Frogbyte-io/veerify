@@ -237,3 +237,6 @@ and only picks made in a workspace of a granted project; dependency keys outside
   told apart by the query, like the phone tab bar).
 - Fix round: suggestions are read again after every list change (own writes and realtime), at most every 10 s, with
   a trailing read at the end of the window instead of dropping the change (was: at most once a minute, no retry).
+- Stack refresh: the Tasks header title and its crumb keep their full text. The title group no longer shrinks to an
+  8rem basis (12A's header); when it and the toolbar do not fit on one line, the toolbar moves under it. The title
+  truncates only when it alone is wider than the row, the crumb first, with the full "crumb › title" as its tooltip.

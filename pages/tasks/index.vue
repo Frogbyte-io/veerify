@@ -1,6 +1,12 @@
 <template>
-  <PageContainer width="full" class="max-sm:pb-16" data-testid="tasks-page">
-    <!-- max-sm:pb-16: room under the last row for the phone's floating New task button, so nothing sits under it. -->
+  <!-- data-hydrated: end-to-end tests wait for it before clicking server-rendered controls. -->
+  <!-- max-sm:pb-16: room under the last row for the phone's floating New task button, so nothing sits under it. -->
+  <PageContainer
+    width="full"
+    class="max-sm:pb-16"
+    data-testid="tasks-page"
+    :data-hydrated="hydrated ? 'true' : 'false'"
+  >
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
@@ -41,64 +47,72 @@
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
-        <!-- Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. -->
-        <header class="flex items-center gap-2" data-testid="tasks-header">
-          <button
-            type="button"
-            class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
-            data-testid="tasks-view-title"
-            @click="showViews = true"
-          >
-            <span
-              v-if="headerCrumb"
-              class="hidden max-w-[40%] shrink-0 truncate text-xl font-normal tracking-tight text-muted-foreground sm:inline"
-              data-testid="tasks-crumb"
-              >{{ headerCrumb }} ›</span
+        <!--
+          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with its
+          crumb and the project menu) keeps its full text: when it and the toolbar do not fit on one line, the toolbar
+          moves under it and wraps among itself, so New task and search never leave the screen. The title truncates
+          only when it alone is wider than the row (the full text is its tooltip); the crumb gives way first.
+        -->
+        <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
+          <div class="flex min-w-0 max-w-full shrink-0 items-center gap-2" data-testid="tasks-title-group">
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
+              :title="headerCrumb ? `${headerCrumb} › ${headerTitle}` : headerTitle"
+              data-testid="tasks-view-title"
+              @click="showViews = true"
             >
-            <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
-            <span
-              v-if="unsavedKeys.length"
-              class="h-2 w-2 shrink-0 rounded-full bg-primary"
-              title="Filters changed"
-              data-testid="tasks-view-changed-dot"
-            />
-            <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
-          </button>
-          <DropdownMenu v-if="singleProjectId">
-            <DropdownMenuTrigger as-child>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-8 w-8 shrink-0"
-                aria-label="Project menu"
-                data-testid="tasks-project-menu"
+              <span
+                v-if="headerCrumb"
+                class="hidden min-w-0 shrink-[4] truncate text-xl font-normal tracking-tight text-muted-foreground sm:inline"
+                data-testid="tasks-crumb"
+                >{{ headerCrumb }} ›</span
               >
-                <Icon name="lucide:ellipsis" class="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-settings"
+              <h1 class="min-w-0 truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+              <span
+                v-if="unsavedKeys.length"
+                class="h-2 w-2 shrink-0 rounded-full bg-primary"
+                title="Filters changed"
+                data-testid="tasks-view-changed-dot"
+              />
+              <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
+            </button>
+            <DropdownMenu v-if="singleProjectId">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8 shrink-0"
+                  aria-label="Project menu"
+                  data-testid="tasks-project-menu"
                 >
-                  <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
-                  Tasks settings
-                </NuxtLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-epics"
-                >
-                  <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
-                  Epics
-                </NuxtLink>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <div class="ml-auto flex shrink-0 items-center gap-1">
-            <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
+                  <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-settings"
+                  >
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    Tasks settings
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-epics"
+                  >
+                    <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
+                    Epics
+                  </NuxtLink>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="tasks-toolbar">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
               <button
                 v-for="option in layouts"
                 :key="option.value"
@@ -186,7 +200,12 @@
             >
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
-            <Button class="ml-1 max-sm:hidden" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
+            <Button
+              class="ml-1 shrink-0 max-sm:hidden"
+              :disabled="!hydrated"
+              data-testid="tasks-new"
+              @click="showCreate = true"
+            >
               <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
               New task
             </Button>

@@ -292,15 +292,26 @@ export default {
     paths() {
       return projectPaths(this.projectSlug, this.onCustomDomain)
     },
+    // Tool switches as the server resolves them (defaults included)
+    modules() {
+      return this.projectData?.modules || {}
+    },
+    feedbackEnabled() {
+      // Assumed on until the project has loaded, so the usual tab bar does not shift
+      return !this.projectData || this.modules.feedbackEnabled === true
+    },
     roadmapEnabled() {
-      return this.projectData?.project?.settings?.roadmapEnabled === true
+      return this.modules.roadmapEnabled === true
     },
     changelogEnabled() {
-      return this.projectData?.project?.settings?.changelogEnabled === true
+      return this.modules.changelogEnabled === true
     },
     // Visibility depends on project settings, all known once the project has loaded
     tabs() {
-      const tabs = [{ id: 'feedback', label: 'Feedback', icon: 'lucide:message-square', to: this.paths.feedback }]
+      const tabs = []
+      if (this.feedbackEnabled) {
+        tabs.push({ id: 'feedback', label: 'Feedback', icon: 'lucide:message-square', to: this.paths.feedback })
+      }
       if (this.roadmapEnabled || this.active === 'roadmap') {
         tabs.push({ id: 'roadmap', label: 'Roadmap', icon: 'lucide:map', to: this.paths.roadmap })
       }

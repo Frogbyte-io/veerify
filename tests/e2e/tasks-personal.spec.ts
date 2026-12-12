@@ -56,7 +56,7 @@ async function login(page: Page) {
 }
 
 async function createProject(request: APIRequestContext, name: string, slug: string): Promise<string> {
-  const created = await request.post('/api/projects', { data: { name, slug } })
+  const created = await request.post('/api/projects', { data: { tools: ['feedbackEnabled'], name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const on = await request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
   // Not recorded by the caller yet: a failed setup removes the project itself.
@@ -339,7 +339,7 @@ test('on a phone, Tasks follows the Tasks tool switch', async ({ browser }) => {
     expect(org.status(), await org.text()).toBe(201)
     phoneOrgId = (await org.json()).data.id as string
     const created = await page.request.post('/api/projects', {
-      data: { name: `Phone ${RUN}`, slug: `e2e-phone-p-${RUN}` },
+      data: { tools: ['feedbackEnabled'], name: `Phone ${RUN}`, slug: `e2e-phone-p-${RUN}` },
     })
     expect(created.status(), await created.text()).toBe(201)
     const phoneProject = (await created.json()).data.project.id as string
