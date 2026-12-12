@@ -81,6 +81,7 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'import_get_format',
         'import_preview',
         'import_status',
+        'list_project_tools',
         'list_projects',
         'list_workspaces',
         'mail_add_domain',
@@ -98,6 +99,7 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'search_api',
         'set_context',
         'sort_tasks',
+        'set_project_tools',
         'whoami',
       ].sort()
     )
@@ -125,6 +127,30 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
     const callApiPayload = JSON.parse(toolText(callApiResult))
     expect(callApiPayload.status).toBe(200)
     expect(JSON.stringify(callApiPayload.body)).toContain(`"slug":"${SEEDED_PROJECT_SLUG}"`)
+
+    // An agent switches one tool on; the others keep their state
+    const toolsSlug = `e2e-mcp-tools-${Date.now()}`
+    const createdForTools = await cookieContext.post('/api/projects', {
+      headers: withOriginHeaders('/dashboard'),
+      data: { name: 'MCP tools', slug: toolsSlug, tools: ['tasksEnabled'] },
+    })
+    expect(createdForTools.status(), await createdForTools.text()).toBe(201)
+    try {
+      const setTools = await rpc(bareContext, key, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'set_project_tools', arguments: { project: toolsSlug, enable: ['roadmapEnabled'] } },
+      })
+      const setToolsResult = (await setTools.json()).result
+      expect(setToolsResult.isError, toolText(setToolsResult)).toBeFalsy()
+      const enabled = JSON.parse(toolText(setToolsResult))
+        .tools.filter((tool: { enabled: boolean }) => tool.enabled)
+        .map((tool: { key: string }) => tool.key)
+      expect(enabled).toEqual(['roadmapEnabled', 'tasksEnabled'])
+    } finally {
+      await cookieContext.delete(`/api/projects/${toolsSlug}`, { headers: withOriginHeaders('/dashboard') })
+    }
 
     // Stateless transport: no SSE stream and no session to delete
     const get = await bareContext.get('/mcp', { headers: { ...MCP_HEADERS, authorization: `Bearer ${key}` } })

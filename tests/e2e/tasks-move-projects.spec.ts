@@ -42,7 +42,7 @@ test.afterAll(async () => {
 })
 
 async function createProject(request: APIRequestContext, name: string, slug: string): Promise<string> {
-  const created = await request.post('/api/projects', { data: { name, slug } })
+  const created = await request.post('/api/projects', { data: { tools: ['feedbackEnabled'], name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const on = await request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
   if (!on.ok()) await deleteProjectViaApi(request, slug)

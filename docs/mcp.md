@@ -82,23 +82,34 @@ request, send these headers (on the MCP connection or on direct API calls):
 ### Known gaps in Phase 1
 
 - Installing the GitHub App and linking a GitHub account happen in a browser; connecting repositories does not.
-- `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every key, including the module flags
-  (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`,
-  `newsletterEnabled`).
+- `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every other key. Tool switches it leaves out
+  keep their stored value; change tools with `set_project_tools` (`PATCH /api/projects/{slug}/tools`) instead.
 
 ## 5. Recipes
 
 Each recipe is a prompt followed by the tool calls an agent makes. Run `search_api` with `operationId` to see the
 full request shape.
 
-### "Rename my project and turn on the roadmap"
+### "Turn on the roadmap and the changelog"
 
 1. `whoami` to confirm workspace and project.
-2. `search_api` with `query: "update project"`.
-3. `call_api` `GET /api/projects/{slug}` to read the current `settings`.
-4. `call_api` `PUT /api/projects/{slug}` with `{ "name": "New name", "settings": { ...current settings, "roadmapEnabled": true } }`.
+2. `list_project_tools` to see which tools are on, what each `requires` and its `firstStep`.
+3. `set_project_tools` with `{ "enable": ["roadmapEnabled", "changelogEnabled"] }`. Only the named tools change.
+   Roadmap shows Feedback items, so suggest `feedbackEnabled` too. Project admins only.
+4. Tell the user each tool's first step. Ask before switching a tool off (its pages and data are hidden until it is
+   back on) or setting `isPublic: true` (anyone can then see the public pages).
 
-`settings` is replaced, not merged. Send the full object or omitted keys revert to defaults.
+### "Rename my project"
+
+1. `call_api` `PUT /api/projects/{slug}` with `{ "name": "New name" }`. Leave out `settings` unless you change
+   settings; it replaces the whole object (tool switches excepted).
+
+### "Create a project with Feedback and Tasks"
+
+1. `whoami` to confirm the workspace. Organization owners and admins only.
+2. `call_api` `POST /api/projects` with `{ "name": "Acme", "tools": ["feedbackEnabled", "tasksEnabled"] }`. Only the
+   tools you list are on: without `tools` the project has none. Add `"isPublic": false` to keep its public site
+   (feedback board, roadmap, changelog) to the team.
 
 ### "Add a product"
 

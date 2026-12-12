@@ -75,7 +75,9 @@ const params = (page: Page) => Object.fromEntries(new URL(page.url()).searchPara
 test('saves a private view and a shared one; the URL then names only the view', async ({ page }) => {
   test.slow()
   await login(page)
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Views A ${RUN}`, slug: SLUG_A } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Views A ${RUN}`, slug: SLUG_A },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectA = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG_A}`, { data: { settings: { tasksEnabled: true } } })
@@ -230,7 +232,7 @@ test('a link to a saved view of another of my workspaces switches there and open
     const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
     expect(toW2.ok(), await toW2.text()).toBeTruthy()
     const madeW2 = await page.request.post('/api/projects', {
-      data: { name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
+      data: { tools: ['feedbackEnabled'], name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
     })
     expect(madeW2.status(), await madeW2.text()).toBe(201)
     const w2Id = (await madeW2.json()).data.project.id as string
