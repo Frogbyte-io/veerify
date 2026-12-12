@@ -25,20 +25,20 @@ Playwright at 1280 px and 390 px, Options API, `components/ui` untouched, `vue-d
 
 **`task_blueprint`** — one library task of a workspace.
 
-| Column               | Type                              | Notes                                                       |
-| -------------------- | --------------------------------- | ----------------------------------------------------------- |
-| `id`                 | text PK                           | UUID                                                        |
-| `organization_id`    | text → `organization.id`, cascade | The workspace                                               |
-| `title`              | text                              | 1–300 characters (as a task title), may hold variables      |
-| `description`        | text, default `''`                | Markdown, up to 50 000; mentions are stored as plain names  |
-| `type`               | text, default `task`              | `bug` / `story` / `task` (check constraint)                 |
-| `priority`           | text, default `none`              | Task priorities (check constraint)                          |
-| `checklist`          | jsonb `string[]`, default `[]`    | Item texts, ≤ 100 items of ≤ 500 characters (12B's limits)  |
-| `links`              | jsonb `{ url, title }[]`          | ≤ 20; `url` ≤ 2000 and may hold variables                   |
-| `position`           | double precision                  | Order in the library (`positionBetween`)                    |
-| `created_by_user_id` | text → `user.id`, set null        | Who may delete it besides owners / admins                   |
-| `created_at`         | timestamp                         |                                                             |
-| `updated_at`         | timestamp                         |                                                             |
+| Column               | Type                              | Notes                                                      |
+| -------------------- | --------------------------------- | ---------------------------------------------------------- |
+| `id`                 | text PK                           | UUID                                                       |
+| `organization_id`    | text → `organization.id`, cascade | The workspace                                              |
+| `title`              | text                              | 1–300 characters (as a task title), may hold variables     |
+| `description`        | text, default `''`                | Markdown, up to 50 000; mentions are stored as plain names |
+| `type`               | text, default `task`              | `bug` / `story` / `task` (check constraint)                |
+| `priority`           | text, default `none`              | Task priorities (check constraint)                         |
+| `checklist`          | jsonb `string[]`, default `[]`    | Item texts, ≤ 100 items of ≤ 500 characters (12B's limits) |
+| `links`              | jsonb `{ url, title }[]`          | ≤ 20; `url` ≤ 2000 and may hold variables                  |
+| `position`           | double precision                  | Order in the library (`positionBetween`)                   |
+| `created_by_user_id` | text → `user.id`, set null        | Who may delete it besides owners / admins                  |
+| `created_at`         | timestamp                         |                                                            |
+| `updated_at`         | timestamp                         |                                                            |
 
 **`task_kit`** — a named, ordered group of blueprints: `id`, `organization_id` (cascade), `name` (1–80, unique per
 workspace ignoring case), `description` (≤ 500), `position`, `created_by_user_id`, `created_at`, `updated_at`.
@@ -111,19 +111,19 @@ Task DTO (`tasks.ts`): `blueprintId: string | null` (additive).
 Routes (session or personal key; workspace = `organizationId` when sent and a member, else the active workspace, via
 `requireTasksWorkspace`), each with OpenAPI:
 
-| Route                                                         | Purpose                                                    |
-| ------------------------------------------------------------- | ---------------------------------------------------------- |
-| `GET /api/tasks/library`                                      | Blueprints and kits                                        |
-| `POST /api/tasks/library/blueprints`                          | Create (201)                                               |
-| `PATCH`/`DELETE /api/tasks/library/blueprints/[blueprintId]`  | Edit / delete                                              |
-| `POST /api/tasks/library/blueprints/[blueprintId]/move`       | `{ afterId: string \| null }`                              |
-| `POST /api/tasks/library/kits`                                | Create (201)                                               |
-| `PATCH`/`DELETE /api/tasks/library/kits/[kitId]`              | Edit (name, description, members) / delete                 |
-| `POST /api/tasks/library/kits/[kitId]/move`                   | `{ afterId: string \| null }`                              |
-| `POST /api/tasks/library/starter-kit`                         | Add the example kit (201, 409 when present)                |
-| `GET /api/tasks/projects/[projectId]/from-library?epicId=`    | What the epic already has (Tasks access)                   |
-| `POST /api/tasks/projects/[projectId]/from-library`           | Add tasks (Tasks access; 201 `{ created, skipped }`)       |
-| `POST /api/tasks/projects/[projectId]/[taskRef]/save-to-library` | Save a task as a blueprint (`personal` allowed), 201    |
+| Route                                                            | Purpose                                              |
+| ---------------------------------------------------------------- | ---------------------------------------------------- |
+| `GET /api/tasks/library`                                         | Blueprints and kits                                  |
+| `POST /api/tasks/library/blueprints`                             | Create (201)                                         |
+| `PATCH`/`DELETE /api/tasks/library/blueprints/[blueprintId]`     | Edit / delete                                        |
+| `POST /api/tasks/library/blueprints/[blueprintId]/move`          | `{ afterId: string \| null }`                        |
+| `POST /api/tasks/library/kits`                                   | Create (201)                                         |
+| `PATCH`/`DELETE /api/tasks/library/kits/[kitId]`                 | Edit (name, description, members) / delete           |
+| `POST /api/tasks/library/kits/[kitId]/move`                      | `{ afterId: string \| null }`                        |
+| `POST /api/tasks/library/starter-kit`                            | Add the example kit (201, 409 when present)          |
+| `GET /api/tasks/projects/[projectId]/from-library?epicId=`       | What the epic already has (Tasks access)             |
+| `POST /api/tasks/projects/[projectId]/from-library`              | Add tasks (Tasks access; 201 `{ created, skipped }`) |
+| `POST /api/tasks/projects/[projectId]/[taskRef]/save-to-library` | Save a task as a blueprint (`personal` allowed), 201 |
 
 MCP (personal key, `server/mcp/tools/library.ts`, thin wrappers over the routes like the import tools):
 `library_list` (blueprints and kits with their variables) and `library_add_tasks` (project, kit and / or blueprint

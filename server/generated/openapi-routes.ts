@@ -19030,6 +19030,726 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/library": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get the task library",
+      "description": "The workspace's task library (Stage 12F): blueprints (title, description, type, priority, checklist, links, the kits they are in and the variables they use) and kits (name, description, blueprint ids in kit order), each in library order. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskLibrary",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace (default: the active one; 403 when not a member)"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ blueprints, kits, variables }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/blueprints": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a blueprint to the task library",
+      "description": "Adds a blueprint at the end of the workspace's task library, and at the end of each kit in `kitIds`. Any workspace member. Up to 500 blueprints per workspace. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskBlueprint",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "title"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300,
+                  "description": "May use {product}, {rev}, {folder}"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown; may use the variables"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "story",
+                    "task"
+                  ]
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "urgent"
+                  ]
+                },
+                "checklist": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "description": "Checklist item texts in order"
+                },
+                "links": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "url"
+                    ],
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "description": "A URL or path; may use the variables. Once filled, http(s) URLs become task links and anything else is listed in the description"
+                      },
+                      "title": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "nullable": true
+                      }
+                    }
+                  }
+                },
+                "kitIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Kits to append it to"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The blueprint"
+        },
+        "400": {
+          "description": "Validation failed, or the library is full (LIBRARY_LIMIT)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "404": {
+          "description": "Kit not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/blueprints/{blueprintId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a blueprint",
+      "description": "Deletes a blueprint from the workspace's task library and its kits. Tasks added from it keep their content. Only the person who added it and workspace owners / admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskBlueprint",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "blueprintId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace (default: the active one; 403 when not a member)"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted: { id }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member, or neither its creator nor a workspace admin"
+        },
+        "404": {
+          "description": "Blueprint not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Edit a blueprint",
+      "description": "Changes a blueprint of the workspace's task library; fields left out stay. `checklist` and `links` replace the whole list. Tasks added from it earlier do not change. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskBlueprint",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "blueprintId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300,
+                  "description": "May use {product}, {rev}, {folder}"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown; may use the variables"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "story",
+                    "task"
+                  ]
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "urgent"
+                  ]
+                },
+                "checklist": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "description": "Checklist item texts in order"
+                },
+                "links": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "url"
+                    ],
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "description": "A URL or path; may use the variables. Once filled, http(s) URLs become task links and anything else is listed in the description"
+                      },
+                      "title": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The blueprint"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "404": {
+          "description": "Blueprint not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/blueprints/{blueprintId}/move": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Reorder a blueprint",
+      "description": "Places the blueprint after `afterId` in the library order (`null`: first). Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "moveTaskBlueprint",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "blueprintId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "afterId"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "afterId": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Moved: { id }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "404": {
+          "description": "Blueprint (or afterId) not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/kits": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a kit to the task library",
+      "description": "Adds a kit (a named, ordered group of blueprints) at the end of the workspace's kits. Any workspace member. Up to 50 kits per workspace and 100 blueprints per kit. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskKit",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "description": "Unique in the workspace, ignoring case"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "blueprintIds": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The kit's blueprints in order (replaces them)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The kit"
+        },
+        "400": {
+          "description": "Validation failed, an unknown blueprint, or too many kits (LIBRARY_LIMIT)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "409": {
+          "description": "A kit with this name exists (LIBRARY_KIT_NAME_TAKEN)"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/kits/{kitId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a kit",
+      "description": "Deletes a kit; its blueprints stay in the library. Only the person who added it and workspace owners / admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskKit",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "kitId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace (default: the active one; 403 when not a member)"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted: { id }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member, or neither its creator nor a workspace admin"
+        },
+        "404": {
+          "description": "Kit not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Edit a kit",
+      "description": "Renames a kit, changes its description, or replaces its blueprints and their order (`blueprintIds`). Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskKit",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "kitId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "description": "Unique in the workspace, ignoring case"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "blueprintIds": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The kit's blueprints in order (replaces them)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The kit"
+        },
+        "400": {
+          "description": "Validation failed or an unknown blueprint"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "404": {
+          "description": "Kit not found"
+        },
+        "409": {
+          "description": "A kit with this name exists (LIBRARY_KIT_NAME_TAKEN)"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/kits/{kitId}/move": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Reorder a kit",
+      "description": "Places the kit after `afterId` among the workspace's kits (`null`: first). Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "moveTaskKit",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "kitId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "afterId"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                },
+                "afterId": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Moved: { id }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "404": {
+          "description": "Kit (or afterId) not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/library/starter-kit": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add the example hardware kit",
+      "description": "Adds an example kit, \"Board revision (example)\", with eight blueprints for a new circuit board revision that use the {product}, {rev} and {folder} variables. Never added automatically; edit or delete it freely. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTaskLibraryStarterKit",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace (default: the active one; 403 when not a member)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The kit"
+        },
+        "400": {
+          "description": "The library is full (LIBRARY_LIMIT)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the workspace"
+        },
+        "409": {
+          "description": "The example kit is already there (LIBRARY_KIT_NAME_TAKEN)"
+        }
+      }
+    }
+  },
   "/api/tasks/list": {
     "get": {
       "tags": [
@@ -21931,6 +22651,80 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/save-to-library": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Save a task to the task library",
+      "description": "Adds a blueprint made from the task to the task library: title, description (mentions as plain names), type, priority, checklist (all items open) and links; appended to `kitId` when given. A project task goes to its workspace's library and is marked as added from the new blueprint; a personal task (`projectId` = `personal`) goes to `organizationId`'s library (default: the active workspace). Project tasks: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "saveTaskToLibrary",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "kitId": {
+                  "type": "string",
+                  "description": "A kit of the library to append the blueprint to"
+                },
+                "organizationId": {
+                  "type": "string",
+                  "description": "Personal tasks: the workspace (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The new blueprint"
+        },
+        "400": {
+          "description": "Validation failed, or the library is full (LIBRARY_LIMIT)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, Tasks is off, or not a member of the workspace"
+        },
+        "404": {
+          "description": "Project, task or kit not found"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/transfer": {
     "get": {
       "tags": [
@@ -22447,6 +23241,157 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/from-library": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "What an epic already has from the task library",
+      "description": "Live tasks of the epic that were added from (or saved as) a library blueprint: blueprint id, task key, title and status. Without `epicId` the list is empty (the same blueprint may be added to a project again). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTasksFromLibrary",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "epicId",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ existing: [{ blueprintId, taskId, key, title, status }] }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add tasks from the task library",
+      "description": "Creates one task per blueprint of the project's workspace library, in one go: title, description, type, priority, checklist and links, with {product}, {rev} and {folder} filled from `variables` (every variable the blueprints use needs a value: 400 LIBRARY_VARIABLES_MISSING with `details.missing`). With `kitId` the tasks follow the kit's order (the whole kit when `blueprintIds` is left out; otherwise those of its blueprints); without it, the order of `blueprintIds`. Filled links that are http(s) URLs become task links; others (folder paths) are listed in the description. Tasks land in `epicId` when given, in `status` (default todo), unassigned, and remember their blueprint. With an epic, blueprints it already has are skipped (`skipExisting`, default true). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTasksFromLibrary",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "kitId": {
+                  "type": "string"
+                },
+                "blueprintIds": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "epicId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "backlog",
+                    "todo",
+                    "in_progress",
+                    "review",
+                    "done"
+                  ],
+                  "default": "todo"
+                },
+                "variables": {
+                  "type": "object",
+                  "properties": {
+                    "product": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "rev": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "folder": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "description": "A folder path or URL"
+                    }
+                  }
+                },
+                "skipExisting": {
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "{ created: tasks in order, skipped: [{ blueprintId, key }] }"
+        },
+        "400": {
+          "description": "Validation failed, missing variables, a blueprint not in the kit, or an unknown epic"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, kit or blueprint not found"
         }
       }
     }

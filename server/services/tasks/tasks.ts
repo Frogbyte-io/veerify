@@ -137,6 +137,8 @@ export type TaskDto = {
   pullRequests: TaskPullRequestDto[]
   /** Done and total checklist items (Stage 12B); `{ done: 0, total: 0 }` without a checklist. */
   checklist: TaskChecklistSummary
+  /** The task library blueprint it was added from or saved as (Stage 12F); null otherwise. */
+  blueprintId: string | null
 }
 
 const POSITION_STEP = 1024
@@ -374,7 +376,13 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     github: github.get(row.id) ?? null,
     pullRequests: pullRequests.get(row.id) ?? [],
     checklist: checklists.get(row.id) ?? { done: 0, total: 0 },
+    blueprintId: row.blueprintId ?? null,
   }))
+}
+
+/** DTOs for rows of one space whose key prefix is `key` (VEER, ME), in the given order. */
+export async function taskRowsToDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
+  return toDtos(rows, () => key)
 }
 
 /** The DTO of a task row of `space`. */

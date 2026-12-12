@@ -92,6 +92,8 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'mail_list_inboxes',
         'mail_remove_domain',
         'mail_resend_forward_confirmation',
+        'library_list',
+        'library_add_tasks',
         'mail_stop_forwarding',
         'mail_update_address',
         'mail_verify_domain',

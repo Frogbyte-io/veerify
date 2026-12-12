@@ -118,6 +118,8 @@ describe('createVeerifyMcpServer', () => {
         'mail_update_address',
         'mail_delete_address',
         'mail_resend_forward_confirmation',
+        'library_list',
+        'library_add_tasks',
         'mail_stop_forwarding',
       ].sort()
     )
