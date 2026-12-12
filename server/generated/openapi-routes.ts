@@ -19168,13 +19168,177 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`"
+          "description": "`{ views: { focus, my, all, waiting, [viewId]: number }, projects: { [projectId or personal]: number }, projectsMine: { [projectId or personal]: number } }` (`projectsMine`: open tasks assigned to the caller per project)"
         },
         "400": {
           "description": "Invalid query parameters"
         },
         "401": {
           "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/day": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Tasks picked for a day (Plan my day)",
+      "description": "The caller's picks for one calendar day (My focus's Today group), in pick order, as task objects like `GET /api/tasks/list` returns them. Only tasks the caller can still open in the active workspace and their own personal tasks are returned; picks are per day and never carried over. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskDayPicks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "day",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The caller's calendar date today (within a day of UTC)"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`"
+        },
+        "400": {
+          "description": "Invalid day"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Set the tasks picked for a day (Plan my day)",
+      "description": "Replaces the caller's picks for one calendar day (at most 20, in order; an empty list clears the day). Every task must be a live task the caller can open in the active workspace, or their own personal task (404 otherwise). Picks of earlier days are not carried over. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setTaskDayPicks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "day",
+                "taskIds"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date today (within a day of UTC)"
+                },
+                "taskIds": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`: the day's picks after the change"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "A task is not one the caller can open"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/day/picks": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a task to a day (Today)",
+      "description": "Adds one task to the caller's picks for the day (My focus's Today, a suggestion's Today or Take it). A task already picked stays where it is. At most 20 picks a day. The task must be a live task the caller can open in the active workspace, or their own personal task. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTaskDayPick",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "day",
+                "taskId"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date today (within a day of UTC)"
+                },
+                "taskId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`: the day's picks after the change"
+        },
+        "400": {
+          "description": "Validation failed or the day is full"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "The task is not one the caller can open"
         },
         "409": {
           "description": "No workspace yet"
@@ -19528,6 +19692,14 @@ export const openapiPaths = {
             ],
             "description": "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)"
           }
+        },
+        {
+          "in": "query",
+          "name": "completedFrom",
+          "schema": {
+            "type": "string",
+            "description": "Only tasks completed on or after this date (YYYY-MM-DD, UTC midnight) or ISO date-time; use with status=done"
+          }
         }
       ],
       "responses": {
@@ -19674,6 +19846,80 @@ export const openapiPaths = {
         },
         "403": {
           "description": "`project` is not a project the caller can open with Tasks on"
+        }
+      }
+    }
+  },
+  "/api/tasks/preferences": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Your Tasks preferences",
+      "description": "`projectLayout`: the layout a project's Tasks opens with (the last one used there; `board` until one is used). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ projectLayout: list|board|people|timeline }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Update your Tasks preferences",
+      "description": "Replaces the given fields; omitted fields keep their value. `projectLayout`: the layout a project's Tasks opens with. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "projectLayout": {
+                  "type": "string",
+                  "enum": [
+                    "list",
+                    "board",
+                    "people",
+                    "timeline"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The preferences after the update"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
         }
       }
     }
@@ -23955,6 +24201,120 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/suggestions": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggested for you (My focus)",
+      "description": "Up to 6 tasks worth doing next, computed on read, each with why: `waited_on` (yours, and an open task assigned to someone else needs it), `due` (yours, due within 5 days or overdue and not started), `grab` (ready and unassigned, at most 3, in projects where you have an open assignment or finished a task in the last 30 days). Active workspace plus personal tasks; Waiting, blocked and done tasks, tasks picked for `today` in this workspace and those dismissed with the same `reasonKey` are left out. `action`: `today` (add to the day) or `take` (assign yourself, then add to the day). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskSuggestions",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "today",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The caller's calendar date (within a day of UTC)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "exclude",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mine"
+            ],
+            "description": "`mine` leaves out your own tasks (waited_on, due): only tasks nobody is on"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ suggestions: [{ task, kind: waited_on|due|grab, reason, reasonKey, action: today|take }] }`"
+        },
+        "400": {
+          "description": "Invalid date"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/suggestions/dismiss": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Not now (hide a suggestion)",
+      "description": "Hides the task from Suggested for you while its reason stays the same: send the suggestion's `reasonKey`. When the reason changes (another person waits on it, a new date) it is suggested again. The task must be one the caller can open. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "dismissTaskSuggestion",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "taskId",
+                "reasonKey"
+              ],
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "reasonKey": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ taskId, reasonKey }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "The task is not one the caller can open"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/tasks/title-suggestion": {
     "post": {
       "tags": [
@@ -24113,7 +24473,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {
@@ -24335,7 +24696,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {
@@ -24450,6 +24812,7 @@ export const openapiPaths = {
           "schema": {
             "type": "string",
             "enum": [
+              "focus",
               "my",
               "all",
               "waiting"
@@ -24521,6 +24884,7 @@ export const openapiPaths = {
           "schema": {
             "type": "string",
             "enum": [
+              "focus",
               "my",
               "all",
               "waiting"
@@ -24571,7 +24935,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {

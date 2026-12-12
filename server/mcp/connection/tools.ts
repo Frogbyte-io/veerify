@@ -4,13 +4,13 @@
  * the change feeds (`changes.ts`). No generic API access.
  * Writes use the same task services and notification helpers as the dashboard routes.
  */
-import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { feedback, feedbackCategory, feedbackComment, product } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, feedbackComment, product, project } from '~/server/database/schema/feedback'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } from '~/lib/tasks'
 import { todayInZone } from '~/lib/task-timeline'
@@ -19,6 +19,8 @@ import { getAgentWebhook, handOffTask, HandoffError } from '~/server/services/ag
 import { createTaskComment, listTaskComments } from '~/server/services/tasks/comments'
 import { addTaskReminder, listMyTaskReminders } from '~/server/services/tasks/custom-reminders'
 import { reminderSettings } from '~/server/services/tasks/reminders'
+import { dayPickRowsAcross } from '~/server/services/tasks/day-picks'
+import { suggestionsIn } from '~/server/services/tasks/suggestions'
 import {
   createPersonalTask,
   createTaskDetailed,
@@ -346,6 +348,71 @@ const listMyTasks = defineTool({
     }
     const names = new Map((await listTaskProjectRefs(projectIds)).map((p) => [p.id, p.name]))
     return { tasks: tasks.map((task) => taskSummary(ctx, task, names)) }
+  },
+})
+
+/**
+ * Stage 12E over the connection (#285): today's picks and Suggested for you, limited to the grant. Project tasks only
+ * in granted projects the user can open with Tasks on; personal tasks only with Personal shared, and only those picked
+ * in a workspace of a granted project (a day is planned per workspace). Read-only: planning stays in Veerify.
+ */
+const getMyFocus = defineTool({
+  name: 'get_my_focus',
+  title: 'Get my focus',
+  description:
+    "The user's plan for today in the allowed projects: the tasks they picked for today in Veerify (Plan my day; todayDone counts the finished ones) and up to 6 suggestions, each with why (kind waited_on: someone else's open task needs it; due: due soon and not started; grab: ready with nobody on it, action take = they can assign themselves). Waiting, blocked and done tasks are never suggested.",
+  scopes: ['tasks:read'],
+  inputSchema: {},
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx) {
+    const projects = await allowedProjects(ctx, 'tasksEnabled')
+    const projectIds = projects.map((p) => p.id)
+    // The workspaces of the granted projects (Tasks on or not): their days only. A grant of Personal alone covers
+    // personal picks of any workspace.
+    const granted = ctx.grant.projectIds.length
+      ? await db
+          .select({ organizationId: project.organizationId })
+          .from(project)
+          .where(inArray(project.id, ctx.grant.projectIds))
+      : []
+    const workspaces = new Set(granted.map((row) => row.organizationId))
+    const personalOnly = ctx.grant.projectIds.length === 0
+    const today = await userToday(ctx.user.id)
+    const rows = (await dayPickRowsAcross(ctx.user.id, today)).filter(
+      (row) => personalOnly || workspaces.has(row.organizationId)
+    )
+    const pickIds = [...new Set(rows.map((row) => row.taskId))]
+    const [picked, suggestions] = await Promise.all([
+      pickIds.length
+        ? listTasksAcross({
+            projectIds,
+            personalOwnerId: ctx.grant.includePersonal ? ctx.user.id : null,
+            actorUserId: ctx.user.id,
+            filters: { ids: pickIds },
+            limit: pickIds.length,
+            offset: 0,
+          }).then((page) => page.tasks)
+        : Promise.resolve([] as TaskDto[]),
+      suggestionsIn(ctx.user.id, today, {
+        projectIds,
+        includePersonal: ctx.grant.includePersonal,
+        picked: new Set(pickIds),
+      }),
+    ])
+    const order = new Map(pickIds.map((id, index) => [id, index]))
+    const picks = [...picked].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    const names = new Map(projects.map((p) => [p.id, p.name]))
+    return {
+      day: today,
+      today: picks.map((task) => taskSummary(ctx, task, names)),
+      todayDone: picks.filter((task) => task.status === 'done').length,
+      suggestions: suggestions.map((s) => ({
+        ...taskSummary(ctx, s.task, names),
+        why: s.reason,
+        kind: s.kind,
+        action: s.action,
+      })),
+    }
   },
 })
 
@@ -698,6 +765,7 @@ export const connectionTools: ConnectionTool[] = [
   listRecentFeedback,
   getFeedback,
   listMyTasks,
+  getMyFocus,
   getTaskTool,
   createTaskTool,
   updateTaskTool,

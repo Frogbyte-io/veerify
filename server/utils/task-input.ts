@@ -43,6 +43,9 @@ const calendarDate = z
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
   }, 'Not a valid date')
 
+/** A person's calendar day (Stage 12E: Plan my day, suggestions). */
+export const taskDaySchema = calendarDate
+
 /** A repeat rule (`lib/task-recurrence.ts`), stored in its canonical form. */
 const recurrence = z
   .object({
@@ -396,6 +399,8 @@ export const taskListQuerySchema = z
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
+    // Stage 12E: Done on or after this date (UTC midnight) or instant (the viewer's own midnight; Done this week).
+    completedFrom: z.union([calendarDate, z.iso.datetime({ offset: true })]).optional(),
   })
   .extend(paging)
 

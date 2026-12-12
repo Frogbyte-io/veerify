@@ -557,7 +557,7 @@ export const taskViewBuiltin = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    // 'my' | 'all' | 'waiting'
+    // 'my' | 'all' | 'waiting' | 'focus'
     builtin: text('builtin').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
     config: jsonb('config').$type<Record<string, unknown>>().notNull(),
@@ -569,7 +569,61 @@ export const taskViewBuiltin = pgTable(
     oneEach: unique('task_view_builtin_one_idx')
       .on(table.organizationId, table.builtin, table.userId)
       .nullsNotDistinct(),
-    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting')`),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting','focus')`),
+  })
+)
+
+/**
+ * Stage 12E: the tasks a person picked for one calendar day (Plan my day, Today). Nothing carries over: the next day
+ * simply has no rows. Old days are pruned by the person's next write. A day is planned per workspace: personal tasks
+ * belong to none, so the row says which workspace's plan it is part of.
+ */
+export const taskDayPick = pgTable(
+  'task_day_pick',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    day: date('day', { mode: 'string' }).notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.organizationId, table.day, table.taskId] }),
+    taskIdx: index('task_day_pick_task_idx').on(table.taskId),
+    orgIdx: index('task_day_pick_org_idx').on(table.organizationId),
+  })
+)
+
+/**
+ * Stage 12E: "Not now" on a suggestion. The suggestion stays hidden while its reason key is still this one; when the
+ * reason changes it comes back. One row per person and task.
+ */
+export const taskSuggestionDismissal = pgTable(
+  'task_suggestion_dismissal',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    reasonKey: text('reason_key').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.taskId] }),
+    taskIdx: index('task_suggestion_dismissal_task_idx').on(table.taskId),
   })
 )
 

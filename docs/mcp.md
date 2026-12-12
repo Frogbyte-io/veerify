@@ -62,6 +62,8 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
 | `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
 | `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
+| `get_my_focus`          | Today's picks (Plan my day) and Suggested for you, each with why     |
+| `plan_my_day`           | Set today's picks by task key (replaces the day)                     |
 
 ### What `call_api` refuses, and why
 
@@ -311,6 +313,11 @@ you can open: key, title, status, readiness), `needsHidden` (open needs in proje
    task's `waiting` shows `reason`, `until` and `since` meanwhile.
 4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
    `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
+5. The user's day (My focus): `get_my_focus` returns what they picked for today and up to 6 suggestions with why
+   (someone else's task needs it, back from Waiting soon, due soon and not started, ready with nobody on it).
+   `plan_my_day` with `{ "tasks": ["ACME-12", "ME-3"] }` sets today's picks (pass `today` as their local date when you
+   know it). Routes: `GET|PUT /api/tasks/day`, `POST /api/tasks/day/picks`, `GET /api/tasks/suggestions`,
+   `POST /api/tasks/suggestions/dismiss` (Not now, until the reason changes).
 
 ## 6. Importing feedback from another tool
 
@@ -508,6 +515,7 @@ No `call_api`, no imports, no mail setup. Tools you did not allow are not offere
 | `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
 | `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
 | `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
+| `get_my_focus`                  | `tasks:read`                   | Today's picks and Suggested for you, only granted projects (+ Personal)                          |
 | `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready` and `waiting`       |
 | `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
 | `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
