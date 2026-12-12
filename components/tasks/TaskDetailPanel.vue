@@ -229,6 +229,34 @@
             @toggle-part="$emit('toggle-part', $event)"
           />
 
+          <!-- Stage 12A: what a Waiting task waits on, and what it needs / unlocks. -->
+          <TaskWaitingBox
+            v-if="task.status === 'waiting'"
+            :task="task"
+            :disabled="loading || busyFields.status"
+            @save="saveFields"
+          />
+          <TaskDependencies
+            v-if="shows('dependencies')"
+            :class="dimmed('dependencies')"
+            :task="task"
+            :api="taskApi"
+            :personal="isPersonal"
+            :disabled="loading"
+            @changed="onDependenciesChanged"
+            @open="openDependency"
+          >
+            <template #switch>
+              <TaskPanePartSwitch
+                v-if="customize"
+                part="dependencies"
+                label="Dependencies"
+                :on="!off.includes('dependencies')"
+                @toggle="$emit('toggle-part', $event)"
+              />
+            </template>
+          </TaskDependencies>
+
           <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
             <h3 class="flex items-center gap-2 text-sm font-semibold">
               <TaskPanePartSwitch
@@ -302,6 +330,7 @@ import {
 } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PANE_COMPACT_PARTS } from '~/lib/task-pane'
+import { completionMessage } from '~/lib/task-dependencies'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
 let panelCount = 0
@@ -316,6 +345,8 @@ const PATCH_FIELDS = {
   removeAssigneeIds: 'assignees',
   addLabelIds: 'labels',
   removeLabelIds: 'labels',
+  waitingReason: 'status',
+  waitingUntil: 'status',
 }
 
 function fieldsOf(patch) {
@@ -606,7 +637,8 @@ export default {
           this.saves++
         }
         this.$emit('changed', response.data)
-        if (status === 'done') toast.success(`${task.key} is done`)
+        // Stage 12A: says what the completion made ready.
+        if (status === 'done') toast.success(completionMessage(response.data))
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
         // It may have been applied after all: show what the server has.
@@ -619,6 +651,18 @@ export default {
      * Saves a field change from the editable chips: queued with the task page's saves (one PATCH at a time, with a
      * deadline), the answer shown when it is still the same task. Assignees and labels go as deltas.
      */
+    /** New dependency fields of this task (Stage 12A); the list hears it like any change. */
+    onDependenciesChanged(fields) {
+      if (!this.task) return
+      this.task = { ...this.task, ...fields }
+      this.$emit('changed', this.task)
+    },
+    /** A linked task opens in the same panel. */
+    openDependency(ref) {
+      this.$router.push({
+        query: { ...this.$route.query, task: ref.key, taskProject: ref.projectId || PERSONAL_SPACE },
+      })
+    },
     async saveFields(patch) {
       if (!this.task || this.loading) return
       const task = this.task

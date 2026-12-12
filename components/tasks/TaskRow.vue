@@ -31,7 +31,7 @@
 
     <!--
       A two-line row like a mobile issues list, the same on every width: the status circle (also the Done checkbox),
-      the title, then key · assignees · project · due · priority · labels. Done and Assign: see `actions`.
+      the title, then key · assignees · project · due · Ready / Blocked / Waiting · priority · labels. Done and Assign: see `actions`.
     -->
     <div
       class="relative flex cursor-default touch-pan-y items-start gap-2.5 px-4 py-2.5 text-sm [-webkit-touch-callout:none] focus-visible:outline-none"
@@ -100,6 +100,7 @@
           >
           <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
+          <TaskStateChips :task="task" class="shrink" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
           <span v-if="moreLabels" class="shrink-0">+{{ moreLabels }}</span>

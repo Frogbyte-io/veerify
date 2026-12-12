@@ -254,6 +254,14 @@
             @update="setFilter('due', $event)"
           />
           <TaskFilterChip
+            label="Ready"
+            testid="readiness"
+            :value="state.readiness"
+            :options="readinessOptions"
+            :changed="changedKeys.includes('readiness')"
+            @update="setFilter('readiness', $event)"
+          />
+          <TaskFilterChip
             v-if="singleProjectId"
             label="Epic"
             show-label
@@ -642,6 +650,12 @@
       :initial-description="createText"
       @created="onCreated"
     />
+    <TaskWaitingDialog
+      :open="waitingAsk.open"
+      :count="waitingAsk.count"
+      @update:open="onWaitingAskOpen"
+      @confirm="onWaitingAskConfirm"
+    />
   </PageContainer>
 </template>
 
@@ -652,6 +666,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
 import taskActionsMixin from '~/lib/task-actions-mixin'
+import taskWaitingAskMixin from '~/lib/task-waiting-ask-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import {
   groupTasksForView,
@@ -703,7 +718,7 @@ const COUNTS_DEBOUNCE_MS = 800
  */
 export default {
   name: 'TasksPage',
-  mixins: [taskViewsMixin, taskActionsMixin],
+  mixins: [taskViewsMixin, taskActionsMixin, taskWaitingAskMixin],
   data() {
     return {
       state: defaultViewState(),
@@ -915,6 +930,14 @@ export default {
       return [
         { value: '', label: 'Any priority' },
         ...TASK_PRIORITIES.map((v) => ({ value: v, label: TASK_PRIORITY_LABELS[v] })),
+      ]
+    },
+    /** Computed Ready / Blocked (Stage 12A). */
+    readinessOptions() {
+      return [
+        { value: '', label: 'Ready or not' },
+        { value: 'ready', label: 'Ready to start' },
+        { value: 'blocked', label: 'Blocked' },
       ]
     },
     dueOptions() {

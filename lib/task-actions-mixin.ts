@@ -1,6 +1,7 @@
 import { toast } from 'vue-sonner'
 import type { PageCommand } from '~/lib/command-palette'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { completionMessage, nowReady } from '~/lib/task-dependencies'
 import {
   bulkItem,
   bulkOutcome,
@@ -376,6 +377,19 @@ const taskActionsMixin = {
       patch: BulkPatch = {},
       options: { undo?: boolean; expectCurrent?: boolean } = {}
     ) {
+      // Waiting asks why and until when first (Stage 12A), when the host can ask (`askTaskWaiting`).
+      if (
+        action === 'update' &&
+        patch.status === 'waiting' &&
+        patch.waitingReason === undefined &&
+        patch.waitingUntil === undefined &&
+        typeof this.askTaskWaiting === 'function' &&
+        tasks.some((task) => task.status !== 'waiting')
+      ) {
+        const answer = await this.askTaskWaiting(tasks.length)
+        if (!answer) return
+        patch = { ...patch, ...answer }
+      }
       const claimed: Task[] = this.claimTasks(tasks)
       if (!claimed.length) return
       const epoch = this.taskWriteEpoch
@@ -414,7 +428,12 @@ const taskActionsMixin = {
         const stamps = new Map<string, string>()
         for (const result of results) if (result.ok && result.updatedAt) stamps.set(result.taskId, result.updatedAt)
         const done = outcome.ok.map((item) => byId.get(item.taskId)).filter(Boolean) as Task[]
-        if (done.length) this.offerTaskUndo(action, done, patch, stamps, options.undo !== false)
+        // Stage 12A: what the completion made ready.
+        const readyNow =
+          patch.status === 'done'
+            ? [...new Set(changed.flatMap((task) => nowReady(task as never)).map((ref) => ref.key))]
+            : []
+        if (done.length) this.offerTaskUndo(action, done, patch, stamps, options.undo !== false, readyNow)
       } catch (err) {
         if (epoch !== this.taskWriteEpoch) return
         if (action === 'delete') this.taskActionsInsert(before)
@@ -432,9 +451,10 @@ const taskActionsMixin = {
       before: Task[],
       patch: BulkPatch,
       stamps: Map<string, string>,
-      undoable: boolean
+      undoable: boolean,
+      readyNow: string[] = []
     ) {
-      const message = changeMessage(action, before, patch)
+      const message = `${changeMessage(action, before, patch)}${readyNow.length ? ` · ${readyNow.join(', ')} now ready` : ''}`
       const undoItems =
         action === 'delete'
           ? undoDeleteItems(before, stamps)
@@ -602,6 +622,16 @@ const taskActionsMixin = {
       status: QuickTask['status'],
       anchors: { beforeId: string | null; afterId: string | null }
     ) {
+      // Into Waiting: why and until when first (Stage 12A); cancelling puts the card back.
+      let waiting: Pick<BulkPatch, 'waitingReason' | 'waitingUntil'> = {}
+      if (status === 'waiting' && task.status !== 'waiting' && typeof this.askTaskWaiting === 'function') {
+        const answer = await this.askTaskWaiting(1)
+        if (!answer) {
+          this.taskActionsReplace([{ ...task }])
+          return
+        }
+        waiting = answer
+      }
       const claimed: Task[] = this.claimTasks([task])
       if (!claimed.length) {
         this.taskActionsReplace([{ ...task }])
@@ -614,12 +644,16 @@ const taskActionsMixin = {
       try {
         const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/move`, {
           method: 'POST',
-          body: { status, ...anchors },
+          body: { status, ...anchors, ...waiting },
         })
         if (epoch !== this.taskWriteEpoch) return
         // An answer without the moved task says nothing about where it is: read back like an unanswered move.
-        if (response?.data?.id === task.id) this.taskActionsReplace([response.data])
-        else this.markUncertain([before])
+        if (response?.data?.id === task.id) {
+          this.taskActionsReplace([response.data])
+          if (status === 'done' && before.status !== 'done' && nowReady(response.data).length) {
+            toast.success(completionMessage(response.data))
+          }
+        } else this.markUncertain([before])
       } catch (err) {
         if (epoch !== this.taskWriteEpoch) return
         const status = apiErrorStatus(err) || 0

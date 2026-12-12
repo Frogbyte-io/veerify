@@ -30,12 +30,13 @@
               {{ statusLabel(task.status) }}
             </button>
           </DropdownMenuTrigger>
+          <TaskReadinessChip :task="task" class="ml-1" />
           <DropdownMenuContent align="start">
             <DropdownMenuItem
               v-for="status in statuses"
               :key="status"
               :data-testid="`task-detail-status-${status}`"
-              @select="change({ status }, status === task.status)"
+              @select="pickStatus(status)"
             >
               <TaskStatusIcon :status="status" :size="14" class="mr-2" />
               {{ statusLabel(status) }}
@@ -43,6 +44,7 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <TaskWaitingDialog v-model:open="waitingOpen" @confirm="change({ status: 'waiting', ...$event })" />
       </dd>
     </template>
 
@@ -285,7 +287,7 @@ export default {
   },
   emits: ['save', 'label-created', 'toggle-part'],
   data() {
-    return { statuses: TASK_STATUSES, priorities: TASK_PRIORITIES }
+    return { statuses: TASK_STATUSES, priorities: TASK_PRIORITIES, waitingOpen: false }
   },
   computed: {
     assigneesText() {
@@ -314,6 +316,11 @@ export default {
     },
     priorityLabel(priority) {
       return TASK_PRIORITY_LABELS[priority] || 'None'
+    },
+    /** Waiting asks why and until when first (Stage 12A). */
+    pickStatus(status) {
+      if (status === 'waiting' && this.task.status !== 'waiting') this.waitingOpen = true
+      else this.change({ status }, status === this.task.status)
     },
     change(patch, same = false) {
       if (!same) this.$emit('save', patch)

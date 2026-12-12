@@ -48,6 +48,7 @@
           <span class="font-mono">{{ task.key }}</span>
           <slot name="chip" />
           <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
+          <TaskStateChips :task="task" class="max-w-full" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels />
           <Icon
             v-if="task.recurrence"
