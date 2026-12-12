@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   applyTaskDependencyChanges: vi.fn(),
   dependencyInfoOfTasks: vi.fn(),
   publishTasksChanged: vi.fn(),
+  listTasksAcross: vi.fn(),
+  resolveTaskListScope: vi.fn(),
 }))
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
@@ -33,7 +35,8 @@ vi.mock('~/server/utils/task-access', () => ({
   },
 }))
 vi.mock('~/server/utils/project-context', () => ({ requireAuthWithOrganization: mocks.requireAuthWithOrganization }))
-vi.mock('~/server/services/tasks/tasks', () => ({ getTask: mocks.getTask }))
+vi.mock('~/server/services/tasks/tasks', () => ({ getTask: mocks.getTask, listTasksAcross: mocks.listTasksAcross }))
+vi.mock('~/server/utils/task-list-scope', () => ({ resolveTaskListScope: mocks.resolveTaskListScope }))
 vi.mock('~/server/services/tasks/resolve', () => ({ resolveTaskKey: mocks.resolveTaskKey }))
 vi.mock('~/server/services/tasks/dependencies', () => ({
   applyTaskDependencyChanges: mocks.applyTaskDependencyChanges,
@@ -71,6 +74,28 @@ const added = (change: object) => ({
 })
 
 describe('dependency routes', () => {
+  it('GET candidates searches the task workspace (not the active one) and leaves out the task itself', async () => {
+    state.query = { q: 'acme' }
+    mocks.resolveTaskListScope.mockResolvedValue({ projectIds: ['p1', 'p2'] })
+    mocks.listTasksAcross.mockResolvedValue({
+      tasks: [
+        { ...task, title: 'Self', extra: 1 },
+        { id: 't2', key: 'ACME-2', title: 'Two', status: 'todo', projectId: 'p2', ownerUserId: null, extra: 1 },
+      ],
+      hasMore: false,
+    })
+    const result = await (await route('projects/[projectId]/[taskRef]/dependencies/candidates.get'))(event)
+    expect(mocks.resolveTaskListScope).toHaveBeenCalledWith('o1', 'u1', undefined)
+    expect(mocks.requireAuthWithOrganization).not.toHaveBeenCalled()
+    expect(mocks.listTasksAcross).toHaveBeenCalledWith(
+      expect.objectContaining({ projectIds: ['p1', 'p2'], personalOwnerId: null, filters: { q: 'acme' } })
+    )
+    expect(result).toEqual({
+      success: true,
+      data: { tasks: [{ id: 't2', key: 'ACME-2', title: 'Two', status: 'todo', projectId: 'p2' }] },
+    })
+  })
+
   it('GET answers the task dependencies for the caller', async () => {
     await expect((await route('projects/[projectId]/[taskRef]/dependencies/index.get'))(event)).resolves.toEqual({
       success: true,

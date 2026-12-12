@@ -30,8 +30,9 @@
     </div>
 
     <!--
-      A two-line row like a mobile issues list, the same on every width: the status circle (also the Done checkbox),
-      the title, then key · assignees · project · due · Ready / Blocked / Waiting · priority · labels. Done and Assign: see `actions`.
+      A row like a mobile issues list, the same on every width: the status circle (also the Done checkbox), the title,
+      then key · assignees · due · Ready / Blocked / Waiting · priority · project · labels, wrapping onto more lines when
+      short of room. Done and Assign: see `actions`.
     -->
     <div
       class="relative flex cursor-default touch-pan-y items-start gap-2.5 px-4 py-2.5 text-sm [-webkit-touch-callout:none] focus-visible:outline-none"
@@ -80,8 +81,14 @@
           @keydown.enter.exact.prevent="onRowEnter"
           >{{ task.title }}</a
         >
-        <!-- One line: the project name gives way (truncates) before the key, due date and priority. -->
-        <div class="mt-0.5 flex min-w-0 items-center gap-x-2 overflow-hidden text-xs text-muted-foreground">
+        <!--
+          The meta line wraps onto a second line when it runs out of room (phones, the docked pane), so no item is cut
+          off or drawn over another; long items (project, assignees, chips, labels) truncate within their own width.
+        -->
+        <div
+          class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+          :data-testid="`task-row-meta-${task.key}`"
+        >
           <span class="shrink-0 font-mono">{{ task.key }}</span>
           <!-- Who it is assigned to, on the left with the rest (#230). -->
           <span
@@ -98,10 +105,11 @@
             :data-testid="`task-row-unassigned-${task.key}`"
             >Unassigned</span
           >
-          <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
-          <TaskStateChips :task="task" class="shrink" />
+          <TaskStateChips :task="task" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
+          <!-- The project goes after what matters more, so it is the first to wrap. -->
+          <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
           <span v-if="moreLabels" class="shrink-0">+{{ moreLabels }}</span>
           <!-- Phones reach the issue from the task's own menu; wider screens link it here. -->

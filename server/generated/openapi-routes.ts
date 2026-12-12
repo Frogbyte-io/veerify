@@ -1665,10 +1665,10 @@ export const openapiPaths = {
           "description": "Invalid personal API key"
         },
         "403": {
-          "description": "No access to the project"
+          "description": "No access to the project, or its Feedback tool is off (FEEDBACK_DISABLED)"
         },
         "404": {
-          "description": "Project or product not found (private products answer 404 to anonymous callers)"
+          "description": "Project or product not found (private products answer 404 to anonymous callers, and so does a public project with Feedback off)"
         },
         "429": {
           "description": "Rate limit exceeded"
@@ -9257,7 +9257,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Create project",
-      "description": "Creates a project in the active organization together with its default product (same name and slug) and default categories. Organization owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Creates a project in the active organization together with its default product (same name and slug) and default categories. Every tool switch is stored: the tools listed in `tools` are on, all others off (no tools when `tools` is omitted). Organization owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createProject",
       "security": [
         {
@@ -9296,7 +9296,25 @@ export const openapiPaths = {
                 },
                 "isPublic": {
                   "type": "boolean",
-                  "default": true
+                  "default": true,
+                  "description": "Whether the public site (feedback board, roadmap, changelog) is open to anyone"
+                },
+                "tools": {
+                  "type": "array",
+                  "description": "Tools to switch on. Omitted or empty means no tools.",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "feedbackEnabled",
+                      "roadmapEnabled",
+                      "changelogEnabled",
+                      "supportEnabled",
+                      "marketingEnabled",
+                      "statusEnabled",
+                      "newsletterEnabled",
+                      "tasksEnabled"
+                    ]
+                  }
                 }
               }
             }
@@ -9410,7 +9428,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -9477,7 +9495,7 @@ export const openapiPaths = {
                   "properties": {
                     "feedbackEnabled": {
                       "type": "boolean",
-                      "description": "Feedback tool (default true)"
+                      "description": "Feedback tool (unset: on, for older projects)"
                     },
                     "roadmapEnabled": {
                       "type": "boolean",
@@ -12343,6 +12361,49 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/projects/{slug}/setup": {
+    "get": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Get project setup progress",
+      "description": "For each tool that is on and has a first step, whether that step is done (for example Inbox: an address delivers into an inbox; Status: a monitor exists). Drives the dashboard's setup checklist. Any project member. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getProjectSetup",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ done: { [toolKey]: boolean } }` for the tools that are on"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
+        }
+      }
+    }
+  },
   "/api/projects/{slug}/statuses": {
     "get": {
       "tags": [
@@ -12622,6 +12683,141 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or status not found"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/tools": {
+    "get": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "List project tools",
+      "description": "Every tool (Feedback, Roadmap, Changelog, Inbox, Marketing, Status, Newsletter, Tasks) with whether it is on for the project, whether it has public pages, the tools it builds on (`requires`), its settings page and its first setup step. Also the project's public-site flag. Any project member. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listProjectTools",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ isPublic, hasPublicSite, tools: [{ key, label, description, enabled, publicSite, requires, settingsUrl, firstStep }] }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Switch project tools on or off",
+      "description": "Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateProjectTools",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "tools": {
+                  "type": "object",
+                  "description": "Tool key → on (true) or off (false); tools not listed stay as they are",
+                  "properties": {
+                    "feedbackEnabled": {
+                      "type": "boolean"
+                    },
+                    "roadmapEnabled": {
+                      "type": "boolean"
+                    },
+                    "changelogEnabled": {
+                      "type": "boolean"
+                    },
+                    "supportEnabled": {
+                      "type": "boolean",
+                      "description": "Inbox"
+                    },
+                    "marketingEnabled": {
+                      "type": "boolean"
+                    },
+                    "statusEnabled": {
+                      "type": "boolean"
+                    },
+                    "newsletterEnabled": {
+                      "type": "boolean"
+                    },
+                    "tasksEnabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "isPublic": {
+                  "type": "boolean",
+                  "description": "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The project's tools after the change (see listProjectTools)"
+        },
+        "400": {
+          "description": "Validation failed: unknown tool key, or nothing to change"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
         }
       }
     }
@@ -15854,7 +16050,7 @@ export const openapiPaths = {
           "description": "Invalid product or category selection"
         },
         "403": {
-          "description": "Not a member of this inbox or a project admin"
+          "description": "Not a member of this inbox or a project admin, or the project's Feedback tool is off"
         },
         "404": {
           "description": "Conversation not found"
@@ -15888,7 +16084,7 @@ export const openapiPaths = {
           "description": "Feedback is not part of this project"
         },
         "403": {
-          "description": "Not a member of this inbox or a project admin"
+          "description": "Not a member of this inbox or a project admin, or the project's Feedback tool is off"
         },
         "404": {
           "description": "Conversation or feedback not found"
@@ -20759,6 +20955,71 @@ export const openapiPaths = {
         "404": {
           "description": "Project",
           "task or the other task not found": null
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/dependencies/candidates": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Find tasks to link as dependencies",
+      "description": "Tasks the caller could link to this one, by title or key (`q`, at least two characters), any status, most recently updated first, at most 30. A project task searches the projects of its own workspace the caller can open with Tasks on (whatever the active workspace is); a personal task searches the caller's personal tasks. Leaves out the task itself. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "findTaskDependencyCandidates",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks }`: id, key, title, status, projectId"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
         }
       }
     }
@@ -25779,6 +26040,9 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Missing, unknown, or revoked app key"
+        },
+        "403": {
+          "description": "The project's Feedback tool is off (FEEDBACK_DISABLED)"
         },
         "429": {
           "description": "Rate limit exceeded"

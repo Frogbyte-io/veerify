@@ -133,6 +133,8 @@ export async function openProjectTasks(
         ? page.getByTestId('task-timeline')
         : page.getByTestId('tasks-page').locator('[data-testid="task-groups"], [data-testid="tasks-empty"]')
   await ready.first().waitFor({ timeout: PAGE_LOAD })
+  // Server-rendered controls answer clicks only once the page is hydrated.
+  await page.locator('[data-testid="tasks-page"][data-hydrated="true"]').waitFor({ timeout: PAGE_LOAD })
 }
 
 /** Picks an option of a Tasks page filter chip (`task-chip-<chip>`) by its visible name. */

@@ -309,7 +309,8 @@ export default {
       return ['flex items-center gap-2 text-muted-foreground', this.customize && this.isOff(part) ? 'opacity-50' : '']
     },
     ddClass(part) {
-      return this.customize && this.isOff(part) ? 'opacity-50' : ''
+      // min-w-0: a long value (assignee names) truncates instead of widening the grid past the pane.
+      return this.customize && this.isOff(part) ? 'min-w-0 opacity-50' : 'min-w-0'
     },
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status

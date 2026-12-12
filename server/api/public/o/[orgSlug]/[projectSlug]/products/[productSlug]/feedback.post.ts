@@ -46,6 +46,7 @@ import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-acce
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { autoFileNewFeedback, lockForAutoFiling, type FiledFeedback } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
+import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
 
 const submitFeedbackSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200, 'Title too long'),
@@ -68,6 +69,7 @@ export default defineEventHandler(async (event) => {
   const body = await validateBody(event, submitFeedbackSchema)
 
   const { project: proj } = await resolvePublicProject(orgSlug!, projectSlug!)
+  requirePublicFeedbackBoard(proj)
   const prod = await requirePublicProduct(proj, productSlug!)
 
   if (!session?.user && !body.authorName) {

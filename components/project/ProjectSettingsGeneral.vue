@@ -27,9 +27,26 @@
 
     <SettingsSection
       title="Visibility"
-      description="Control whether this project has a public site. Each product also has its own public or private setting."
+      :description="
+        hasPublicTools
+          ? `Who can see ${publicToolNames} on the public site. Each product also has its own public or private setting.`
+          : 'This project has no public pages yet.'
+      "
     >
       <SettingsRow
+        v-if="!hasPublicTools"
+        icon="lucide:eye-off"
+        label="No public site"
+        description="Feedback, Roadmap and Changelog have public pages. Switch one on in Tools to decide who can see them."
+        muted
+        data-testid="project-visibility-no-public-tools"
+      >
+        <Button as-child variant="outline" size="sm">
+          <NuxtLink to="/project/settings?tab=tools">Open Tools</NuxtLink>
+        </Button>
+      </SettingsRow>
+      <SettingsRow
+        v-else
         icon="lucide:eye"
         label="Public site"
         description="When enabled, anyone can visit the project's public pages (public products only) without logging in."
@@ -37,7 +54,10 @@
         <Switch v-model="form.isPublic" aria-label="Public site" />
       </SettingsRow>
 
-      <div v-if="publicUrl" class="flex items-center justify-between gap-2 bg-muted/40 px-4 py-3">
+      <div
+        v-if="hasPublicTools && form.isPublic && publicUrl"
+        class="flex items-center justify-between gap-2 bg-muted/40 px-4 py-3"
+      >
         <p class="min-w-0 text-sm">
           <span class="font-medium">Public URL:</span>
           <span class="ml-1 break-all text-muted-foreground">{{ publicUrl }}</span>
@@ -67,6 +87,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { buildPublicBoardUrl } from '~/lib/public-board-url'
+import { MODULES, hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsGeneral',
@@ -97,6 +118,16 @@ export default {
     }
   },
   computed: {
+    modules() {
+      return resolveProjectModules(this.project.settings)
+    },
+    hasPublicTools() {
+      return hasPublicSiteTool(this.modules)
+    },
+    publicToolNames() {
+      const names = MODULES.filter((m) => m.publicSite && this.modules[m.key]).map((m) => m.label.toLowerCase())
+      return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || ''
+    },
     hasChanges() {
       return (
         this.form.name !== (this.project.name || '') ||

@@ -47,7 +47,7 @@
             <Badge variant="outline">{{
               project.accessMode === 'restricted' ? 'Restricted' : 'Whole workspace'
             }}</Badge>
-            <Badge variant="outline">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
+            <Badge variant="outline">{{ publicSiteLabel(project) }}</Badge>
             <span>{{ project.productCount }} product{{ project.productCount === 1 ? '' : 's' }}</span>
           </p>
         </div>
@@ -97,6 +97,7 @@
 
 <script>
 import { apiErrorMessage } from '~/lib/api-error'
+import { publicSiteLabel } from '~/lib/modules'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 
 export default {
@@ -125,6 +126,7 @@ export default {
   },
 
   methods: {
+    publicSiteLabel,
     async load() {
       this.isLoading = true
       this.error = null

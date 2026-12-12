@@ -69,7 +69,7 @@ async function login(page: Page, credentials = { email: TEST_EMAIL, password: TE
 }
 
 async function createTasksProject(page: Page, name: string, slug: string) {
-  const created = await page.request.post('/api/projects', { data: { name, slug } })
+  const created = await page.request.post('/api/projects', { data: { tools: ['feedbackEnabled'], name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const on = await page.request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()

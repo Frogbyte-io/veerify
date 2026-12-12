@@ -664,4 +664,7 @@ export const addTaskDependencySchema = z
   .strict()
   .refine((value) => Boolean(value.needs) !== Boolean(value.unlocks), 'Send needs or unlocks (one task)')
 
+/** `GET …/[taskRef]/dependencies/candidates`: tasks to link, by title or key. */
+export const taskDependencyCandidatesQuerySchema = z.object({ q: z.string().trim().min(2).max(100) })
+
 export const removeTaskDependencyQuerySchema = z.object({ direction: z.enum(['needs', 'unlocks']) })

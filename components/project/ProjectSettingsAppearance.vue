@@ -20,12 +20,12 @@
       @change="handleFileSelect('banner', $event)"
     />
 
-    <SettingsSection title="Board Appearance" description="Customize how your public feedback board looks.">
+    <SettingsSection title="Public site appearance" description="Customize how your public site looks.">
       <FieldGroup class="p-4">
         <Field>
           <FieldLabel>Accent Color</FieldLabel>
           <ColorPicker v-model="form.accentColor" />
-          <FieldDescription class="text-[13px]">Used for buttons and links on your public board.</FieldDescription>
+          <FieldDescription class="text-[13px]">Used for buttons and links on your public site.</FieldDescription>
         </Field>
 
         <Field>
@@ -38,12 +38,11 @@
             <option value="light">Always Light</option>
             <option value="dark">Always Dark</option>
           </select>
-          <FieldDescription class="text-[13px]"
-            >Controls the default theme for your public feedback board.</FieldDescription
-          >
+          <FieldDescription class="text-[13px]">Controls the default theme for your public site.</FieldDescription>
         </Field>
 
-        <Field>
+        <!-- Vote buttons exist only on the feedback board -->
+        <Field v-if="modules.feedbackEnabled">
           <FieldLabel>Vote Style</FieldLabel>
           <div
             class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7"
@@ -73,14 +72,14 @@
         </Field>
       </FieldGroup>
 
-      <SettingsRow description="Display a small attribution badge on your public board.">
+      <SettingsRow description="Display a small attribution badge on your public site.">
         <template #label>Show "Powered by Veerify"</template>
         <Switch v-model="form.showPoweredBy" data-testid="appearance-toggle-powered-by" />
       </SettingsRow>
 
       <SettingsRow
         label="Show GitHub footer links"
-        description="Display open-source and issue-report links in the public board footer."
+        description="Display open-source and issue-report links in the public site footer."
       >
         <Switch v-model="form.showGithubFooter" data-testid="appearance-toggle-github-footer" />
       </SettingsRow>
@@ -194,7 +193,9 @@
             }"
           />
           <div v-if="!previewBannerUrl" class="absolute inset-0 flex items-end px-5 pb-3">
-            <p class="text-white/60 text-xs font-medium tracking-wide uppercase">Feedback Board</p>
+            <p class="text-white/60 text-xs font-medium tracking-wide uppercase">
+              {{ previewTabs[0]?.label || 'Public site' }}
+            </p>
           </div>
           <!-- Hover overlay -->
           <div
@@ -261,103 +262,118 @@
           <h2 class="text-xl font-bold text-foreground">{{ project.name }}</h2>
           <p v-if="project.description" class="text-xs text-muted-foreground mt-1">{{ project.description }}</p>
 
-          <!-- Navigation tabs -->
-          <div class="flex items-center gap-1 mt-4 border-b">
+          <!-- Navigation tabs: the tools with public pages that are on -->
+          <div v-if="previewTabs.length" class="flex items-center gap-1 mt-4 border-b">
             <span
+              v-for="(tab, index) in previewTabs"
+              :key="tab.key"
               class="px-3 py-1.5 text-xs font-medium border-b-2 -mb-px flex items-center gap-1"
-              :style="{ borderColor: form.accentColor, color: form.accentColor }"
+              :class="index === 0 ? '' : 'text-muted-foreground border-transparent'"
+              :style="index === 0 ? { borderColor: form.accentColor, color: form.accentColor } : undefined"
             >
-              <Icon name="lucide:message-square" class="w-3 h-3" />
-              Feedback
-            </span>
-            <span
-              class="px-3 py-1.5 text-xs font-medium text-muted-foreground border-b-2 border-transparent -mb-px flex items-center gap-1"
-            >
-              <Icon name="lucide:map" class="w-3 h-3" />
-              Roadmap
+              <Icon :name="tab.icon" class="w-3 h-3" />
+              {{ tab.label }}
             </span>
           </div>
         </div>
 
-        <!-- Stats -->
-        <div class="grid grid-cols-4 gap-3 px-5 pb-4 bg-background">
-          <div class="rounded-lg border bg-card p-3">
-            <p class="text-[10px] text-muted-foreground">Total</p>
-            <p class="text-lg font-bold text-foreground">12</p>
-          </div>
-          <div class="rounded-lg border bg-card p-3">
-            <p class="text-[10px] text-muted-foreground">Open</p>
-            <p class="text-lg font-bold text-orange-600">7</p>
-          </div>
-          <div class="rounded-lg border bg-card p-3">
-            <p class="text-[10px] text-muted-foreground">In Progress</p>
-            <p class="text-lg font-bold text-blue-600">3</p>
-          </div>
-          <div class="rounded-lg border bg-card p-3">
-            <p class="text-[10px] text-muted-foreground">Completed</p>
-            <p class="text-lg font-bold text-green-600">2</p>
-          </div>
-        </div>
-
-        <!-- Actions bar -->
-        <div class="px-5 pb-4 bg-background flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <div class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1">
-              All Status
-              <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+        <!-- The feedback board, while Feedback is on -->
+        <div v-if="modules.feedbackEnabled">
+          <!-- Stats -->
+          <div class="grid grid-cols-4 gap-3 px-5 pb-4 bg-background">
+            <div class="rounded-lg border bg-card p-3">
+              <p class="text-[10px] text-muted-foreground">Total</p>
+              <p class="text-lg font-bold text-foreground">12</p>
             </div>
-            <div class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1">
-              Category
-              <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+            <div class="rounded-lg border bg-card p-3">
+              <p class="text-[10px] text-muted-foreground">Open</p>
+              <p class="text-lg font-bold text-orange-600">7</p>
+            </div>
+            <div class="rounded-lg border bg-card p-3">
+              <p class="text-[10px] text-muted-foreground">In Progress</p>
+              <p class="text-lg font-bold text-blue-600">3</p>
+            </div>
+            <div class="rounded-lg border bg-card p-3">
+              <p class="text-[10px] text-muted-foreground">Completed</p>
+              <p class="text-lg font-bold text-green-600">2</p>
             </div>
           </div>
-          <button
-            type="button"
-            class="h-8 rounded-md px-3 text-xs font-medium text-white flex items-center gap-1.5"
-            :style="{ backgroundColor: form.accentColor }"
-          >
-            <Icon name="lucide:plus" class="w-3 h-3" />
-            Submit Feedback
-          </button>
-        </div>
 
-        <!-- Mock feedback items -->
-        <div class="px-5 pb-5 space-y-3 bg-background">
-          <div v-for="item in mockFeedbackItems" :key="item.id" class="rounded-lg border bg-card p-3 flex gap-3">
-            <!-- Vote column -->
-            <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
-              <button
-                type="button"
-                class="p-1 rounded hover:bg-accent transition-colors"
-                :style="{ color: item.voted ? form.accentColor : undefined }"
+          <!-- Actions bar -->
+          <div class="px-5 pb-4 bg-background flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <div
+                class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1"
               >
-                <Icon :name="voteIcons.up" class="w-4 h-4" />
-              </button>
-              <span class="text-xs font-semibold leading-none">{{ item.votes }}</span>
-              <button type="button" class="p-1 rounded hover:bg-accent transition-colors text-muted-foreground">
-                <Icon :name="voteIcons.down" class="w-4 h-4" />
-              </button>
+                All Status
+                <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+              </div>
+              <div
+                class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1"
+              >
+                Category
+                <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+              </div>
             </div>
-            <!-- Content -->
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium text-foreground">{{ item.title }}</p>
-              <p class="text-xs text-muted-foreground mt-0.5 line-clamp-1">{{ item.body }}</p>
-              <div class="flex items-center gap-2 mt-2">
-                <span
-                  v-if="item.category"
-                  class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium"
-                  :style="{ backgroundColor: item.category.color + '20', color: item.category.color }"
+            <button
+              type="button"
+              class="h-8 rounded-md px-3 text-xs font-medium text-white flex items-center gap-1.5"
+              :style="{ backgroundColor: form.accentColor }"
+            >
+              <Icon name="lucide:plus" class="w-3 h-3" />
+              Submit Feedback
+            </button>
+          </div>
+
+          <!-- Mock feedback items -->
+          <div class="px-5 pb-5 space-y-3 bg-background">
+            <div v-for="item in mockFeedbackItems" :key="item.id" class="rounded-lg border bg-card p-3 flex gap-3">
+              <!-- Vote column -->
+              <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
+                <button
+                  type="button"
+                  class="p-1 rounded hover:bg-accent transition-colors"
+                  :style="{ color: item.voted ? form.accentColor : undefined }"
                 >
-                  {{ item.category.name }}
-                </span>
-                <span class="text-[10px] text-muted-foreground">{{ item.status }}</span>
-                <span class="text-[10px] text-muted-foreground ml-auto flex items-center gap-1">
-                  <Icon name="lucide:message-circle" class="w-3 h-3" />
-                  {{ item.comments }}
-                </span>
+                  <Icon :name="voteIcons.up" class="w-4 h-4" />
+                </button>
+                <span class="text-xs font-semibold leading-none">{{ item.votes }}</span>
+                <button type="button" class="p-1 rounded hover:bg-accent transition-colors text-muted-foreground">
+                  <Icon :name="voteIcons.down" class="w-4 h-4" />
+                </button>
+              </div>
+              <!-- Content -->
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-medium text-foreground">{{ item.title }}</p>
+                <p class="text-xs text-muted-foreground mt-0.5 line-clamp-1">{{ item.body }}</p>
+                <div class="flex items-center gap-2 mt-2">
+                  <span
+                    v-if="item.category"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium"
+                    :style="{ backgroundColor: item.category.color + '20', color: item.category.color }"
+                  >
+                    {{ item.category.name }}
+                  </span>
+                  <span class="text-[10px] text-muted-foreground">{{ item.status }}</span>
+                  <span class="text-[10px] text-muted-foreground ml-auto flex items-center gap-1">
+                    <Icon name="lucide:message-circle" class="w-3 h-3" />
+                    {{ item.comments }}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
+        </div>
+        <div
+          v-else
+          class="bg-background px-5 pb-6 text-xs text-muted-foreground"
+          data-testid="appearance-preview-no-board"
+        >
+          {{
+            previewTabs.length
+              ? 'Your roadmap and changelog pages use this logo, banner and colour.'
+              : 'Switch on Feedback, Roadmap or Changelog in Tools to publish pages with this look.'
+          }}
         </div>
 
         <!-- Footer -->
@@ -407,6 +423,11 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { MODULE_KEYS, resolveProjectModules } from '~/lib/modules'
+
+function withoutToolSwitches(settings) {
+  return Object.fromEntries(Object.entries(settings || {}).filter(([key]) => !MODULE_KEYS.includes(key)))
+}
 
 const IMAGE_RULES = {
   logo: {
@@ -475,6 +496,18 @@ export default {
         customFooterSecondaryLabel: settings.customFooterSecondaryLabel || '',
         customFooterSecondaryUrl: settings.customFooterSecondaryUrl || '',
       }
+    },
+    modules() {
+      return resolveProjectModules(this.project?.settings)
+    },
+    // Public tabs of the preview, in the order the site shows them
+    previewTabs() {
+      const tabs = [
+        { key: 'feedbackEnabled', label: 'Feedback', icon: 'lucide:message-square' },
+        { key: 'roadmapEnabled', label: 'Roadmap', icon: 'lucide:map' },
+        { key: 'changelogEnabled', label: 'Changelog', icon: 'lucide:newspaper' },
+      ]
+      return tabs.filter((tab) => this.modules[tab.key])
     },
     voteStyleOptions() {
       return [
@@ -744,7 +777,8 @@ export default {
         }
 
         const settingsPayload = {
-          ...existingSettings,
+          // Tool switches are left out (the server keeps them), so this copy can never switch a tool back
+          ...withoutToolSwitches(existingSettings),
           accentColor: this.form.accentColor,
           showPoweredBy: this.form.showPoweredBy,
           showGithubFooter: this.form.showGithubFooter,
