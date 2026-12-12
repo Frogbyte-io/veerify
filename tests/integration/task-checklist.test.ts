@@ -222,7 +222,7 @@ describe('task checklists (real Postgres)', () => {
       .where(eq(taskChecklistItem.id, b.id))
     await addChecklistItem(f.proj.id, t.id, f.ownerId, { text: 'Between', afterItemId: a.id })
     expect(await texts(f.proj.id, t.id)).toEqual(['A', 'Between', 'B'])
-    // One update spread the old items out again; the new one went between them.
+    // The old items are spread out again (1×, 2× the step); the new one went between them.
     const rows = await db
       .select({ text: taskChecklistItem.text, position: taskChecklistItem.position })
       .from(taskChecklistItem)

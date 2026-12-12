@@ -102,7 +102,7 @@ async function rebalance(tx: Tx, rows: TaskChecklistItemRow[]): Promise<TaskChec
     await tx.execute(sql`
       update ${taskChecklistItem} set position = v.position
       from (values ${values}) as v(id, position)
-      where ${taskChecklistItem.id} = v.id`)
+      where ${taskChecklistItem.id} = v.id and ${taskChecklistItem.taskId} = ${rows[0]!.taskId}`)
   }
   return result
 }
