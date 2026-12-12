@@ -8,7 +8,7 @@
         }}</span>
       </h3>
 
-      <div v-if="loading && !data" class="space-y-2" data-testid="task-agent-loading">
+      <div v-if="!data && !error" class="space-y-2" data-testid="task-agent-loading">
         <Skeleton class="h-20 w-full" />
         <Skeleton class="h-7 w-48" />
       </div>
@@ -152,6 +152,8 @@ export default {
       visible: false,
       /** The task changed since the prompt was read. */
       stale: false,
+      /** Counts task changes, so a read that started before one does not clear `stale`. */
+      changes: 0,
     }
   },
   computed: {
@@ -201,31 +203,45 @@ export default {
     this.observer.observe(this.$el)
   },
   beforeUnmount() {
+    this.unmounted = true
     this.request++
     this.observer?.disconnect()
   },
   methods: {
     /** The task (or its links, epic, handoffs) changed: read the prompt again now if it is on screen, else later. */
     refresh() {
-      if (this.visible && !this.headless) this.load({ quiet: true })
+      this.changes++
+      // An open dialog follows too, so its draft, Undo edits and Start compare with the current prompt.
+      if ((this.visible && !this.headless) || this.editing) this.load({ quiet: true })
       else if (this.data) this.stale = true
     },
-    async load({ quiet = false } = {}) {
+    /**
+     * Reads the prompt. Resolves with it, or undefined when the read failed; a read overtaken by a newer one resolves
+     * with the newer one's result, so callers waiting for it (Copy) are not left without a prompt.
+     */
+    load(options) {
+      const promise = this.read(options)
+      this.current = promise
+      return promise
+    },
+    async read({ quiet = false } = {}) {
       if (!this.api) return
       const request = ++this.request
+      const changes = this.changes
       const api = this.api
       if (!quiet) this.loading = true
       this.error = ''
       try {
         const response = await $fetch(`${api}/agent-prompt`)
-        if (request !== this.request) return
+        if (request !== this.request) return this.unmounted ? undefined : this.current
         // An open, unedited draft follows the new prompt; an edited one is kept as it is.
         if (this.editing && this.data && this.draft === this.data.prompt) this.draft = response.data.prompt
         this.data = response.data
-        this.stale = false
+        // A change while this read was on its way still needs another read.
+        if (changes === this.changes) this.stale = false
         return response.data
       } catch (err) {
-        if (request !== this.request) return
+        if (request !== this.request) return this.unmounted ? undefined : this.current
         // A quiet refresh keeps the prompt shown.
         if (!quiet || !this.data) this.error = apiErrorMessage(err, 'Could not load the agent prompt')
       } finally {
@@ -249,15 +265,18 @@ export default {
         await this.writeClipboard(text !== undefined ? text : this.data.prompt)
         return
       }
+      // A failed re-read of a stale prompt still copies the one already shown.
       const pending = this.load({ quiet: Boolean(this.data) }).then((loaded) => {
-        if (!loaded) throw new Error('Could not load the agent prompt')
-        return loaded.prompt
+        const prompt = loaded?.prompt ?? this.data?.prompt
+        if (prompt === undefined) throw new Error('Could not load the agent prompt')
+        return prompt
       })
       // Without a handler, a failed read would also be reported as unhandled while the clipboard waits for it.
       pending.catch(() => {})
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         try {
           const blob = pending.then((value) => new Blob([value], { type: 'text/plain' }))
+          blob.catch(() => {})
           await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
           toast.success('Prompt copied')
           return
