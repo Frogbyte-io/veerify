@@ -444,6 +444,28 @@ export async function taskToDto(space: TaskSpace, row: TaskRow, viewerUserId?: s
   return dto!
 }
 
+/**
+ * Live tasks of one project matching `where`, as DTOs for `viewerUserId`, ordered by number (Stage 12I's plan read;
+ * 12G's epic map reads slimmer rows of its own). At most `limit`.
+ */
+export async function projectTaskDtos(
+  projectId: string,
+  where: SQL,
+  viewerUserId: string,
+  limit: number
+): Promise<TaskDto[]> {
+  const space: TaskSpace = { kind: 'project', projectId }
+  const settings = await spaceInfo(space)
+  if (!settings) return []
+  const rows = await db
+    .select()
+    .from(task)
+    .where(and(spaceWhere(space), isNull(task.deletedAt), where))
+    .orderBy(asc(task.number))
+    .limit(limit)
+  return toDtos(rows, () => settings.key, viewerUserId)
+}
+
 /** The last position in a status column of the space, or null when the column is empty. */
 export async function lastPosition(tx: Tx, space: TaskSpace, status: TaskStatus): Promise<number | null> {
   const [row] = await tx
