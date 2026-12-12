@@ -305,6 +305,11 @@ project is a filter (`lib/task-view-config.ts`).
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
   now.
 
+- Checklists (Stage 12B, `task_checklist_item`): write items only through `server/services/tasks/checklist.ts`
+  (`insertChecklistItems` inside a transaction that holds the task's space lock, e.g. creating a task from the library);
+  it keeps the 100-item cap and the `checklist_changed` activity. Never synced to GitHub; `- [ ]` lines in descriptions
+  stay description text.
+
 ### Task dependencies and Waiting (Stage 12A)
 
 Plan: `docs/plans/2026-12-12-task-planning/stage-12a-dependencies.md`. "Needs" / "Unlocks" in `task_dependency`;

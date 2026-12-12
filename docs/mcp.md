@@ -294,6 +294,20 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 
+### "Work through a task's checklist"
+
+Tasks carry a checklist (Stage 12B): short items in order, each open or done. Every task in a list answer has
+`checklist: { done, total }`; the items come from their own route. Checklists stay in Veerify (never sent to GitHub).
+
+1. `call_api` `GET /api/tasks/projects/{projectId}/{taskKey}/checklist` lists the items (`id`, `text`, `done`, …).
+2. `POST …/checklist` with `{ "text": "Order parts" }` adds one at the end (`afterItemId` places it; `null` = first). At
+   most 100 items per task, 500 characters each.
+3. `PATCH …/checklist/{itemId}` with `{ "done": true }` ticks it (`text` renames it); `DELETE …/checklist/{itemId}`
+   removes it; `POST …/checklist/{itemId}/move` with `{ "afterItemId": "<id>" | null }` reorders.
+
+Each change (not a reorder) is written to the task's activity. On an OAuth connection, `get_task` returns the items and
+`update_task` takes `checklist: { add, check, uncheck, remove }`, naming items by id or exact text.
+
 ### "Plan the order of this work, then pick up what is ready"
 
 Tasks can need other tasks done first (Stage 12A). Every task response carries `needs` and `unlocks` (linked tasks
@@ -524,26 +538,26 @@ Try it in your dot with the checklist below; if it is not offered, use the email
 
 No `call_api`, no imports, no mail setup. Tools you did not allow are not offered.
 
-| Tool                            | Needs                          | Does                                                                                             |
-| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                          |
-| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
-| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
-| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready` and `waiting`       |
-| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
-| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |
-| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                 |
-| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |
-| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                            |
-| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`       |
-| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                     |
-| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                      |
-| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                              |
-| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                               |
-| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                        |
-| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                        |
+| Tool                            | Needs                          | Does                                                                                                      |
+| ------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                                   |
+| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"                 |
+| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                                       |
+| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                            |
+| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments, your reminders, `needs` / `unlocks` / `ready` and `waiting` |
+| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                                    |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title; checklist add / check / uncheck / remove           |
+| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                                    |
+| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                          |
+| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why          |
+| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                                     |
+| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`                |
+| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                              |
+| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                               |
+| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                                       |
+| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                                        |
+| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                                 |
+| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                                 |
 
 Reminders: a dot is always on, so it can check `list_my_tasks` with `due: "today"` or `"next7"` on its own schedule;
 `set_task_reminder` uses Veerify's own reminders (notification and email per your settings).

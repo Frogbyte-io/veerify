@@ -1,3 +1,5 @@
+import type { TaskChecklistSummary } from '~/lib/task-checklist'
+import { checklistSummaries } from './checklist'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
@@ -136,6 +138,8 @@ export type TaskDto = {
   github: TaskGithubDto | null
   /** Pull requests connected to the task on GitHub (#230): open first, then merged, then closed. */
   pullRequests: TaskPullRequestDto[]
+  /** Done and total checklist items (Stage 12B); `{ done: 0, total: 0 }` without a checklist. */
+  checklist: TaskChecklistSummary
   /** Tasks it needs done first (Stage 12A), that the viewer can open. */
   needs: TaskDependencyRef[]
   /** Tasks that need it, that the viewer can open. */
@@ -339,9 +343,10 @@ async function toDtos(
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const [github, pullRequests, dependencies] = await Promise.all([
+  const [github, pullRequests, checklists, dependencies] = await Promise.all([
     githubStateOfTasks(rows),
     pullRequestsOfTasks(rows),
+    checklistSummaries(ids),
     dependencyInfoOfTasks(rows, viewerUserId),
   ])
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
@@ -387,6 +392,7 @@ async function toDtos(
     completedAt: row.completedAt?.toISOString() ?? null,
     github: github.get(row.id) ?? null,
     pullRequests: pullRequests.get(row.id) ?? [],
+    checklist: checklists.get(row.id) ?? { done: 0, total: 0 },
     needs: dependencies.get(row.id)?.needs ?? [],
     unlocks: dependencies.get(row.id)?.unlocks ?? [],
     needsHidden: dependencies.get(row.id)?.needsHidden ?? 0,
@@ -681,7 +687,13 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
+  options: {
+    expectUpdatedAt?: string
+    position?: number
+    notAfter?: number
+    /** More writes in the same transaction, after the access checks (MCP `update_task`'s checklist changes). */
+    alsoInTransaction?: (tx: Tx) => Promise<void>
+  } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -788,6 +800,7 @@ export async function updateTask(
     // After the access rows: project, then epic, the order a project deletion takes them in.
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    await options.alsoInTransaction?.(tx)
     const [updated] = await tx
       .update(task)
       .set({

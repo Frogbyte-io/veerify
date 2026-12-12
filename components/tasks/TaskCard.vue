@@ -49,6 +49,7 @@
           <slot name="chip" />
           <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels />
+          <TaskChecklistChip :summary="task.checklist" />
           <Icon
             v-if="task.recurrence"
             name="lucide:repeat"
