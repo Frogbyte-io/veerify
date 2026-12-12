@@ -44,6 +44,13 @@
             @new-view="showSave = true"
             @open-library="openLibrary"
           />
+          <TaskMeetingCard
+            v-if="singleProjectId && meetingEnabled"
+            :project-id="singleProjectId"
+            :can-manage="Boolean(settingsLink)"
+            :reload-token="meetingReload"
+            @start="openMeeting"
+          />
         </div>
       </aside>
 
@@ -117,6 +124,19 @@
             </DropdownMenu>
           </div>
           <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="tasks-toolbar">
+            <!-- Meeting mode (Stage 12H): the project's weekly meeting (phones: the card in the views sheet). -->
+            <Button
+              v-if="singleProjectId && meetingEnabled"
+              variant="outline"
+              size="sm"
+              class="mr-1 h-8 shrink-0 px-2.5 max-sm:hidden"
+              title="Start the weekly meeting"
+              data-testid="tasks-meeting"
+              @click="openMeeting"
+            >
+              <Icon name="lucide:users" class="mr-1.5 h-4 w-4" />
+              Meeting
+            </Button>
             <!-- Sort in rounds (Stage 12D): the project's new tasks without priority or owner. -->
             <Button
               v-if="sortCount"
@@ -733,6 +753,14 @@
           @new-view="pickFromSheet(() => (showSave = true))"
           @open-library="pickFromSheet(() => openLibrary())"
         />
+        <TaskMeetingCard
+          v-if="singleProjectId && meetingEnabled"
+          class="mt-3"
+          :project-id="singleProjectId"
+          :can-manage="Boolean(settingsLink)"
+          :reload-token="meetingReload"
+          @start="pickFromSheet(() => openMeeting())"
+        />
       </SheetContent>
     </Sheet>
 
@@ -871,6 +899,13 @@
       @close="sortOpen = false"
       @applied="onSortApplied"
     />
+    <LazyTaskMeeting
+      v-if="meetingOpen && singleProjectId"
+      :project-id="singleProjectId"
+      :project-name="sortProjectName"
+      :sort-enabled="sortEnabled"
+      @close="onMeetingClose"
+    />
     <TaskLibraryDialog
       v-model:open="showLibrary"
       :projects="realProjects"
@@ -980,6 +1015,16 @@ export default {
       sortCount: 0,
       sortCountRequest: 0,
       sortOpen: false,
+      // Meeting mode (Stage 12H): the open meeting view, and a token that re-reads the meeting card.
+      meetingOpen: false,
+      meetingReload: 0,
+      /**
+       * The workspace shows the meeting (Workspace settings → Tasks planning), from the Sort count read; null until
+       * known for the project (the button waits, so a switched-off meeting never flashes).
+       */
+      meetingEnabled: null,
+      /** The workspace shows Sort in rounds (also inside the meeting). */
+      sortEnabled: true,
       // Choices of the filter chips for the projects in view (`lib/task-scoped-lists.ts`); areas (Stage 12G) also
       // order Group by area.
       ...scopedListData('people'),
@@ -1509,6 +1554,7 @@ export default {
     singleProjectId(id) {
       this.sortCount = 0
       if (!id) this.sortOpen = false
+      this.meetingOpen = false
       if (this.hydrated) this.loadSortCount()
     },
     searchText() {
@@ -1903,10 +1949,29 @@ export default {
       }
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/sort`, { query: { count: '1' } })
-        if (request === this.sortCountRequest && !this.left) this.sortCount = response?.data?.total || 0
+        // Hidden by the workspace (Workspace settings → Tasks planning): no button, no banner.
+        if (request === this.sortCountRequest && !this.left) {
+          this.sortCount = response?.data?.enabled === false ? 0 : response?.data?.total || 0
+          this.meetingEnabled = response?.data?.tools?.meeting !== false
+          this.sortEnabled = response?.data?.enabled !== false
+        }
       } catch {
-        if (request === this.sortCountRequest) this.sortCount = 0
+        if (request === this.sortCountRequest) {
+          this.sortCount = 0
+          // Unknown: the meeting stays offered (its card shows its own state).
+          this.meetingEnabled = true
+        }
       }
+    },
+
+    openMeeting() {
+      if (this.singleProjectId) this.meetingOpen = true
+    },
+
+    onMeetingClose({ changed } = {}) {
+      this.meetingOpen = false
+      this.meetingReload++
+      if (changed) this.refresh()
     },
 
     openSort() {

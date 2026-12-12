@@ -146,6 +146,8 @@
       </template>
     </SettingsSection>
 
+    <WorkspaceTaskPlanning v-if="!isLoading && organization" :organization="organization" />
+
     <!-- Danger Zone -->
     <SettingsSection
       v-if="organization"
