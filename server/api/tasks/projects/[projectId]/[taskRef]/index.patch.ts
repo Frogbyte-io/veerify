@@ -44,7 +44,9 @@
  *               title: { type: string, minLength: 1, maxLength: 300 }
  *               description: { type: string, maxLength: 50000, description: Markdown }
  *               type: { type: string, enum: [bug, story, task] }
- *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *               status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done] }
+ *               waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *               waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }
@@ -55,6 +57,7 @@
  *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
  *               removeLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Removes these labels from the task's current set (not with labelIds)" }
  *               epicId: { type: string, nullable: true, description: "An epic of this project, or null" }
+ *               areaId: { type: string, nullable: true, description: "An area of this project, or null to take the epic's area again" }
  *               startDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or before dueDate; null clears it" }
  *               dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or after startDate; null clears it" }
  *               recurrence:

@@ -3,6 +3,7 @@
  * where the old Tasks URLs go.
  */
 import { groupTasksByDue } from '~/lib/task-due'
+import { focusGroups, type FocusTask } from '~/lib/task-focus'
 import { ASSIGNEE_FILTER_MINE, listFiltersFromState, PROJECT_FILTER_NONE, type ViewState } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { groupTasksByLabel, groupTasksByProject, groupTasksByStatus, type TaskGroup } from '~/lib/tasks-view'
@@ -17,7 +18,9 @@ export const TASK_PAGE_SIZE = 100
 export const BOARD_TASK_LIMIT = 2000
 
 /** How many tasks a layout loads before Load more: the whole list (up to a cap) for column layouts. */
-export function taskLoadMinimum(layout: string | undefined): number {
+export function taskLoadMinimum(layout: string | undefined, group?: string): number {
+  // My focus (Stage 12E) counts and groups every open task of yours, like the boards.
+  if (layout === 'list' && group === 'focus') return BOARD_TASK_LIMIT
   return layout === 'board' || layout === 'people' ? BOARD_TASK_LIMIT : TASK_PAGE_SIZE
 }
 
@@ -53,6 +56,7 @@ type GroupableTask = {
   dueDate?: string | null
   labels?: { id: string; name: string; color: string }[]
   assignees?: { id: string; name: string }[]
+  area?: { id: string; name: string } | null
 }
 
 type ProjectRef = { id: string; name: string; isWorkspace?: boolean; isPersonal?: boolean }
@@ -67,7 +71,12 @@ export function groupTasksForView<T extends GroupableTask>(
   group: string,
   projects: readonly ProjectRef[],
   today: string,
-  options: { assignee?: string; assigneeName?: string } = {}
+  options: {
+    assignee?: string
+    assigneeName?: string
+    /** Area names in lane order (Stage 12G), for `area` grouping; others follow by name. */
+    areaOrder?: readonly string[]
+  } = {}
 ): TaskGroup<T>[] {
   const realProjects = projects.filter((project) => !project.isPersonal)
   switch (group) {
@@ -79,6 +88,13 @@ export function groupTasksForView<T extends GroupableTask>(
       ]
       return groups.filter((g) => g.tasks.length > 0)
     }
+    case 'focus':
+      // My focus renders its own sections (TaskFocusView); this is their order for the arrow keys and the modal.
+      return focusGroups(tasks as unknown as (T & FocusTask)[]).map(({ id, label, tasks: list }) => ({
+        id,
+        label,
+        tasks: list as T[],
+      }))
     case 'project':
       return groupTasksByProject(tasks, realProjects)
     case 'status':
@@ -105,9 +121,43 @@ export function groupTasksForView<T extends GroupableTask>(
       if (personal.length) groups.push({ id: PERSONAL_SPACE, label: 'Personal', tasks: personal })
       return groups
     }
+    case 'area':
+      return groupTasksByArea(tasks, options.areaOrder ?? [])
     default:
       return tasks.length ? [{ id: 'all', label: '', tasks: [...tasks] }] : []
   }
+}
+
+/**
+ * Stage 12G: one group per area name (ignoring case, so default areas of several projects line up), in `areaOrder`
+ * first, then by name; "No area" last. A group's id is the lowercased name (`none` for no area).
+ */
+export function groupTasksByArea<T extends { area?: { id: string; name: string } | null }>(
+  tasks: readonly T[],
+  areaOrder: readonly string[] = []
+): TaskGroup<T>[] {
+  const byName = new Map<string, TaskGroup<T>>()
+  const none: T[] = []
+  for (const task of tasks) {
+    if (!task.area) {
+      none.push(task)
+      continue
+    }
+    const key = task.area.name.toLowerCase()
+    const group = byName.get(key) ?? { id: `area:${key}`, label: task.area.name, tasks: [] }
+    group.tasks.push(task)
+    byName.set(key, group)
+  }
+  const rank = new Map(areaOrder.map((name, index) => [name.toLowerCase(), index]))
+  const groups = [...byName.entries()]
+    .sort(([a, ga], [b, gb]) => {
+      const ra = rank.get(a) ?? Number.MAX_SAFE_INTEGER
+      const rb = rank.get(b) ?? Number.MAX_SAFE_INTEGER
+      return ra - rb || ga.label.localeCompare(gb.label)
+    })
+    .map(([, group]) => group)
+  if (none.length) groups.push({ id: 'none', label: 'No area', tasks: none })
+  return groups
 }
 
 /**

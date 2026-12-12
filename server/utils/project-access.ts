@@ -25,6 +25,7 @@ import {
   feedback,
   type ProjectMemberRole,
 } from '~/server/database/schema/feedback'
+import { isModuleEnabled } from '~/lib/modules'
 import { createErrorResponse, ErrorCode } from './response'
 
 export type ProjectRow = typeof project.$inferSelect
@@ -108,6 +109,52 @@ export async function resolveProjectRole(
 
   if (membership) return membership.role === 'admin' ? 'admin' : 'member'
   return proj.accessMode === 'restricted' ? null : 'member'
+}
+
+/**
+ * Projects among `projectIds` whose tasks the viewer can open now: workspace member, project access (the rule of
+ * `resolveProjectRole` above, for many projects at once) and Tasks on. Three queries whatever the number of projects.
+ */
+export async function openableTaskProjectIds(
+  viewerUserId: string,
+  projectIds: string[],
+  executor: AccessExecutor = db
+): Promise<Set<string>> {
+  const ids = [...new Set(projectIds)]
+  if (!ids.length) return new Set()
+  const projects = await executor
+    .select({
+      id: project.id,
+      organizationId: project.organizationId,
+      accessMode: project.accessMode,
+      settings: project.settings,
+    })
+    .from(project)
+    .where(inArray(project.id, ids))
+  const orgIds = [...new Set(projects.map((row) => row.organizationId))]
+  const [roles, memberships] = await Promise.all([
+    orgIds.length
+      ? executor
+          .select({ organizationId: member.organizationId, role: member.role })
+          .from(member)
+          .where(and(eq(member.userId, viewerUserId), inArray(member.organizationId, orgIds)))
+      : Promise.resolve([]),
+    executor
+      .select({ projectId: projectMember.projectId })
+      .from(projectMember)
+      .where(and(eq(projectMember.userId, viewerUserId), inArray(projectMember.projectId, ids))),
+  ])
+  const roleByOrg = new Map(roles.map((row) => [row.organizationId, row.role || 'member']))
+  const explicit = new Set(memberships.map((row) => row.projectId))
+  const open = new Set<string>()
+  for (const row of projects) {
+    const role = roleByOrg.get(row.organizationId)
+    if (role === undefined) continue
+    if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) continue
+    if (row.accessMode === 'restricted' && !isOrganizationAdminRole(role) && !explicit.has(row.id)) continue
+    open.add(row.id)
+  }
+  return open
 }
 
 export async function getProjectById(projectId: string, executor: AccessExecutor = db): Promise<ProjectRow | null> {

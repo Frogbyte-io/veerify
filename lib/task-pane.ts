@@ -22,16 +22,23 @@ export const PANE_DOCK_MIN_ROOM = PANE_LIST_MIN_WIDTH + PANE_MIN_WIDTH
 /** One arrow key press on the resize handle. */
 export const PANE_KEY_STEP = 16
 
-/** The pane's fields and sections, in the order shown; each can be switched off (Choose fields…). */
+/**
+ * The pane's chips and sections, in the order shown; each can be switched off (Choose fields…). Stage 12L: status,
+ * assignees, due and priority are chips under the title, epic and labels one muted line below them; start date, GitHub
+ * details and activity are in the full view only.
+ */
 export const PANE_PARTS = [
   { key: 'status', label: 'Status' },
   { key: 'assignees', label: 'Assignees' },
+  { key: 'due', label: 'Due date' },
   { key: 'priority', label: 'Priority' },
-  { key: 'due', label: 'Due' },
-  { key: 'labels', label: 'Labels' },
   { key: 'epic', label: 'Epic' },
-  { key: 'github', label: 'GitHub' },
+  { key: 'area', label: 'Area' },
+  { key: 'labels', label: 'Labels' },
   { key: 'description', label: 'Description' },
+  { key: 'dependencies', label: 'Needs / Unlocks' },
+  { key: 'checklist', label: 'Checklist' },
+  { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const
 
@@ -39,6 +46,37 @@ export type PanePart = (typeof PANE_PARTS)[number]['key']
 
 /** What the compact pane shows of the fields (title, Done and Open aside). */
 export const PANE_COMPACT_PARTS: PanePart[] = ['status', 'assignees', 'due']
+
+/** Parts a personal task does not have (no people, epics or labels). */
+const PROJECT_ONLY_PARTS = new Set<string>(['assignees', 'epic', 'labels'])
+
+/** Choose fields…'s switches for a task. */
+export function panePartsFor(personal: boolean) {
+  return personal ? PANE_PARTS.filter((part) => !PROJECT_ONLY_PARTS.has(part.key)) : [...PANE_PARTS]
+}
+
+/**
+ * Stored prefs version. 1 (no `v`, #230): parts description, status, assignees, priority, due, labels, epic, github,
+ * dependencies, comments. 2 (Stage 12L): the same keys without `github` (the panel no longer shows GitHub details;
+ * its issue button stays in the header). Every other key kept its meaning, so a part someone switched off stays off.
+ */
+const PREFS_VERSION = 2
+
+/** Parts each stored version had that later versions retired: dropped when an older value is read. */
+const RETIRED_PARTS: Record<number, string[]> = { 1: ['github'] }
+
+/**
+ * A stored `off` list (written by prefs version `version`; no `v` is 1) in today's keys: retired parts dropped,
+ * unknown values ignored, each part once.
+ */
+export function migratePaneOff(off: unknown, version: number = PREFS_VERSION): PanePart[] {
+  if (!Array.isArray(off)) return []
+  const retired = new Set(
+    Object.entries(RETIRED_PARTS).flatMap(([since, parts]) => (version <= Number(since) ? parts : []))
+  )
+  const keys = off.filter((key): key is PanePart => typeof key === 'string' && !retired.has(key) && PART_KEYS.has(key))
+  return [...new Set(keys)]
+}
 
 export interface PanePrefs {
   /** The pane's width in px, as last set. */
@@ -76,9 +114,8 @@ export function parsePanePrefs(raw: string | null | undefined): PanePrefs {
   const stored = value as Record<string, unknown>
   prefs.width = clampPaneWidth(stored.width)
   prefs.hidden = stored.hidden === true
-  prefs.off = Array.isArray(stored.off)
-    ? [...new Set(stored.off.filter((key): key is PanePart => typeof key === 'string' && PART_KEYS.has(key)))]
-    : []
+  const version = typeof stored.v === 'number' && Number.isInteger(stored.v) ? stored.v : 1
+  prefs.off = migratePaneOff(stored.off, version)
   return prefs
 }
 
@@ -95,7 +132,12 @@ export function savePanePrefs(prefs: PanePrefs): void {
   try {
     window.localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ width: clampPaneWidth(prefs.width), hidden: prefs.hidden, off: prefs.off })
+      JSON.stringify({
+        v: PREFS_VERSION,
+        width: clampPaneWidth(prefs.width),
+        hidden: prefs.hidden,
+        off: migratePaneOff(prefs.off),
+      })
     )
   } catch {
     // Not remembered; the pane still works for this visit.

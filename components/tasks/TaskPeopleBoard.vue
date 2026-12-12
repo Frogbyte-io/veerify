@@ -15,6 +15,7 @@
         </div>
         <div class="relative flex-1">
           <VueDraggable
+            :key="`${column.id}:${renders[column.id] || 0}`"
             v-model="columns[column.id]"
             :group="{ name: 'people-tasks', pull: true, put: true }"
             :sort="false"
@@ -152,6 +153,8 @@ export default {
       chosenClass: TASK_CARD_CHOSEN_CLASS,
       /** The card whose Assign was tapped: `{ task, from }` (the column it was in). */
       picker: null,
+      /** Bumped per column after a drop touched it: that list is drawn again from the model (`redraw`). */
+      renders: {},
     }
   },
   computed: {
@@ -217,10 +220,21 @@ export default {
       this.dragging = true
       window.dispatchEvent(new Event(TASK_DRAG_START))
     },
-    onDragEnd() {
+    onDragEnd(evt) {
       this.dragging = false
       // What is shown comes from the page's tasks (a write in flight shows there optimistically).
       this.layout()
+      this.redraw([evt?.from?.dataset?.person, evt?.to?.dataset?.person])
+    },
+    /**
+     * Sortable moved the card's element itself; after a drop across columns a copy of it could stay behind in the
+     * column it left, outside Vue's list (shown twice, and the next drag there took the wrong card). Drawing the
+     * columns the drop touched again from the model leaves no such copy.
+     */
+    redraw(ids) {
+      const next = { ...this.renders }
+      for (const id of ids) if (id) next[id] = (next[id] || 0) + 1
+      this.renders = next
     },
     /** Why a column cannot be picked: the card is there now, or (a project task) that person is assigned already. */
     pickState(id) {

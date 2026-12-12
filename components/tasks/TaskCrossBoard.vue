@@ -1,5 +1,13 @@
 <template>
-  <div data-testid="task-cross-board" class="snap-x snap-mandatory overflow-x-auto pb-4 sm:snap-none">
+  <!-- Columns keep their width and scroll sideways; the right edge fades while more columns lie that way. -->
+  <div
+    ref="scroller"
+    data-testid="task-cross-board"
+    class="snap-x snap-mandatory overflow-x-auto pb-4 sm:snap-none"
+    :style="edgeMask"
+    :data-more-right="moreRight ? 'true' : undefined"
+    @scroll.passive="measure"
+  >
     <div class="flex min-w-max gap-4">
       <div
         v-for="column in statuses"
@@ -14,6 +22,7 @@
         </div>
         <div class="relative flex-1">
           <VueDraggable
+            :key="`${column.value}:${renders[column.value] || 0}`"
             v-model="columns[column.value]"
             :group="{ name: 'cross-tasks', pull: true, put: true }"
             :animation="150"
@@ -94,7 +103,22 @@ export default {
       dragDelay: BOARD_TOUCH_DRAG_DELAY_MS,
       chosenClass: TASK_CARD_CHOSEN_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      moreRight: false,
+      /** Bumped per column after a drop touched it: that list is drawn again from the model (`redraw`). */
+      renders: {},
+      resizeObserver: null,
     }
+  },
+  computed: {
+    /**
+     * Fades the right edge while more columns lie that way, so a cut-off column reads as "scroll for more". Not while
+     * dragging: the mask would also fade Sortable's drag image, which is drawn inside the board.
+     */
+    edgeMask() {
+      if (!this.moreRight || this.dragging) return undefined
+      const mask = 'linear-gradient(to right, #000 calc(100% - 32px), transparent 100%)'
+      return { maskImage: mask, WebkitMaskImage: mask }
+    },
   },
   watch: {
     tasks: {
@@ -108,7 +132,33 @@ export default {
       if (!this.dragging) this.layout()
     },
   },
+  mounted() {
+    this.measure()
+    if (typeof ResizeObserver === 'function' && this.$refs.scroller) {
+      this.resizeObserver = new ResizeObserver(() => this.measure())
+      this.resizeObserver.observe(this.$refs.scroller)
+    }
+  },
+  beforeUnmount() {
+    this.resizeObserver?.disconnect()
+  },
   methods: {
+    /**
+     * Sortable moved the card's element itself; after a drop across columns a copy of it could stay behind in the
+     * column it left, outside Vue's list (shown twice, and the next drag there took the wrong card). Drawing the
+     * columns the drop touched again from the model leaves no such copy.
+     */
+    redraw(statuses) {
+      const next = { ...this.renders }
+      for (const status of new Set(statuses)) if (status) next[status] = (next[status] || 0) + 1
+      this.renders = next
+    },
+    measure() {
+      const el = this.$refs.scroller
+      if (!el) return
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+      if (right !== this.moreRight) this.moreRight = right
+    },
     layout() {
       this.columns = crossBoardColumns(
         this.tasks.map((task) => ({ ...task })),
@@ -138,6 +188,7 @@ export default {
       const unchanged = toStatus === fromStatus && evt.oldIndex === evt.newIndex
       if (!toStatus || index === -1 || unchanged) {
         this.layout()
+        this.redraw([fromStatus, toStatus])
         return
       }
       const task = this.tasks.find((item) => item.id === movedId)
@@ -153,6 +204,7 @@ export default {
       })
       this.layout()
       if (!stale) this.$emit('move', task, toStatus, anchors)
+      this.redraw([fromStatus, toStatus])
     },
   },
 }

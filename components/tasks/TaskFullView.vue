@@ -77,6 +77,12 @@
           @keydown.enter.prevent="$event.target.blur()"
           @blur="saveTitle"
         />
+        <TaskChecklist
+          :api="taskApi"
+          :github-linked="Boolean(task.github)"
+          :remote-summary="task.checklist"
+          @changed="onChecklistChanged"
+        />
         <div class="space-y-1" @focusin="onDescriptionFocusIn" @focusout="onDescriptionFocusOut">
           <div class="flex items-center justify-between gap-2">
             <Label for="task-description">Description</Label>
@@ -92,15 +98,23 @@
               <Icon name="lucide:pencil" class="mr-1.5 h-3.5 w-3.5" />Edit
             </Button>
           </div>
-          <!-- Read as markdown; a tap (not on a link or image) edits it. -->
-          <TaskMentionText
+          <!-- Stage 12K: the AI summary of a long description, while it was written from the text shown. -->
+          <TaskDescriptionSummary v-if="!showDescriptionEditor && descriptionSummary" :summary="descriptionSummary" />
+          <!-- Read as markdown; a tap (not on a link or image) edits it. Clamped (Show more) under a summary. -->
+          <TaskDescriptionClamp
             v-if="!showDescriptionEditor"
-            class="cursor-text rounded-md border border-transparent px-3 py-2 hover:border-input"
-            :text="draft.description"
-            :members="members"
-            data-testid="task-description-preview"
-            @click="onDescriptionViewClick"
-          />
+            :lines="descriptionSummary ? 6 : 0"
+            :reset-key="task.id"
+            testid="task-description-clamp"
+          >
+            <TaskMentionText
+              class="cursor-text rounded-md border border-transparent px-3 py-2 hover:border-input"
+              :text="draft.description"
+              :members="members"
+              data-testid="task-description-preview"
+              @click="onDescriptionViewClick"
+            />
+          </TaskDescriptionClamp>
           <TaskMentionTextarea
             v-else
             id="task-description"
@@ -166,7 +180,17 @@
           :task-status="task.status"
           @changed="refreshActivity"
         />
-        <TaskLinks ref="links" :api="taskApi" />
+        <TaskLinks ref="links" :api="taskApi" @changed="$refs.agent?.refresh()" />
+        <!-- Stage 12A: what a Waiting task waits on (what it needs / unlocks is in the sidebar). -->
+        <TaskWaitingBox v-if="task.status === 'waiting'" :task="task" :disabled="busy" @save="save" />
+        <TaskAgentSection
+          ref="agent"
+          :key="taskApi"
+          :api="taskApi"
+          :task-key="task.key"
+          :version="task.updatedAt"
+          @handed="refreshActivity"
+        />
         <TaskComments
           ref="comments"
           :api="taskApi"
@@ -183,15 +207,12 @@
       <aside class="space-y-4 text-sm">
         <label class="block space-y-1">
           <span class="text-xs text-muted-foreground">Status</span>
-          <select
-            :value="task.status"
-            :class="selectClass"
-            data-testid="task-status"
-            @change="save({ status: $event.target.value })"
-          >
+          <select :value="task.status" :class="selectClass" data-testid="task-status" @change="pickStatus($event)">
             <option v-for="option in statuses" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
+          <TaskReadinessChip :task="task" />
         </label>
+        <TaskWaitingDialog v-model:open="waitingOpen" @confirm="save({ status: 'waiting', ...$event })" />
         <label class="block space-y-1">
           <span class="text-xs text-muted-foreground">Type</span>
           <select
@@ -232,6 +253,12 @@
             <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
+        <div v-if="!isPersonal" class="space-y-1" data-testid="task-area">
+          <span class="text-xs text-muted-foreground">Area</span>
+          <div>
+            <TaskAreaMenu :task="task" :areas="areas" :disabled="busy" @save="save($event)" />
+          </div>
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">Start</span>
@@ -285,6 +312,18 @@
               @created="onLabelCreated"
             />
           </div>
+        </div>
+        <!-- Stage 12A: Needs / Unlocks as compact chip rows, like Labels. -->
+        <div class="space-y-3" data-testid="task-dependencies">
+          <TaskDependencies
+            layout="stacked"
+            :task="task"
+            :api="taskApi"
+            :personal="isPersonal"
+            :disabled="busy"
+            @changed="onDependenciesChanged"
+            @open="openDependency"
+          />
         </div>
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
@@ -494,6 +533,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { describeMoveLosses } from '~/lib/task-move'
+import { completionMessage } from '~/lib/task-dependencies'
 import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
@@ -637,6 +677,7 @@ export default {
       editingDescription: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      waitingOpen: false,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
     }
@@ -653,6 +694,11 @@ export default {
     githubIssueRef() {
       const github = this.task?.github
       return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
+    },
+    /** The stored summary, only while the description shown is the one it was written from (not mid-edit). */
+    descriptionSummary() {
+      const summary = this.task?.summary
+      return summary && this.draft.description === this.task.description ? summary : null
     },
     showDescriptionEditor() {
       return this.editingDescription || !(this.draft.description || '').trim()
@@ -754,7 +800,7 @@ export default {
           title: 'Mark done',
           icon: 'lucide:circle-check',
           keywords: ['complete', 'close', 'status'],
-          run: () => this.save({ status: 'done' }),
+          run: () => this.markDone(),
         })
       }
       const myId = this.me?.id
@@ -943,7 +989,7 @@ export default {
       if (this.notFound || this.redirecting) return
       // Who is looking decides whether "Move to personal" shows; the page works without it.
       const me = this.isPersonal ? Promise.resolve() : this.loadMe().catch(() => {})
-      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels()])
+      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels(), this.loadAreas()])
       // `?move=` waits for the task and for who is looking (which decides whether Move is offered).
       await me
       this.openMoveFromLink()
@@ -1019,10 +1065,14 @@ export default {
     async onTasksRealtimeChange() {
       // Labels are re-read even while the page loads (loadLabels keeps only its latest answer for this project), so
       // a label deleted meanwhile is never offered.
-      if (this.project && !this.isPersonal) this.loadLabels()
+      if (this.project && !this.isPersonal) {
+        this.loadLabels()
+        this.loadAreas()
+      }
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
+      this.$refs.agent?.refresh()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
@@ -1072,6 +1122,10 @@ export default {
       }
     },
 
+    onChecklistChanged(summary) {
+      this.task = { ...this.task, checklist: summary }
+      this.refreshActivity()
+    },
     refreshActivity() {
       this.$refs.activity?.load()
       // An assignment or a mention may have made someone (the viewer too) follow the task.
@@ -1091,6 +1145,39 @@ export default {
 
     save(patch) {
       return this.patch(patch)
+    },
+
+    /** The status select: Waiting asks why and until when first (Stage 12A). */
+    pickStatus(event) {
+      const status = event.target.value
+      if (status === 'waiting' && this.task.status !== 'waiting') {
+        // The select shows the stored status until the dialog is confirmed.
+        event.target.value = this.task.status
+        this.waitingOpen = true
+        return
+      }
+      if (status === 'done') this.markDone()
+      else this.save({ status })
+    },
+
+    /** Done, then says what it made ready (Stage 12A). */
+    async markDone() {
+      const id = this.task?.id
+      if (!(await this.save({ status: 'done' }))) return
+      if (this.task?.id === id && this.task.status === 'done') toast.success(completionMessage(this.task))
+    },
+
+    /** New dependency fields (Stage 12A). */
+    onDependenciesChanged(fields) {
+      if (!this.task) return
+      this.task = { ...this.task, ...fields }
+      this.refreshActivity()
+    },
+
+    /** A linked task: its own page (in the modal, the host decides). */
+    openDependency(ref) {
+      const query = ref.projectId ? { from: this.backTo, project: ref.projectId } : { from: this.backTo }
+      this.go({ path: `/tasks/${ref.key}`, query })
     },
 
     /** Commits a text field: one request per field at a time, the newest value last. */

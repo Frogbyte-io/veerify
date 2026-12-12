@@ -22,7 +22,7 @@
  *         required: true
  *         schema: { type: string, description: "Epic id or key, e.g. VEER-E12" }
  *     responses:
- *       200: { description: "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total" }
+ *       200: { description: "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: "Project or epic not found" }

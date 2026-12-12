@@ -29,7 +29,7 @@
  *         schema: { type: string, description: "mine, none or a user id; empty for anyone" }
  *       - in: query
  *         name: status
- *         schema: { type: string, enum: [open, any, done, backlog, todo, in_progress, review], default: open }
+ *         schema: { type: string, enum: [open, any, done, backlog, todo, in_progress, waiting, review], default: open }
  *       - in: query
  *         name: labels
  *         schema: { type: string, description: "none, or label ids (comma separated, at most 20)" }
@@ -66,6 +66,15 @@
  *       - in: query
  *         name: offset
  *         schema: { type: integer, minimum: 0, default: 0 }
+ *       - in: query
+ *         name: area
+ *         schema: { type: string, description: "An area id (tasks whose area, own or from their epic, has that area's name in any project in view) or none" }
+ *       - in: query
+ *         name: readiness
+ *         schema: { type: string, enum: [ready, blocked], description: "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)" }
+ *       - in: query
+ *         name: completedFrom
+ *         schema: { type: string, description: "Only tasks completed on or after this date (YYYY-MM-DD, UTC midnight) or ISO date-time; use with status=done" }
  *     responses:
  *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
@@ -107,7 +116,10 @@ export default defineEventHandler(async (event) => {
         // An epic belongs to one project.
         epicId: isSingleProjectFilter(query.project) ? query.epic : undefined,
         q: query.q,
+        readiness: query.readiness,
+        area: query.area,
         board: query.board === '1',
+        completedFrom: query.completedFrom,
       },
       sort: query.sort,
       limit: query.limit,

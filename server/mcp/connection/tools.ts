@@ -4,21 +4,30 @@
  * the change feeds (`changes.ts`). No generic API access.
  * Writes use the same task services and notification helpers as the dashboard routes.
  */
-import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { feedback, feedbackCategory, feedbackComment, product } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, feedbackComment, product, project } from '~/server/database/schema/feedback'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } from '~/lib/tasks'
 import { todayInZone } from '~/lib/task-timeline'
 import type { OAuthScope } from '~/lib/oauth-scopes'
 import { getAgentWebhook, handOffTask, HandoffError } from '~/server/services/agent-handoff'
+import { findProjectArea, listAreaRows } from '~/server/services/tasks/areas'
+import {
+  applyChecklistChanges,
+  applyChecklistChangesInTx,
+  listChecklistItems,
+  type TaskChecklistItemDto,
+} from '~/server/services/tasks/checklist'
 import { createTaskComment, listTaskComments } from '~/server/services/tasks/comments'
 import { addTaskReminder, listMyTaskReminders } from '~/server/services/tasks/custom-reminders'
 import { reminderSettings } from '~/server/services/tasks/reminders'
+import { dayPickRowsAcross } from '~/server/services/tasks/day-picks'
+import { suggestionsIn } from '~/server/services/tasks/suggestions'
 import {
   createPersonalTask,
   createTaskDetailed,
@@ -28,6 +37,7 @@ import {
   type TaskDto,
 } from '~/server/services/tasks/tasks'
 import {
+  checklistChangesSchema,
   createTaskCommentSchema,
   createTaskReminderSchema,
   createTaskSchema,
@@ -114,6 +124,13 @@ function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data
 }
 
+/** Linked tasks (Stage 12A) the connection may show: in a project of the grant, or personal when it is shared. */
+function grantedRefs(ctx: ConnectionContext, refs: TaskDto['needs']) {
+  return refs
+    .filter((ref) => (ref.projectId ? ctx.grant.projectIds.includes(ref.projectId) : ctx.grant.includePersonal))
+    .map((ref) => ({ key: ref.key, title: ref.title, status: ref.status }))
+}
+
 function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<string, string>) {
   return {
     key: task.key,
@@ -125,8 +142,30 @@ function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<st
     project: task.projectId ? (projectNames.get(task.projectId) ?? null) : 'Personal',
     assignees: task.assignees.map((a) => a.name),
     labels: task.labels.map((l) => l.name),
+    readiness: task.readiness,
+    area: task.area?.name ?? null,
     url: taskUrl(ctx, task),
   }
+}
+
+/**
+ * An area of the project by name (any case) or id, for `create_task` / `update_task` (Stage 12G); null clears the
+ * task's own area. Unknown names answer the project's areas.
+ */
+async function resolveAreaInput(
+  projectId: string,
+  value: string | null | undefined
+): Promise<string | null | undefined> {
+  if (value === undefined || value === null) return value
+  const area = await findProjectArea(projectId, value)
+  if (area) return area.id
+  const names = (await listAreaRows(projectId)).map((row) => row.name)
+  throw new ConnectionToolError(
+    'UNKNOWN_AREA',
+    names.length
+      ? `No area "${value}" in this project. Areas: ${names.join(', ')}.`
+      : 'This project has no areas yet. A project admin adds them in Tasks settings.'
+  )
 }
 
 async function userToday(userId: string): Promise<string> {
@@ -294,12 +333,12 @@ const listMyTasks = defineTool({
   name: 'list_my_tasks',
   title: 'List my tasks',
   description:
-    "Tasks assigned to you plus your personal tasks (when shared), newest change first. due: overdue, today, next7 (due soon), later, none. status: any of backlog, todo, in_progress, review, done (default: everything but done). assignee 'anyone' lists every task of the allowed projects. search matches title and description.",
+    "Tasks assigned to you plus your personal tasks (when shared), newest change first. due: overdue, today, next7 (due soon), later, none. status: any of backlog, todo, in_progress, waiting, review, done (default: everything but done). assignee 'anyone' lists every task of the allowed projects. search matches title and description.",
   scopes: ['tasks:read'],
   inputSchema: {
     project: projectRef.optional().describe("A project id or slug, or 'personal'"),
     due: z.enum(DUE_FILTERS).optional(),
-    status: z.array(z.enum(TASK_STATUSES)).max(5).optional(),
+    status: z.array(z.enum(TASK_STATUSES)).max(TASK_STATUSES.length).optional(),
     assignee: z.enum(['me', 'anyone']).default('me'),
     search: z.string().min(1).max(200).optional(),
     limit: z.number().int().min(1).max(50).default(25),
@@ -341,21 +380,92 @@ const listMyTasks = defineTool({
   },
 })
 
+/**
+ * Stage 12E over the connection (#285): today's picks and Suggested for you, limited to the grant. Project tasks only
+ * in granted projects the user can open with Tasks on; personal tasks only with Personal shared, and only those picked
+ * in a workspace of a granted project (a day is planned per workspace). Read-only: planning stays in Veerify.
+ */
+const getMyFocus = defineTool({
+  name: 'get_my_focus',
+  title: 'Get my focus',
+  description:
+    "The user's plan for today in the allowed projects: the tasks they picked for today in Veerify (Plan my day; todayDone counts the finished ones) and up to 6 suggestions, each with why (kind waited_on: someone else's open task needs it; due: due soon and not started; grab: ready with nobody on it, action take = they can assign themselves). Waiting, blocked and done tasks are never suggested.",
+  scopes: ['tasks:read'],
+  inputSchema: {},
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  async handler(ctx) {
+    const projects = await allowedProjects(ctx, 'tasksEnabled')
+    const projectIds = projects.map((p) => p.id)
+    // The workspaces of the granted projects (Tasks on or not): their days only. A grant of Personal alone covers
+    // personal picks of any workspace.
+    const granted = ctx.grant.projectIds.length
+      ? await db
+          .select({ organizationId: project.organizationId })
+          .from(project)
+          .where(inArray(project.id, ctx.grant.projectIds))
+      : []
+    const workspaces = new Set(granted.map((row) => row.organizationId))
+    const personalOnly = ctx.grant.projectIds.length === 0
+    const today = await userToday(ctx.user.id)
+    const rows = (await dayPickRowsAcross(ctx.user.id, today)).filter(
+      (row) => personalOnly || workspaces.has(row.organizationId)
+    )
+    const pickIds = [...new Set(rows.map((row) => row.taskId))]
+    const [picked, suggestions] = await Promise.all([
+      pickIds.length
+        ? listTasksAcross({
+            projectIds,
+            personalOwnerId: ctx.grant.includePersonal ? ctx.user.id : null,
+            actorUserId: ctx.user.id,
+            filters: { ids: pickIds },
+            limit: pickIds.length,
+            offset: 0,
+          }).then((page) => page.tasks)
+        : Promise.resolve([] as TaskDto[]),
+      suggestionsIn(ctx.user.id, today, {
+        projectIds,
+        includePersonal: ctx.grant.includePersonal,
+        picked: new Set(pickIds),
+      }),
+    ])
+    const order = new Map(pickIds.map((id, index) => [id, index]))
+    const picks = [...picked].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    const names = new Map(projects.map((p) => [p.id, p.name]))
+    return {
+      day: today,
+      today: picks.map((task) => taskSummary(ctx, task, names)),
+      todayDone: picks.filter((task) => task.status === 'done').length,
+      suggestions: suggestions.map((s) => ({
+        ...taskSummary(ctx, s.task, names),
+        why: s.reason,
+        kind: s.kind,
+        action: s.action,
+      })),
+    }
+  },
+})
+
 const getTaskTool = defineTool({
   name: 'get_task',
   title: 'Get task',
-  description: 'One task by key: description, status, dates, assignees, the latest 20 comments and your reminders.',
+  description:
+    "One task by key: description (and summary, an AI summary of a long description, or null), status, dates, assignees, epic, area (its own or its epic's), its checklist (items with id, text and done), dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.",
   scopes: ['tasks:read'],
   inputSchema: { key: taskKey, project: taskProject },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
     const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
-    const comments = await service(() => listTaskComments(space, task.id))
-    const reminders = await listMyTaskReminders(task.id, ctx.user.id)
+    const [comments, checklist, reminders] = await Promise.all([
+      service(() => listTaskComments(space, task.id)),
+      listChecklistItems(space, task.id),
+      listMyTaskReminders(task.id, ctx.user.id),
+    ])
     return {
       key: task.key,
       title: task.title,
       description: task.description,
+      // Stage 12K: a short AI summary of a long description (null when there is none or it is out of date).
+      summary: task.summary?.text ?? null,
       type: task.type,
       status: task.status,
       priority: task.priority,
@@ -364,8 +474,16 @@ const getTaskTool = defineTool({
       project: proj ? { id: proj.id, name: proj.name } : PERSONAL_SPACE,
       assignees: task.assignees.map((a) => a.name),
       labels: task.labels.map((l) => l.name),
+      epic: task.epic ? { key: task.epic.key, title: task.epic.title } : null,
+      area: task.area ? { name: task.area.name, fromEpic: task.area.inherited !== null } : null,
       completedAt: task.completedAt,
+      needs: grantedRefs(ctx, task.needs),
+      unlocks: grantedRefs(ctx, task.unlocks),
+      ready: task.readiness === 'ready',
+      readiness: task.readiness,
+      waiting: task.waiting ? { reason: task.waiting.reason, until: task.waiting.until } : null,
       url: taskUrl(ctx, task),
+      checklist: checklist.map((item) => ({ id: item.id, text: item.text, done: item.done })),
       comments: comments.slice(-20).map((c) => ({
         author: c.author?.name ?? c.githubAuthor?.login ?? 'Someone',
         body: excerpt(c.body, 2000),
@@ -380,7 +498,7 @@ const createTaskTool = defineTool({
   name: 'create_task',
   title: 'Create task',
   description:
-    "Creates a task in a project (id or slug) or in your personal tasks ('personal'), as you. Optional description (markdown), priority, status (default backlog), dueDate (YYYY-MM-DD) and assignToMe.",
+    "Creates a task in a project (id or slug) or in your personal tasks ('personal'), as you. Optional description (markdown), priority, status (default backlog), dueDate (YYYY-MM-DD), area (a name of the project's areas, e.g. Firmware) and assignToMe.",
   scopes: ['tasks:write'],
   inputSchema: {
     project: projectRef.describe("A project id or slug, or 'personal'"),
@@ -389,18 +507,22 @@ const createTaskTool = defineTool({
     priority: z.enum(TASK_PRIORITIES).optional(),
     status: z.enum(TASK_STATUSES).optional(),
     dueDate: z.string().date().optional(),
+    area: z.string().min(1).max(200).optional().describe('An area of the project by name (project tasks only)'),
     assignToMe: z.boolean().optional(),
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { space, project: proj } = await requireTaskSpaceRef(ctx, input.project)
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    if (!proj && input.area) throw new ConnectionToolError('VALIDATION_ERROR', 'Personal tasks have no area.')
+    const areaId = proj ? await resolveAreaInput(proj.id, input.area) : undefined
     const body = parseInput(createTaskSchema, {
       title: input.title,
       description: input.description,
       priority: input.priority,
       status: input.status,
       dueDate: input.dueDate,
+      ...(areaId ? { areaId } : {}),
       ...(proj && input.assignToMe ? { assigneeIds: [ctx.user.id] } : {}),
     })
     await requireLiveGrant(ctx, ['tasks:write'], place)
@@ -443,7 +565,7 @@ const updateTaskTool = defineTool({
   name: 'update_task',
   title: 'Update task',
   description:
-    "Changes a task's status (done marks it complete), priority, due date (YYYY-MM-DD, or null to clear) or title.",
+    "Changes a task's status (done marks it complete), priority, due date (YYYY-MM-DD, or null to clear), title or area (a name of the project's areas, or null to take the epic's again), and its checklist: checklist.add appends items, checklist.check / uncheck / remove name items by id or exact text (as get_task returns them). An unknown name changes nothing.",
   scopes: ['tasks:write'],
   inputSchema: {
     key: taskKey,
@@ -452,24 +574,58 @@ const updateTaskTool = defineTool({
     priority: z.enum(TASK_PRIORITIES).optional(),
     dueDate: z.string().date().nullable().optional(),
     title: z.string().min(1).max(300).optional(),
+    area: z.string().min(1).max(200).nullable().optional(),
+    checklist: z
+      .object({
+        add: z.array(z.string().min(1).max(500)).max(100).optional().describe('New items, added at the end'),
+        check: z.array(z.string().min(1).max(500)).max(100).optional().describe('Items to tick (id or text)'),
+        uncheck: z.array(z.string().min(1).max(500)).max(100).optional().describe('Items to untick (id or text)'),
+        remove: z.array(z.string().min(1).max(500)).max(100).optional().describe('Items to delete (id or text)'),
+      })
+      .optional()
+      .describe('Checklist changes, applied together; never synced to GitHub'),
   },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    if (!proj && input.area) throw new ConnectionToolError('VALIDATION_ERROR', 'Personal tasks have no area.')
+    const checklistChanges = input.checklist ? parseInput(checklistChangesSchema, input.checklist) : null
     const patch = Object.fromEntries(
       Object.entries({
         status: input.status,
         priority: input.priority,
         dueDate: input.dueDate,
         title: input.title,
+        areaId: proj ? await resolveAreaInput(proj.id, input.area) : undefined,
       }).filter(([, value]) => value !== undefined)
     )
-    const body = parseInput(proj ? updateTaskSchema : updatePersonalTaskSchema, patch)
+    if (!Object.keys(patch).length && !checklistChanges) {
+      throw new ConnectionToolError('VALIDATION_ERROR', 'Nothing to update')
+    }
+    const body = Object.keys(patch).length
+      ? parseInput(proj ? updateTaskSchema : updatePersonalTaskSchema, patch)
+      : null
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
     await requireLiveGrant(ctx, ['tasks:write'], place)
-    const { task, changed } = await service(() =>
-      updateTask(space, existing.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
-    )
+    const checks = connectionTaskChecks(ctx, ['tasks:write'], place)
+    let checklist: TaskChecklistItemDto[] | null = null
+    let result: { task: TaskDto; changed: { status: boolean } } = { task: existing, changed: { status: false } }
+    if (body) {
+      // Fields and checklist in one transaction: an unknown item name changes nothing at all.
+      result = await service(() =>
+        updateTask(space, existing.id, ctx.user.id, body, {
+          ...checks,
+          alsoInTransaction: checklistChanges
+            ? async (tx) => {
+                checklist = await applyChecklistChangesInTx(tx, existing.id, ctx.user.id, checklistChanges)
+              }
+            : undefined,
+        })
+      )
+    } else if (checklistChanges) {
+      checklist = await service(() => applyChecklistChanges(space, existing.id, ctx.user.id, checklistChanges, checks))
+    }
+    const { task, changed } = result
     await publishTasksChanged(space)
     if (proj && changed.status) {
       await notifyTaskFollowers({
@@ -486,7 +642,11 @@ const updateTaskTool = defineTool({
       status: task.status,
       priority: task.priority,
       dueDate: task.dueDate,
+      area: task.area?.name ?? null,
       url: taskUrl(ctx, task),
+      ...(checklist
+        ? { checklist: (checklist as TaskChecklistItemDto[]).map((i) => ({ id: i.id, text: i.text, done: i.done })) }
+        : {}),
     }
   },
 })
@@ -684,6 +844,7 @@ export const connectionTools: ConnectionTool[] = [
   listRecentFeedback,
   getFeedback,
   listMyTasks,
+  getMyFocus,
   getTaskTool,
   createTaskTool,
   updateTaskTool,

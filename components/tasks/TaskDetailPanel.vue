@@ -30,8 +30,9 @@
           data-testid="task-detail-close"
           @click="$emit('close')"
         >
-          <Icon name="lucide:arrow-left" class="h-4 w-4 sm:hidden" />
-          <Icon name="lucide:x" class="hidden h-4 w-4 sm:block" />
+          <!-- Wrapped: the icon's own display style wins over `hidden` on the icon itself (both showed on phones). -->
+          <span class="flex sm:hidden"><Icon name="lucide:arrow-left" class="h-4 w-4" /></span>
+          <span class="hidden sm:flex"><Icon name="lucide:x" class="h-4 w-4" /></span>
         </Button>
         <span class="shrink-0 font-mono text-xs text-muted-foreground" data-testid="task-detail-key">{{
           task?.key || taskKey
@@ -142,6 +143,16 @@
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="task && !loading"
+                data-testid="task-detail-copy-agent-prompt"
+                @select="copyAgentPrompt"
+              >
+                <Icon name="lucide:bot" class="mr-2 h-4 w-4" />Copy agent prompt
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="task && !loading" data-testid="task-detail-save-library" @select="saveToLibrary">
+                <Icon name="lucide:library" class="mr-2 h-4 w-4" />Save to library
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -170,6 +181,7 @@
             :members="members"
             :labels="labels"
             :epics="epics"
+            :areas="areas"
             :api="spaceApi"
             :disabled="loading"
             :busy="busyFields"
@@ -198,67 +210,120 @@
           </p>
         </div>
 
-        <div v-else-if="task" class="space-y-5 p-4">
+        <div v-else-if="task" class="space-y-4 p-4">
+          <!-- Choose fields… (#230): a switch per chip and section, saved in this browser; the pane updates live. -->
           <div
             v-if="customize"
-            class="flex items-center gap-3 rounded-md border border-primary/30 bg-primary-soft px-3 py-2 text-sm"
+            class="space-y-3 rounded-md border border-primary/30 bg-primary-soft px-3 py-2.5 text-sm"
             data-testid="task-detail-customize"
           >
-            <span class="flex-1">Choose what the pane shows. Saved in this browser, for every task.</span>
-            <Button size="sm" data-testid="task-detail-customize-done" @click="customize = false">Done</Button>
+            <div class="flex items-center gap-3">
+              <span class="flex-1">Choose what the pane shows. Saved in this browser, for every task.</span>
+              <Button size="sm" data-testid="task-detail-customize-done" @click="customize = false">Done</Button>
+            </div>
+            <ul class="grid grid-cols-2 gap-x-4 gap-y-2">
+              <li v-for="part in paneParts" :key="part.key">
+                <label class="flex cursor-pointer items-center gap-2">
+                  <TaskPanePartSwitch
+                    :part="part.key"
+                    :label="part.label"
+                    :on="!off.includes(part.key)"
+                    @toggle="$emit('toggle-part', $event)"
+                  />{{ part.label }}
+                </label>
+              </li>
+            </ul>
+            <p class="text-xs text-muted-foreground">Start date, GitHub details and activity are in the full view.</p>
           </div>
 
-          <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
-            <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
-            <span>{{ task.title }}</span>
-          </h2>
+          <div class="space-y-2.5">
+            <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
+              <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
+              <span>{{ task.title }}</span>
+            </h2>
+            <!-- Stage 12L: status, assignees, due and priority as chips; epic · labels as one muted line. -->
+            <TaskDetailFields
+              :task="task"
+              :personal="isPersonal"
+              :members="members"
+              :labels="labels"
+              :epics="epics"
+              :areas="areas"
+              :api="spaceApi"
+              :disabled="loading"
+              :busy="busyFields"
+              :off="off"
+              @save="saveFields"
+              @label-created="onLabelCreated"
+            />
+          </div>
 
-          <TaskDetailFields
+          <!-- The description, clamped (Show more), so it is never below the fold. -->
+          <section v-if="shows('description')" class="space-y-1" data-testid="task-detail-description-section">
+            <!-- Stage 12K: a long description's AI summary first; the description then takes fewer lines. -->
+            <TaskDescriptionSummary v-if="task.summary && task.description" :summary="task.summary" />
+            <TaskDescriptionClamp
+              v-if="task.description"
+              :lines="task.summary ? 3 : 6"
+              :reset-key="task.id"
+              testid="task-detail-description-clamp"
+            >
+              <TaskMentionText
+                :text="task.description"
+                :members="members"
+                class="text-sm"
+                data-testid="task-detail-description"
+              />
+            </TaskDescriptionClamp>
+            <p v-else class="text-sm text-muted-foreground" data-testid="task-detail-no-description">No description.</p>
+          </section>
+
+          <!-- Stage 12A: what it needs and unlocks, as compact chip rows. -->
+          <dl
+            v-if="shows('dependencies')"
+            class="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-sm"
+            data-testid="task-detail-dependencies"
+          >
+            <TaskDependencies
+              layout="grid"
+              :task="task"
+              :api="taskApi"
+              :personal="isPersonal"
+              :disabled="loading"
+              @changed="onDependenciesChanged"
+              @open="openDependency"
+            />
+          </dl>
+
+          <!-- Stage 12A: what a Waiting task waits on. -->
+          <TaskWaitingBox
+            v-if="task.status === 'waiting'"
             :task="task"
-            :personal="isPersonal"
-            :members="members"
-            :labels="labels"
-            :epics="epics"
-            :api="spaceApi"
-            :disabled="loading"
-            :busy="busyFields"
-            :off="off"
-            :customize="customize"
+            :disabled="loading || busyFields.status"
             @save="saveFields"
-            @label-created="onLabelCreated"
-            @toggle-part="$emit('toggle-part', $event)"
           />
 
-          <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
-            <h3 class="flex items-center gap-2 text-sm font-semibold">
-              <TaskPanePartSwitch
-                v-if="customize"
-                part="description"
-                label="Description"
-                :on="!off.includes('description')"
-                @toggle="$emit('toggle-part', $event)"
-              />Description
-            </h3>
-            <TaskMentionText
-              v-if="task.description"
-              :text="task.description"
-              :members="members"
-              class="text-sm"
-              data-testid="task-detail-description"
-            />
-            <p v-else class="text-sm text-muted-foreground">No description.</p>
-          </section>
+          <!-- Stage 12B: the checklist, after Needs / Unlocks. -->
+          <TaskChecklist
+            v-if="shows('checklist')"
+            :api="taskApi"
+            :github-linked="Boolean(task.github)"
+            :remote-summary="task.checklist"
+            @changed="onChecklistChanged"
+          />
 
-          <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('comments')">
-            <TaskPanePartSwitch
-              part="comments"
-              label="Comments"
-              :on="!off.includes('comments')"
-              @toggle="$emit('toggle-part', $event)"
-            />Comments
-          </section>
+          <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
+          <TaskAgentSection
+            v-if="shows('agent')"
+            ref="agent"
+            :key="taskApi"
+            :api="taskApi"
+            :task-key="task.key"
+            :version="task.updatedAt"
+          />
+
           <TaskComments
-            v-else-if="shows('comments')"
+            v-if="shows('comments')"
             :key="task.id"
             :api="taskApi"
             :members="isPersonal ? [] : members"
@@ -279,9 +344,19 @@
         @available="githubCreateAvailable = $event"
         @created="onIssueCreated"
       />
+      <!-- ⋯ → Copy agent prompt when the Agent section is not shown (switched off, compact): reads only on Copy. -->
+      <TaskAgentSection
+        v-if="task && !loading && (compact || !shows('agent'))"
+        ref="agentCopy"
+        :key="`copy:${taskApi}`"
+        :api="taskApi"
+        :task-key="task.key"
+        :version="task.updatedAt"
+        headless
+      />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
-        v-if="task && !error && !compact && !customize && shows('comments')"
+        v-if="task && !error && !compact && shows('comments')"
         :id="composerId"
         class="shrink-0 border-t bg-background px-4 py-3"
         data-testid="task-detail-composer"
@@ -301,7 +376,8 @@ import {
   taskSaveQueue,
 } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
-import { PANE_COMPACT_PARTS } from '~/lib/task-pane'
+import { PANE_COMPACT_PARTS, panePartsFor } from '~/lib/task-pane'
+import { completionMessage } from '~/lib/task-dependencies'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
 let panelCount = 0
@@ -312,10 +388,13 @@ const PATCH_FIELDS = {
   priority: 'priority',
   dueDate: 'due',
   epicId: 'epic',
+  areaId: 'area',
   addAssigneeIds: 'assignees',
   removeAssigneeIds: 'assignees',
   addLabelIds: 'labels',
   removeLabelIds: 'labels',
+  waitingReason: 'status',
+  waitingUntil: 'status',
 }
 
 function fieldsOf(patch) {
@@ -325,7 +404,8 @@ function fieldsOf(patch) {
 /**
  * A task opened from the Tasks page (Stage 11C): docked next to the list from 1024px (#230, `docked`), else a sheet on
  * the right (full screen on a phone). Shows the task with Mark done / Reopen, its GitHub issue (or Create issue, also in
- * ⋯; one `TaskGithubCreate` dialog), its fields as editable chips (`TaskDetailFields`) and its comments, with the comment composer pinned to the bottom (above
+ * ⋯; one `TaskGithubCreate` dialog), its properties as chips under the title with an epic · labels line (`TaskDetailFields`,
+ * Stage 12L), the description, Needs / Unlocks and its comments, with the comment composer pinned to the bottom (above
  * the on-screen keyboard on phones) (an Internal comment stays in Veerify, never on GitHub). Choose fields… switches
  * parts off (`off`, kept by the page); `compact` shows only the essentials. ⤢ asks the page to open the task large.
  * `taskKey` names it (`?task=` in the URL); `hint` is the row it was opened from, when the list has it (its project
@@ -367,6 +447,7 @@ export default {
       saves: 0,
       labels: [],
       epics: [],
+      areas: [],
       /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
       busyFields: {},
       /** The project has a repository a new issue can go to (reported by `TaskGithubCreate`). */
@@ -378,6 +459,10 @@ export default {
   computed: {
     compactParts() {
       return PANE_COMPACT_PARTS
+    },
+    /** Choose fields…: the parts this task can show (a personal task has no people, epic or labels). */
+    paneParts() {
+      return panePartsFor(this.isPersonal)
     },
     composerTarget() {
       return `#${this.composerId}`
@@ -456,6 +541,9 @@ export default {
     reloadToken() {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
+      // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
+      this.$refs.agent?.refresh()
+      this.$refs.agentCopy?.refresh()
     },
     taskProject() {
       if (this.open) this.load()
@@ -477,11 +565,14 @@ export default {
     this.request++
   },
   methods: {
-    shows(part) {
-      return this.customize || !this.off.includes(part)
+    /** A checklist change: the row's `n/m` follows at once. */
+    onChecklistChanged(summary) {
+      if (!this.task) return
+      this.task = { ...this.task, checklist: summary }
+      this.$emit('changed', this.task)
     },
-    dimmed(part) {
-      return this.customize && this.off.includes(part) ? 'opacity-50' : ''
+    shows(part) {
+      return !this.off.includes(part)
     },
     /** Double-click, Enter or ⤢: the page opens the task large. */
     openFull() {
@@ -529,11 +620,12 @@ export default {
         const project = space !== PERSONAL_SPACE
         // People, labels and epics feed the editable fields; the task shows without them.
         const optional = (path) => (project ? $fetch(`${base}/${path}`).catch(() => null) : Promise.resolve(null))
-        const [response, people, labels, epics] = await Promise.all([
+        const [response, people, labels, epics, areas] = await Promise.all([
           this.readTask(base, id || key, key, space),
           optional('assignees'),
           optional('labels'),
           optional('epics'),
+          optional('areas'),
         ])
         if (!current()) return
         // A save answered meanwhile shows something newer than this read.
@@ -549,6 +641,7 @@ export default {
         this.members = people?.data || []
         this.labels = labels?.data || []
         this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
+        this.areas = areas?.data || []
       } catch (err) {
         // A quiet refresh keeps the task through a failed read, but not when the task is gone (deleted, no access).
         const gone = (err?.statusCode ?? err?.response?.status) === 404
@@ -606,7 +699,8 @@ export default {
           this.saves++
         }
         this.$emit('changed', response.data)
-        if (status === 'done') toast.success(`${task.key} is done`)
+        // Stage 12A: says what the completion made ready.
+        if (status === 'done') toast.success(completionMessage(response.data))
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
         // It may have been applied after all: show what the server has.
@@ -619,6 +713,18 @@ export default {
      * Saves a field change from the editable chips: queued with the task page's saves (one PATCH at a time, with a
      * deadline), the answer shown when it is still the same task. Assignees and labels go as deltas.
      */
+    /** New dependency fields of this task (Stage 12A); the list hears it like any change. */
+    onDependenciesChanged(fields) {
+      if (!this.task) return
+      this.task = { ...this.task, ...fields }
+      this.$emit('changed', this.task)
+    },
+    /** A linked task opens in the same panel. */
+    openDependency(ref) {
+      this.$router.push({
+        query: { ...this.$route.query, task: ref.key, taskProject: ref.projectId || PERSONAL_SPACE },
+      })
+    },
     async saveFields(patch) {
       if (!this.task || this.loading) return
       const task = this.task
@@ -671,6 +777,33 @@ export default {
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
+    },
+    /** ⋯ → Save to library (Stage 12F): a blueprint made from this task, in the workspace's task library. */
+    async saveToLibrary() {
+      const api = this.taskApi
+      const project = this.isPersonal ? '' : this.space
+      try {
+        await $fetch(`${api}/save-to-library`, { method: 'POST', body: {} })
+        toast.success('Saved to the task library with its checklist and links', {
+          action: project
+            ? {
+                label: 'Edit',
+                onClick: () => navigateTo({ path: '/tasks/settings', query: { project, tab: 'library' } }),
+              }
+            : undefined,
+        })
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not save the task to the library'))
+      }
+    },
+    /**
+     * ⋯ → Copy agent prompt: through the Agent section, or its headless copy when the section is not shown. Called
+     * straight from the click (no await first), so the clipboard write keeps the click's permission.
+     */
+    copyAgentPrompt() {
+      const agent = this.$refs.agent || this.$refs.agentCopy
+      if (agent) agent.copyPrompt()
+      else toast.error('Could not copy the agent prompt')
     },
     async copyLink() {
       try {
