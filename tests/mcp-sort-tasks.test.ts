@@ -39,6 +39,8 @@ beforeEach(async () => {
       const column = { priority: 'high', start: 'now', who: 'up_for_grabs' }[body.round]
       return ok({ source: 'rules', suggestions: body.tasks.map((t) => ({ taskId: t.id, column, reason: 'Rule' })) })
     },
+    'POST /api/tasks/projects/proj-1/sort/reviewed': (req) =>
+      ok({ marked: (req.body as { taskIds: string[] }).taskIds }),
     'POST /api/tasks/bulk': (req) => {
       const body = req.body as { items: { taskId: string }[] }
       return ok({
@@ -111,6 +113,22 @@ describe('sort_tasks', () => {
         { projectId: 'proj-1', taskId: 't2', patch: { status: 'done' } },
       ],
     })
+  })
+
+  it('marks decided tasks that would not change as sorted on apply, without a bulk update', async () => {
+    // ACME-1: None (it has no priority already); ACME-2: Later keeps it in Backlog.
+    const decisions = [
+      { task: 'ACME-1', priority: 'none' },
+      { task: 'ACME-2', start: 'later' },
+    ]
+    const proposal = await call({ decisions })
+    expect(proposal.json.changes).toEqual([])
+    expect(proposal.json.keptAsIs.map((t: { key: string }) => t.key)).toEqual(['ACME-1', 'ACME-2'])
+    const applied = await call({ decisions, apply: true })
+    expect(applied.json).toMatchObject({ applied: true, succeeded: 0, failed: 0, markedSorted: 2 })
+    expect(paths()).not.toContain('POST /api/tasks/bulk')
+    const marked = callApi.mock.calls.find(([req]) => req.path === '/api/tasks/projects/proj-1/sort/reviewed')![0]
+    expect(marked.body).toEqual({ taskIds: ['t1', 't2'] })
   })
 
   it('fills undecided fields with suggestions, round by round, with reasons', async () => {

@@ -50,7 +50,6 @@
  *       404: { description: Project not found }
  *       429: { description: Too many suggestions }
  */
-import { isModuleEnabled } from '~/lib/modules'
 import { todayInZone } from '~/lib/task-timeline'
 import {
   listSortPeople,
@@ -59,9 +58,9 @@ import {
   suggestSortRound,
 } from '~/server/services/tasks/sort-rounds'
 import { requireAuth } from '~/server/utils/auth-middleware'
-import { requireProjectRole } from '~/server/utils/project-access'
 import { requireRateLimit } from '~/server/utils/rate-limit'
-import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { createSuccessResponse } from '~/server/utils/response'
+import { requireTasksProjectAccess } from '~/server/utils/task-access'
 import { taskSortSuggestionsSchema } from '~/server/utils/task-input'
 import { validateBody } from '~/server/utils/validation'
 
@@ -76,14 +75,7 @@ export default defineEventHandler(async (event) => {
   })
   const session = await requireAuth(event)
   const body = await validateBody(event, taskSortSuggestionsSchema)
-  const { project } = await requireProjectRole(body.projectId, session.user.id, { allowWorkspace: true })
-  if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
-    throw createError({
-      statusCode: 403,
-      statusMessage: 'Forbidden',
-      data: createErrorResponse(ErrorCode.FORBIDDEN, 'Tasks is not enabled for this project'),
-    })
-  }
+  const { project } = await requireTasksProjectAccess(session, body.projectId)
   await requireRateLimit(event, {
     maxRequests: SORT_SUGGESTIONS_PER_MINUTE,
     windowSeconds: 60,

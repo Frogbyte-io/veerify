@@ -23,7 +23,8 @@ import {
   type SortTask,
 } from '~/lib/task-sort-rounds'
 import type { TaskPriority, TaskStatus, TaskType } from '~/lib/tasks'
-import { listSortCandidateTasks, type TaskDto } from './tasks'
+import { recordTaskActivity } from './activity'
+import { listSortCandidateTasks, sortCandidateWhere, type TaskDto } from './tasks'
 
 /** How far back "who worked on this" looks. */
 const OWNER_HISTORY_DAYS = 180
@@ -33,6 +34,40 @@ const DESCRIPTION_MAX = 400
 const REASON_MAX = 80
 
 export type SortPersonDto = { userId: string; name: string; image: string | null }
+
+/**
+ * Marks tasks a sort placed without changing them as sorted (a `sort_reviewed` activity entry), so they stop being
+ * new. Only tasks of the project that are still new count (so marking again, or marking an older task, records
+ * nothing); the others are left out. Returns the ids marked.
+ */
+export async function markSortReviewed(
+  projectId: string,
+  taskIds: string[],
+  actorUserId: string,
+  options: { now?: Date } = {}
+): Promise<string[]> {
+  if (!taskIds.length) return []
+  const now = options.now ?? new Date()
+  const since = new Date(now.getTime() - SORT_WINDOW_DAYS * 86_400_000)
+  return db.transaction(async (tx) => {
+    // Lock the rows first, then read which are still new in a later statement (its own snapshot): two Applies of
+    // the same sort at once mark each task once.
+    await tx
+      .select({ id: task.id })
+      .from(task)
+      .where(and(eq(task.projectId, projectId), inArray(task.id, taskIds)))
+      .orderBy(task.id)
+      .for('update')
+    const rows = await tx
+      .select({ id: task.id })
+      .from(task)
+      .where(and(sortCandidateWhere(projectId, since), inArray(task.id, taskIds)))
+    for (const row of rows) {
+      await recordTaskActivity(tx, row.id, actorUserId, [{ kind: 'sort_reviewed', data: {} }])
+    }
+    return rows.map((row) => row.id)
+  })
+}
 
 export async function listSortPeople(proj: ProjectRow): Promise<SortPersonDto[]> {
   const members = await listProjectMembers(proj)

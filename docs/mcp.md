@@ -297,10 +297,12 @@ last 14 days that have no priority or nobody assigned and that nobody has triage
    really change, in words and as the patch.
 3. Show the user the changes. Then call it once more with the returned `decisions` and `apply: true` (not with
    `suggest`, whose answers may differ the second time): the changes go out
-   as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back.
+   as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back. Tasks you decided that would not
+   change (None on a task without a priority, Later on a Backlog task, `up_for_grabs` while unassigned) are marked as
+   sorted (`markedSorted`), so they do not come back; tasks you left out stay new.
 
-The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`
-and `POST /api/tasks/bulk`.
+The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`,
+`POST /api/tasks/bulk` and `POST /api/tasks/projects/{projectId}/sort/reviewed` (the unchanged ones).
 
 ### "Run our weekly meeting"
 

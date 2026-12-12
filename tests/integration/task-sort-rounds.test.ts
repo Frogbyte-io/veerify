@@ -1,10 +1,15 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { task } from '../../server/database/schema/tasks'
+import { task, taskActivity } from '../../server/database/schema/tasks'
 import { runTaskBulk } from '../../server/services/tasks/bulk'
-import { loadOwnerHints, loadSortCandidates, loadTasksForSuggestion } from '../../server/services/tasks/sort-rounds'
+import {
+  loadOwnerHints,
+  loadSortCandidates,
+  loadTasksForSuggestion,
+  markSortReviewed,
+} from '../../server/services/tasks/sort-rounds'
 import { createTask } from '../../server/services/tasks/tasks'
 import { getProjectById } from '../../server/utils/project-access'
 import { createSortSession, placeCards, advance, sortBulkBody, sortChanges } from '../../lib/task-sort-rounds'
@@ -94,5 +99,36 @@ describe('Sort in rounds (real Postgres)', () => {
       }
     )
     expect((await loadSortCandidates(proj)).total).toBe(0)
+  })
+
+  it('marks tasks a sort placed without changing them as sorted, so they do not come back', async () => {
+    const proj = (await getProjectById(f.proj.id))!
+    const kept = await createTask(f.proj, f.ownerId, { title: 'Kept as it is' })
+    const left = await createTask(f.proj, f.ownerId, { title: 'Marked later' })
+    const untouched = await createTask(f.proj, f.ownerId, { title: 'Left unsorted' })
+    const elsewhere = await createTask(f.other, f.ownerId, { title: 'Other project' })
+    const before = (await loadSortCandidates(proj)).tasks.map((t) => t.id)
+    expect(before).toEqual(expect.arrayContaining([kept.id, left.id]))
+
+    // Ids of another project are left out.
+    expect(await markSortReviewed(f.proj.id, [kept.id, elsewhere.id], f.ownerId)).toEqual([kept.id])
+    // Marking again records nothing (it is no longer new), even twice at once.
+    const again = await Promise.all([
+      markSortReviewed(f.proj.id, [kept.id, left.id], f.ownerId),
+      markSortReviewed(f.proj.id, [kept.id, left.id], f.ownerId),
+    ])
+    expect(again.flat()).toEqual([left.id])
+    const entries = await db
+      .select({ taskId: taskActivity.taskId })
+      .from(taskActivity)
+      .where(and(inArray(taskActivity.taskId, [kept.id, left.id]), eq(taskActivity.kind, 'sort_reviewed')))
+    expect(entries.map((e) => e.taskId).sort()).toEqual([kept.id, left.id].sort())
+    const after = (await loadSortCandidates(proj)).tasks.map((t) => t.id)
+    expect(after).toContain(untouched.id)
+    expect(after).not.toContain(left.id)
+    expect(after).not.toContain(kept.id)
+    // Nothing else about the task changed.
+    const [row] = await db.select().from(task).where(eq(task.id, kept.id))
+    expect(row).toMatchObject({ priority: 'none', status: kept.status })
   })
 })
