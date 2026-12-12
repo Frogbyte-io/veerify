@@ -291,6 +291,20 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 
+### "Work through a task's checklist"
+
+Tasks carry a checklist (Stage 12B): short items in order, each open or done. Every task in a list answer has
+`checklist: { done, total }`; the items come from their own route. Checklists stay in Veerify (never sent to GitHub).
+
+1. `call_api` `GET /api/tasks/projects/{projectId}/{taskKey}/checklist` lists the items (`id`, `text`, `done`, …).
+2. `POST …/checklist` with `{ "text": "Order parts" }` adds one at the end (`afterItemId` places it; `null` = first). At
+   most 100 items per task, 500 characters each.
+3. `PATCH …/checklist/{itemId}` with `{ "done": true }` ticks it (`text` renames it); `DELETE …/checklist/{itemId}`
+   removes it; `POST …/checklist/{itemId}/move` with `{ "afterItemId": "<id>" | null }` reorders.
+
+Each change (not a reorder) is written to the task's activity. On an OAuth connection, `get_task` returns the items and
+`update_task` takes `checklist: { add, check, uncheck, remove }`, naming items by id or exact text.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
@@ -487,9 +501,9 @@ No `call_api`, no imports, no mail setup. Tools you did not allow are not offere
 | `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
 | `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
 | `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with comments and your reminders                                                 |
+| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments and your reminders                                  |
 | `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title; checklist add / check / uncheck / remove  |
 | `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |
 | `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                 |
 | `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |

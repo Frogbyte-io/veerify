@@ -40,6 +40,8 @@ const DESCRIBED_KINDS = new Set([
   'deleted',
   'restored',
   'handed_to_agent',
+  // Only the task's own item texts.
+  'checklist_changed',
 ])
 const GENERIC_DESCRIPTIONS: Record<string, string> = {
   // `created` can carry a predecessor key or a GitHub issue reference from elsewhere.
