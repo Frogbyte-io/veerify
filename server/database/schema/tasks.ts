@@ -18,6 +18,7 @@ import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { feedback, project } from './feedback'
 import { conversation } from './support'
+import type { PlanChange } from '../../../lib/task-plan'
 
 /**
  * Tasks (the Tasks tool, `project.settings.tasksEnabled`). See `docs/plans/2026-12-06-tasks-module/design.md`
@@ -349,6 +350,40 @@ export const taskArea = pgTable(
   })
 )
 
+/**
+ * Plan suggestions (Stage 12I): changes to a project's structure proposed by Plan with AI (`ai`) or an agent over MCP
+ * (`agent`), reviewed and applied by people (`server/services/tasks/plan-proposals.ts`, `lib/task-plan.ts`).
+ */
+export const taskPlanProposal = pgTable(
+  'task_plan_proposal',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    status: text('status').notNull().default('open'),
+    summary: text('summary'),
+    tasksRead: integer('tasks_read').notNull().default(0),
+    changes: jsonb('changes').$type<PlanChange[]>().notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectStatusIdx: index('task_plan_proposal_project_status_idx').on(table.projectId, table.status, table.createdAt),
+    sourceCheck: check('task_plan_proposal_source_check', sql`${table.source} in ('ai','agent')`),
+    statusCheck: check('task_plan_proposal_status_check', sql`${table.status} in ('open','applied','dismissed')`),
+  })
+)
+
 /** A comment on a task. `internal` comments never leave Veerify (no GitHub sync). */
 export const taskComment = pgTable(
   'task_comment',
@@ -627,3 +662,4 @@ export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
 export type TaskImageRow = typeof taskImage.$inferSelect
+export type TaskPlanProposalRow = typeof taskPlanProposal.$inferSelect

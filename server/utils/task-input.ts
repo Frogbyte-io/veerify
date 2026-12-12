@@ -23,6 +23,7 @@ import {
   TASK_WAITING_REASON_MAX,
 } from '~/lib/tasks'
 import { TASK_DEPENDENCY_CHANGES_MAX, TASK_READINESS_FILTERS } from '~/lib/task-dependencies'
+import { PLAN_CHANGES_IN_MAX, PLAN_CHANGES_MAX } from '~/lib/task-plan'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -665,3 +666,50 @@ export const addTaskDependencySchema = z
   .refine((value) => Boolean(value.needs) !== Boolean(value.unlocks), 'Send needs or unlocks (one task)')
 
 export const removeTaskDependencyQuerySchema = z.object({ direction: z.enum(['needs', 'unlocks']) })
+
+// Stage 12I: plan suggestions. Each change is checked in the service (an invalid one is dropped with a reason, not a
+// 400 for the whole request), so the shapes here are loose.
+const planRef = z.string().trim().max(200).nullish()
+const planChangeInputSchema = z
+  .object({
+    kind: z.string().trim().min(1).max(40),
+    reason: z.string().max(2000).nullish(),
+    task: planRef,
+    needs: planRef,
+    epic: planRef,
+    area: planRef,
+    parent: planRef,
+    a: planRef,
+    b: planRef,
+    text: z.string().max(2000).nullish(),
+    titles: z.array(z.string().max(1000)).max(50).nullish(),
+  })
+  .strip()
+
+export const proposePlanChangesSchema = z
+  .object({
+    changes: z
+      .array(planChangeInputSchema)
+      .min(1, 'Send at least one change')
+      .max(PLAN_CHANGES_IN_MAX, `At most ${PLAN_CHANGES_IN_MAX} changes at once`),
+    summary: z.string().max(2000).optional(),
+    tasksRead: z.number().int().min(0).max(1_000_000).optional(),
+  })
+  .strict()
+
+const planChangeIds = z.array(z.string().trim().min(1).max(20)).max(PLAN_CHANGES_MAX)
+
+export const applyPlanProposalSchema = z
+  .object({ changeIds: planChangeIds.min(1, 'Choose at least one change') })
+  .strict()
+
+/** No body (or no `changeIds`): the whole proposal. */
+export const dismissPlanProposalSchema = z
+  .object({ changeIds: planChangeIds.optional() })
+  .strict()
+  .nullish()
+  .transform((value) => value ?? {})
+
+export const listPlanProposalsQuerySchema = z.object({ status: z.enum(['open', 'all']).default('open') })
+
+export const projectPlanQuerySchema = z.object({ epic: z.string().trim().min(1).max(200).optional() })
