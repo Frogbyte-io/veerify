@@ -181,6 +181,8 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
   await login(page)
   // The admin (workspace owner) saves All tasks as a board for everyone.
   await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
+  // Interactive first: a click on the server-rendered layout switch before hydration does nothing.
+  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-layout-board').click({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-save-view').click()
   await page.getByTestId('task-view-save-default').click()

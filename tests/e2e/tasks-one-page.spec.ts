@@ -87,6 +87,8 @@ test('old Tasks URLs open the matching view', async ({ page }) => {
 test('No project: a task created there gets its own key; settings have no GitHub tab', async ({ page }) => {
   await login(page)
   await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
+  // Interactive first: a click on the server-rendered shortcut before hydration does nothing.
+  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await page.getByTestId('task-project-shortcut-none').click({ timeout: PAGE_LOAD })
   await expect.poll(() => params(page)).toEqual({ view: 'all', project: 'none' })
   await expect(page.getByTestId('tasks-empty')).toBeVisible({ timeout: PAGE_LOAD })
