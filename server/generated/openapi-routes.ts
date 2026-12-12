@@ -19058,7 +19058,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ blueprints, kits, variables }"
+          "description": "{ blueprints, kits, variables, canDeleteAll } (canDeleteAll: the caller may delete what others added)"
         },
         "401": {
           "description": "Not authenticated"
