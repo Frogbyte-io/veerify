@@ -7,6 +7,7 @@ import {
   AREA_NAME_MAX,
   AREAS_PER_PROJECT,
   areaNameKey,
+  defaultAreaAgents,
   isAreaColor,
   missingDefaultAreas,
   nextAreaColor,
@@ -38,6 +39,8 @@ export type TaskAreaDto = {
   name: string
   color: AreaColor
   position: number
+  /** Whether an agent may be handed tasks of this area (Start in the Agent section). */
+  agents: boolean
   /** Epics that chose this area. */
   epicCount: number
   /** Live tasks whose effective area this is. */
@@ -95,6 +98,7 @@ function toDto(row: TaskAreaRow, epicCount: number, taskCount: number): TaskArea
     name: row.name,
     color: row.color as AreaColor,
     position: row.position,
+    agents: row.agents,
     epicCount,
     taskCount,
     createdAt: row.createdAt.toISOString(),
@@ -163,7 +167,7 @@ async function insertAreas(
   tx: Tx,
   projectId: string,
   actorUserId: string | null,
-  items: { name: string; color?: string }[]
+  items: { name: string; color?: string; agents?: boolean }[]
 ): Promise<TaskAreaRow[]> {
   const existing = await listAreaRows(projectId, tx)
   if (existing.length + items.length > AREAS_PER_PROJECT) {
@@ -191,6 +195,7 @@ async function insertAreas(
         name,
         color,
         position,
+        agents: item.agents ?? defaultAreaAgents(name),
         createdByUserId: actorUserId,
         createdAt: now,
         updatedAt: now,
@@ -209,7 +214,7 @@ async function insertAreas(
 export async function createArea(
   projectId: string,
   actorUserId: string | null,
-  input: { name: string; color?: string }
+  input: { name: string; color?: string; agents?: boolean }
 ): Promise<TaskAreaDto> {
   try {
     const [row] = await db.transaction(async (tx) => {
@@ -246,7 +251,7 @@ export async function addDefaultAreas(projectId: string, actorUserId: string | n
 export async function updateArea(
   projectId: string,
   areaId: string,
-  patch: { name?: string; color?: string; position?: number }
+  patch: { name?: string; color?: string; position?: number; agents?: boolean }
 ): Promise<TaskAreaDto> {
   const name = patch.name !== undefined ? nameOrFail(patch.name) : undefined
   const color = patch.color !== undefined ? colorOrFail(patch.color) : undefined
@@ -263,6 +268,7 @@ export async function updateArea(
           ...(name !== undefined ? { name } : {}),
           ...(color !== undefined ? { color } : {}),
           ...(patch.position !== undefined ? { position: patch.position } : {}),
+          ...(typeof patch.agents === 'boolean' ? { agents: patch.agents } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(taskArea.id, areaId), eq(taskArea.projectId, projectId)))

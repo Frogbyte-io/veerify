@@ -104,7 +104,8 @@
           <template #label>{{ blueprint.title }}</template>
           <template #description>
             {{ countLabel(blueprint.checklist.length, 'check')
-            }}{{ blueprint.links.length ? ` · ${countLabel(blueprint.links.length, 'link')}` : '' }}
+            }}{{ blueprint.links.length ? ` · ${countLabel(blueprint.links.length, 'link')}` : ''
+            }}{{ blueprint.areaName ? ` · ${blueprint.areaName}` : '' }}
             <template v-if="kitNames(blueprint).length"> · {{ kitNames(blueprint).join(', ') }}</template>
           </template>
           <div class="flex items-center">
@@ -190,6 +191,24 @@
                 </option>
               </select>
             </div>
+          </div>
+          <div class="space-y-1.5">
+            <Label for="task-library-area">Area</Label>
+            <Input
+              id="task-library-area"
+              v-model="blueprintForm.areaName"
+              list="task-library-area-names"
+              maxlength="40"
+              placeholder="None: tasks take their epic’s area"
+              data-testid="task-library-area"
+            />
+            <datalist id="task-library-area-names">
+              <option v-for="name in areaNames" :key="name" :value="name" />
+            </datalist>
+            <p class="text-xs text-muted-foreground">
+              Matched by name to the areas of the project the tasks are added to; a project without it leaves them to
+              their epic.
+            </p>
           </div>
           <div class="space-y-1.5">
             <Label for="task-library-description">Description</Label>
@@ -373,6 +392,8 @@ export default {
   props: {
     /** The workspace (the project's). */
     organizationId: { type: String, default: '' },
+    /** The project the settings page is for: its area names are offered for blueprints. */
+    projectId: { type: String, default: '' },
   },
   data() {
     return {
@@ -383,6 +404,7 @@ export default {
       saving: false,
       formError: '',
       blueprintForm: null,
+      areaNames: [],
       kitForm: null,
       deleteTarget: null,
       userId: '',
@@ -411,6 +433,16 @@ export default {
   },
   methods: {
     /** "1 check", "3 links". */
+    /** The project's area names for the Area field (a suggestion list only; any name can be typed). */
+    async loadAreaNames() {
+      if (!this.projectId || this.areaNames.length) return
+      try {
+        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(this.projectId)}/areas`)
+        this.areaNames = (response.data || []).map((area) => area.name)
+      } catch {
+        // Only suggestions: the field still takes any name.
+      }
+    },
     countLabel(count, noun) {
       return `${count} ${noun}${count === 1 ? '' : 's'}`
     },
@@ -476,9 +508,21 @@ export default {
             description: blueprint.description,
             checklist: blueprint.checklist.join('\n'),
             links: linksToLines(blueprint.links),
+            areaName: blueprint.areaName || '',
             kitId: '',
           }
-        : { id: '', title: '', type: 'task', priority: 'none', description: '', checklist: '', links: '', kitId: '' }
+        : {
+            id: '',
+            title: '',
+            type: 'task',
+            priority: 'none',
+            description: '',
+            checklist: '',
+            links: '',
+            areaName: '',
+            kitId: '',
+          }
+      if (this.blueprintForm) this.loadAreaNames()
     },
     async saveBlueprint() {
       const form = this.blueprintForm
@@ -490,6 +534,7 @@ export default {
         description: form.description,
         checklist: checklistLinesFromPaste(form.checklist).map((item) => item.text),
         links: linksFromLines(form.links),
+        areaName: form.areaName.trim() || null,
         ...(!form.id && form.kitId ? { kitIds: [form.kitId] } : {}),
       }
       this.saving = true

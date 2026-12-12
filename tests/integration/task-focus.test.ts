@@ -5,10 +5,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../server/database/drizzle'
 import { member } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
-import { task as taskTable, taskDayPick, taskSuggestionDismissal } from '../../server/database/schema/tasks'
+import { task as taskTable, taskDayPick, taskSuggestionDismissal, taskArea  } from '../../server/database/schema/tasks'
 import { applyTaskDependencyChanges } from '../../server/services/tasks/dependencies'
 import { addDayPick, listDayPicks, setDayPicks } from '../../server/services/tasks/day-picks'
 import { dismissSuggestion, listSuggestions } from '../../server/services/tasks/suggestions'
+import { createArea } from '../../server/services/tasks/areas'
 import {
   countOpenTasksBySpace,
   createPersonalTask,
@@ -169,6 +170,35 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
     expect(
       await db.select().from(taskSuggestionDismissal).where(eq(taskSuggestionDismissal.userId, f.outsiderId))
     ).toEqual([])
+  })
+
+  it('suggests unowned ready tasks in your areas only, or the whole project where yours have none', async () => {
+    try {
+      const hardware = await createArea(f.proj.id, f.ownerId, { name: 'Hardware' })
+      const software = await createArea(f.proj.id, f.ownerId, { name: 'Software' })
+      await createTask(f.proj, f.ownerId, {
+        title: 'My board',
+        status: 'in_progress',
+        areaId: hardware.id,
+        assigneeIds: [f.memberId],
+      })
+      await createTask(f.proj, f.ownerId, { title: 'Free board', status: 'todo', areaId: hardware.id })
+      await createTask(f.proj, f.ownerId, { title: 'Free app', status: 'todo', areaId: software.id })
+      await createTask(f.proj, f.ownerId, { title: 'Free, no area', status: 'todo' })
+      expect(await suggestionsOf(f.memberId)).toEqual([
+        ['Free board', 'grab', 'Nobody on it · ready · Veerify · Hardware'],
+      ])
+
+      // Without an area on any of your tasks the whole project counts, as before areas.
+      await db.update(taskTable).set({ areaId: null }).where(eq(taskTable.title, 'My board'))
+      expect((await suggestionsOf(f.memberId)).map((row) => row[0]).sort()).toEqual([
+        'Free app',
+        'Free board',
+        'Free, no area',
+      ])
+    } finally {
+      await db.delete(taskArea).where(eq(taskArea.projectId, f.proj.id))
+    }
   })
 
   it('reads Done this week and your open tasks per project', async () => {

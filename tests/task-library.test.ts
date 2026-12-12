@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  blueprintsMatchingTitles,
   blueprintVariables,
   descriptionWithLinks,
   fillVariables,
@@ -137,5 +138,28 @@ describe('task activity for the library', () => {
       describeTaskActivity({ kind: 'created', data } as never, () => 'Alex')
     expect(entry({ source: 'library', kit: 'Board revision' })).toBe('added it from the task library (Board revision)')
     expect(entry({ source: 'library' })).toBe('added it from the task library')
+  })
+})
+
+describe('blueprintsMatchingTitles', () => {
+  const blueprints = [
+    { id: 'a', title: 'Order boards for {rev}' },
+    { id: 'b', title: 'Bring-up test' },
+    { id: 'c', title: 'Release notes' },
+  ]
+
+  it('matches ignoring case and punctuation, in library order', () => {
+    expect(blueprintsMatchingTitles(blueprints, ['release notes', 'Bring up test'])).toEqual(['b', 'c'])
+  })
+
+  it('lets a variable match any words or the placeholder itself', () => {
+    expect(blueprintsMatchingTitles(blueprints, ['Order boards for rev B'])).toEqual(['a'])
+    expect(blueprintsMatchingTitles(blueprints, ['Order boards for {rev}'])).toEqual(['a'])
+    expect(blueprintsMatchingTitles(blueprints, ['Order boards'])).toEqual([])
+  })
+
+  it('matches nothing for no titles or other titles', () => {
+    expect(blueprintsMatchingTitles(blueprints, [])).toEqual([])
+    expect(blueprintsMatchingTitles(blueprints, ['Write the manual'])).toEqual([])
   })
 })

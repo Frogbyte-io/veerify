@@ -1,5 +1,6 @@
 /** Request bodies of the task library routes (Stage 12F, `lib/task-library.ts`). */
 import { z } from 'zod'
+import { AREA_NAME_MAX, normalizeAreaName } from '~/lib/task-areas'
 import { normalizeChecklistText, TASK_CHECKLIST_MAX, TASK_CHECKLIST_TEXT_MAX } from '~/lib/task-checklist'
 import {
   LIBRARY_ADD_MAX,
@@ -57,6 +58,14 @@ const blueprintObject = z.object({
     .max(TASK_CHECKLIST_MAX, `A checklist holds up to ${TASK_CHECKLIST_MAX} items`)
     .optional(),
   links: z.array(link).max(LIBRARY_LINKS_MAX, `Up to ${LIBRARY_LINKS_MAX} links`).optional(),
+  // The area its tasks get, by name (matched to the project's areas ignoring case); empty or null for none.
+  areaName: z
+    .string()
+    .trim()
+    .max(AREA_NAME_MAX, `Area names have up to ${AREA_NAME_MAX} characters`)
+    .nullable()
+    .transform((value) => normalizeAreaName(value ?? '') || null)
+    .optional(),
 })
 
 export const createBlueprintSchema = blueprintObject.extend({

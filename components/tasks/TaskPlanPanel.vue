@@ -181,6 +181,15 @@
                   >
                     <Icon name="lucide:plus" class="h-3 w-3" />{{ title }}
                   </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded border border-dashed px-1.5 py-0.5 text-xs text-primary hover:border-primary"
+                    :disabled="change.stale"
+                    :data-testid="`task-plan-missing-library-${change.id}`"
+                    @click="$emit('from-library', { epicId: change.epicId, titles: change.titles })"
+                  >
+                    <Icon name="lucide:library" class="h-3 w-3" />From library
+                  </button>
                 </span>
               </template>
             </span>
@@ -265,7 +274,7 @@ export default {
     /** Opened by a click on Plan with AI: with nothing open, ask the AI once (never on a reload or a resize). */
     autoAsk: { type: Boolean, default: false },
   },
-  emits: ['close', 'edges', 'show', 'open-task', 'new-task', 'applied', 'asked'],
+  emits: ['close', 'edges', 'show', 'open-task', 'new-task', 'from-library', 'applied', 'asked'],
   data() {
     return {
       proposals: [],

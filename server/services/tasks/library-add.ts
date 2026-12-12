@@ -2,15 +2,25 @@
  * Tasks from the library (Stage 12F): adding blueprints to a project (and epic) with their checklists and links, in
  * kit order, and saving a task back to the library as a blueprint.
  *
- * Order and dependencies: Stage 12A (dependencies) is not on this base and no dependency service exists yet, so the
- * kit order is kept as board position (tasks are created and placed in that order) and as the order of `created`.
- * When 12A lands, it (or 12I) adds "each task needs the previous one" in `addTasksFromLibrary`'s transaction.
+ * Order and dependencies (#287): tasks are created and placed in the order given, and a kit's tasks are chained in
+ * the same transaction: each one needs the kit's previous task (the one just added, or the epic's existing task of
+ * that blueprint). Areas (#287): a blueprint's `areaName` becomes the task's area when the project has an area of
+ * that name and the epic does not give it already.
  */
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { task, taskBlueprint, taskChecklistItem, taskKit, taskKitItem, taskLink } from '~/server/database/schema/tasks'
+import {
+  task,
+  taskBlueprint,
+  taskChecklistItem,
+  taskDependency,
+  taskKit,
+  taskKitItem,
+  taskLink, epic as epicTable 
+} from '~/server/database/schema/tasks'
+import { areaNameKey } from '~/lib/task-areas'
 import { mentionsToPlainText } from '~/lib/task-mentions'
 import {
   descriptionWithLinks,
@@ -46,6 +56,7 @@ import {
   LibraryErrorCode,
   lockLibrary,
 } from './library'
+import { areasOfEpics, areasOfTasks, listAreaRows } from './areas'
 import { ensureTaskSettings } from './settings'
 import { completedAtFor, lastPosition, taskRowsToDtos, type TaskDto } from './tasks'
 import { lockLiveTask, type SpaceRef, toSpace } from './space'
@@ -178,9 +189,24 @@ export async function addTasksFromLibrary(
       })
     }
 
+    // Areas by name (the library is the workspace's, areas are the project's); the epic's own area is not repeated
+    // on its tasks, so they keep following the epic.
+    const areaIds = await areaIdsByName(tx, project.id, input.epicId ?? null)
+    const areaFor = (blueprint: TaskBlueprintDto) => {
+      const id = blueprint.areaName ? areaIds.byName.get(areaNameKey(blueprint.areaName)) : undefined
+      return id && id !== areaIds.epicAreaId ? id : null
+    }
+    const existingTask = new Map(existing.map((item) => [item.blueprintId, item.taskId]))
+    // With a kit, each task needs the kit's previous one: the task just added, or the epic's existing one.
+    let previousTaskId: string | null = null
+
     let position = await lastPosition(tx, space, status)
     const inserted = []
-    for (const blueprint of toCreate) {
+    for (const blueprint of blueprints) {
+      if (have.has(blueprint.id)) {
+        previousTaskId = existingTask.get(blueprint.id) ?? null
+        continue
+      }
       const filled = fillBlueprint(blueprint, values)
       position = positionBetween(position, null)
       const [row] = await tx
@@ -193,6 +219,7 @@ export async function addTasksFromLibrary(
           status,
           priority: blueprint.priority,
           epicId: input.epicId ?? null,
+          areaId: areaFor(blueprint),
           title: filled.title,
           description: filled.description,
           position,
@@ -226,6 +253,13 @@ export async function addTasksFromLibrary(
           }))
         )
       }
+      if (kitName !== null && previousTaskId) {
+        // New tasks only gain links, and nothing can link to them before commit: no cycle is possible.
+        await tx
+          .insert(taskDependency)
+          .values({ taskId: row!.id, needsTaskId: previousTaskId, createdByUserId: actorUserId })
+      }
+      previousTaskId = row!.id
       inserted.push(row!)
     }
     options.beforeCommit?.()
@@ -233,6 +267,25 @@ export async function addTasksFromLibrary(
   })
 
   return { created: await taskRowsToDtos(settings!.key, inserted, actorUserId), skipped }
+}
+
+/** The project's area ids by name key, and the area the epic gives its tasks (its own or its parent's). */
+async function areaIdsByName(tx: Tx, projectId: string, epicId: string | null) {
+  const rows = await listAreaRows(projectId, tx)
+  let epicAreaId: string | null = null
+  if (epicId) {
+    const epics = await tx
+      .select({
+        id: epicTable.id,
+        projectId: epicTable.projectId,
+        areaId: epicTable.areaId,
+        parentEpicId: epicTable.parentEpicId,
+      })
+      .from(epicTable)
+      .where(eq(epicTable.id, epicId))
+    epicAreaId = (await areasOfEpics(epics)).get(epicId)?.id ?? null
+  }
+  return { byName: new Map(rows.map((row) => [areaNameKey(row.name), row.id])), epicAreaId }
 }
 
 /** A blueprint's texts with the variables filled, its non-URL links moved into the description. */
@@ -266,7 +319,7 @@ export function blueprintDescriptionFrom(description: string): string {
 
 /**
  * Saves a task to a workspace's library as a new blueprint: title, description (mentions as plain names, images as
- * their names), type, priority, checklist texts (all open) and links; appended to `kitId` when given. A project task
+ * their names), type, priority, checklist texts (all open), links and its area's name; appended to `kitId` when given. A project task
  * without a blueprint is then marked with the new one (`blueprint_id`, without touching `updatedAt`), so its epic counts
  * it as already present; one added from another blueprint keeps that one.
  */
@@ -304,6 +357,7 @@ export async function saveTaskToLibrary(
         priority: row.priority as TaskPriority,
         checklist: checklist.map((item) => item.text),
         links: links.slice(0, LIBRARY_LINKS_MAX).map((link) => ({ url: link.url, title: link.title })),
+        areaName: space.kind === 'project' ? ((await areasOfTasks([row])).get(row.id)?.name ?? null) : null,
         kitIds: input.kitId ? [input.kitId] : undefined,
       },
       { tx }

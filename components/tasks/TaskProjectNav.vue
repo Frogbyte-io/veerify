@@ -61,7 +61,8 @@
         <button type="button" class="ml-1 font-medium underline" @click="$emit('retry-epics')">Retry</button>
       </p>
       <ul v-else class="space-y-0.5">
-        <li v-for="epic in openEpics" :key="epic.id">
+        <!-- Child epics follow their parent, indented (Stage 12G, lib/task-epic-tree.ts). -->
+        <li v-for="{ epic, depth, parentTitle } in nestedEpics" :key="epic.id" :class="depth ? 'pl-4' : ''">
           <button
             type="button"
             :class="itemClass(activeEpic === epic.id)"
@@ -70,20 +71,22 @@
             :data-testid="`task-project-epic-${epic.id}`"
             @click="$emit('preset', activeEpic === epic.id ? { kind: 'all' } : { kind: 'epic', epicId: epic.id })"
           >
-            <span class="min-w-0 flex-1 truncate">{{ epic.title }}</span>
+            <Icon v-if="depth" name="lucide:corner-down-right" class="h-3 w-3 shrink-0 text-muted-foreground" />
+            <span class="min-w-0 flex-1 truncate"
+              >{{ epic.title
+              }}<span v-if="parentTitle" class="text-xs text-muted-foreground"> · in {{ parentTitle }}</span></span
+            >
             <span class="shrink-0 tabular-nums text-xs text-muted-foreground">{{ epic.open }}</span>
           </button>
         </li>
       </ul>
     </section>
 
-    <!-- Stage 12H (meeting card) and 12F (task library) fill these. -->
-    <section v-if="$slots.meeting">
-      <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Meeting</h2>
-      <slot name="meeting" />
-    </section>
-    <section v-if="$slots.library">
-      <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Library</h2>
+    <!-- The meeting card (Stage 12H, TaskMeetingCard, its own "Meeting" heading). -->
+    <slot name="meeting" />
+    <!-- The task library (Stage 12F): the page opens Add from library on this project. -->
+    <section v-if="$slots.library" :data-testid="`${testid}-library-section`">
+      <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Add</h2>
       <slot name="library" />
     </section>
 
@@ -101,13 +104,15 @@
 </template>
 
 <script>
+import { nestEpics } from '~/lib/task-epic-tree'
 /** How many open epics the column lists (most open tasks first). */
 const EPICS_SHOWN = 8
 
 /**
  * The views column of a project's Tasks (the menu's project entry, Stage 12E): All tasks and Assigned to me (presets
  * of the project entry, not saved views), the saved views filtered to this project, the project's open epics as
- * filters, slots for the meeting card and the task library, and a link to My tasks.
+ * filters (child epics under their parent), the meeting card and the task library (slots the page fills), and a link
+ * to My tasks.
  */
 export default {
   name: 'TaskProjectNav',
@@ -152,6 +157,10 @@ export default {
     },
     projectViews() {
       return this.views.filter((view) => view.config?.filters?.project === this.projectId)
+    },
+    /** The listed epics with children right after their parent. */
+    nestedEpics() {
+      return nestEpics(this.openEpics)
     },
     /** Open epics with open tasks, most first. */
     openEpics() {

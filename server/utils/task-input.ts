@@ -497,6 +497,8 @@ const areaFields = {
 export const createTaskAreaSchema = z.object({
   name: areaFields.name,
   color: areaFields.color.optional(),
+  // Whether agents may be handed its tasks; default by name (`defaultAreaAgents`).
+  agents: z.boolean().optional(),
 })
 
 export const updateTaskAreaSchema = z
@@ -504,6 +506,7 @@ export const updateTaskAreaSchema = z
     name: areaFields.name.optional(),
     color: areaFields.color.optional(),
     position: areaFields.position.optional(),
+    agents: z.boolean().optional(),
   })
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 

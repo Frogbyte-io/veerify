@@ -318,21 +318,27 @@
           <!-- 5. Missing tasks. -->
           <template v-else-if="step.id === 'missing'">
             <p class="max-w-2xl text-sm text-muted-foreground">
-              Anything nobody wrote down yet? Add it now, while everyone is here. Tasks added during the meeting are
-              listed here and in the recap.
+              Anything nobody wrote down yet? Add it now, while everyone is here, or pick the usual ones from the task
+              library. Tasks added during the meeting are listed here and in the recap.
             </p>
-            <Button
-              class="justify-self-start"
-              :disabled="ended"
-              data-testid="task-meeting-new-task"
-              @click="createOpen = true"
-            >
-              <Icon name="lucide:plus" class="mr-1.5 h-4 w-4" />
-              New task
-              <kbd class="ml-1.5 rounded border border-current/30 px-1 font-mono text-[10px] leading-4 opacity-80"
-                >N</kbd
+            <div class="flex flex-wrap items-center gap-2 justify-self-start">
+              <Button :disabled="ended" data-testid="task-meeting-new-task" @click="createOpen = true">
+                <Icon name="lucide:plus" class="mr-1.5 h-4 w-4" />
+                New task
+                <kbd class="ml-1.5 rounded border border-current/30 px-1 font-mono text-[10px] leading-4 opacity-80"
+                  >N</kbd
+                >
+              </Button>
+              <Button
+                variant="outline"
+                :disabled="ended"
+                data-testid="task-meeting-from-library"
+                @click="libraryOpen = true"
               >
-            </Button>
+                <Icon name="lucide:library" class="mr-1.5 h-4 w-4" />
+                From library
+              </Button>
+            </div>
             <div v-if="createdDecisions.length" class="max-w-3xl divide-y rounded-lg border bg-card">
               <div
                 v-for="decision in createdDecisions"
@@ -460,6 +466,13 @@
       </aside>
     </div>
 
+    <TaskLibraryDialog
+      v-model:open="libraryOpen"
+      :projects="[{ id: projectId, name: projectName }]"
+      :default-project-id="projectId"
+      :organization-id="organizationId"
+      @added="onLibraryAdded"
+    />
     <TaskQuickCreateDialog
       v-model:open="createOpen"
       :project-id="projectId"
@@ -520,6 +533,8 @@ export default {
     projectName: { type: String, default: '' },
     /** The workspace shows Sort in rounds: else no "Sort all on a board" here either. */
     sortEnabled: { type: Boolean, default: true },
+    /** The workspace the page shows (its task library). */
+    organizationId: { type: String, default: '' },
   },
   emits: ['close', 'changed'],
   data() {
@@ -541,6 +556,7 @@ export default {
       // The project's sort candidates (the board only takes those), read when the New step opens.
       sortCandidates: null,
       createOpen: false,
+      libraryOpen: false,
       showLog: false,
       wide: false,
       now: Date.now(),
@@ -632,7 +648,7 @@ export default {
     },
     emptyText() {
       return {
-        stuck: 'Nothing is stuck: no overdue tasks and nothing sitting in progress for a week.',
+        stuck: 'Nothing is stuck: nothing overdue, waiting or blocked, and nothing sitting in progress for a week.',
         unowned: 'Every task in To do has someone on it.',
         new: 'No new tasks since the last meeting.',
       }[this.step.id]
@@ -984,6 +1000,12 @@ export default {
       if (!task?.id) return
       await this.decide({ step: 'missing', action: 'create', taskId: task.id }, { advance: false })
     },
+    /** Tasks added from the library count as created in the meeting, one decision each (each can be undone). */
+    async onLibraryAdded({ created } = {}) {
+      for (const task of created || []) {
+        if (!(await this.decide({ step: 'missing', action: 'create', taskId: task.id }, { advance: false }))) break
+      }
+    },
     async finish() {
       if (this.busy || !this.meeting) return
       this.busy = true
@@ -999,7 +1021,7 @@ export default {
     },
 
     onKeydown(event) {
-      if (this.sortOpen || this.createOpen) return
+      if (this.sortOpen || this.createOpen || this.libraryOpen) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       const typing =

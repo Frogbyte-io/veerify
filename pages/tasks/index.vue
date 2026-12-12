@@ -26,7 +26,27 @@
             @select-view="selectTaskView"
             @new-view="showSave = true"
             @retry-epics="loadEpics"
-          />
+          >
+            <template v-if="singleProjectId && meetingEnabled" #meeting>
+              <TaskMeetingCard
+                :project-id="singleProjectId"
+                :can-manage="Boolean(settingsLink)"
+                :reload-token="meetingReload"
+                @start="openMeeting"
+              />
+            </template>
+            <template #library>
+              <button
+                type="button"
+                class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                data-testid="tasks-project-nav-library"
+                @click="openLibrary"
+              >
+                <Icon name="lucide:library" class="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 flex-1 truncate">Task library</span>
+              </button>
+            </template>
+          </TaskProjectNav>
           <TaskViewsNav
             v-else
             heading="My tasks"
@@ -44,8 +64,9 @@
             @new-view="showSave = true"
             @open-library="openLibrary"
           />
+          <!-- In a project's Tasks the card sits in its column (above); here when a project filter is on. -->
           <TaskMeetingCard
-            v-if="singleProjectId && meetingEnabled"
+            v-if="taskEntry !== 'project' && singleProjectId && meetingEnabled"
             :project-id="singleProjectId"
             :can-manage="Boolean(settingsLink)"
             :reload-token="meetingReload"
@@ -487,6 +508,7 @@
               @show="setMapEpic"
               @open-task="openTaskFromMap"
               @new-task="openPlanNewTask"
+              @from-library="openPlanLibrary"
               @applied="mapRefresh++"
             />
           </aside>
@@ -867,6 +889,7 @@
           @show="onPlanShowFromSheet"
           @open-task="openTaskFromMap"
           @new-task="openPlanNewTask"
+          @from-library="openPlanLibrary"
           @applied="mapRefresh++"
         />
       </SheetContent>
@@ -904,6 +927,7 @@
       :project-id="singleProjectId"
       :project-name="sortProjectName"
       :sort-enabled="sortEnabled"
+      :organization-id="listOrganizationId || ''"
       @close="onMeetingClose"
     />
     <TaskLibraryDialog
@@ -912,6 +936,7 @@
       :default-project-id="libraryProjectId"
       :default-epic-id="libraryEpicId"
       :organization-id="listOrganizationId || ''"
+      :suggested-titles="librarySuggestion ? librarySuggestion.titles : []"
       @added="onLibraryAdded"
     />
   </PageContainer>
@@ -1050,6 +1075,8 @@ export default {
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
       showLibrary: false,
+      // Plan with AI's missing tasks opening From library: { epicId, titles } (null for New task ▾ From library).
+      librarySuggestion: null,
       // What the new task's description starts with (`?text=`, the command palette's "Create task" from a search).
       createText:
         this.$route.query.new === '1' && typeof this.$route.query.text === 'string' ? this.$route.query.text : '',
@@ -1481,6 +1508,7 @@ export default {
       return this.singleProjectId || ''
     },
     libraryEpicId() {
+      if (this.librarySuggestion) return this.librarySuggestion.epicId
       const epic = this.state.epic
       return this.singleProjectId && epic && epic !== 'none' ? epic : ''
     },
@@ -2402,6 +2430,12 @@ export default {
 
     /** New task ▾ From library (Stage 12F): opens on the project and epic in view. */
     openLibrary() {
+      this.librarySuggestion = null
+      this.showLibrary = true
+    },
+    /** Plan with AI's missing tasks → From library on that epic, the blueprints with those titles ticked (#287). */
+    openPlanLibrary({ epicId, titles }) {
+      this.librarySuggestion = { epicId: epicId || '', titles: Array.isArray(titles) ? titles : [] }
       this.showLibrary = true
     },
 

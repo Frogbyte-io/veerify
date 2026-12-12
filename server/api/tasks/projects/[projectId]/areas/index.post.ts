@@ -27,8 +27,13 @@
  *             properties:
  *               name: { type: string, minLength: 1, maxLength: 40 }
  *               color: { type: string, enum: [orange, teal, violet, green, slate, pink, olive, blue, red, amber] }
+ *               agents:
+ *                 type: boolean
+ *                 description: >
+ *                   Agents may be handed tasks of this area (Start in a task's Agent section). Default: off for
+ *                   Hardware, Mechanical and Ops, on for any other name.
  *     responses:
- *       201: { description: "The area. Area: id, projectId, name, color, position, epicCount, taskCount, createdAt, updatedAt" }
+ *       201: { description: "The area. Area: id, projectId, name, color, position, agents, epicCount, taskCount, createdAt, updatedAt" }
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "Not a project admin, no access to this project, or Tasks is off" }

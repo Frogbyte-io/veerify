@@ -105,6 +105,7 @@
           v-if="warm.includes('library')"
           v-show="active === 'library'"
           :organization-id="project.organizationId || ''"
+          :project-id="project.id"
         />
         <div v-if="warm.includes('github')" v-show="active === 'github'" class="space-y-6">
           <TaskGithubStatus :project-id="project.id" />
