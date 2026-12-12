@@ -36,18 +36,21 @@ the DTO mapper. Migration via `corepack yarn db:generate`.
 ## Generation (`server/services/tasks/summary.ts`, job `tasks:summaries`, every minute)
 
 - One pass per minute (`server/services/scheduler/tasks/task-summaries.ts`, `server/tasks/tasks/summaries.ts`,
-  `server/api/cron/tasks-summaries.get.ts`, `nuxt.config.ts`). It picks at most 10 project tasks (not deleted) whose
-  description wants a summary, whose stored hash differs from the description's, which were not tried for this
-  description in the last 6 hours, and which were last changed more than 30 seconds ago (the debounce: someone still
-  typing is not summarised after every save). Newest change first.
+  `server/api/cron/tasks-summaries.get.ts`, `nuxt.config.ts`). One `UPDATE … FOR UPDATE SKIP LOCKED` claims at most 10
+  project tasks and records the attempt: Tasks on, in a workspace with a usable Anthropic / OpenAI / Gemini key, not
+  deleted, a description that wants a summary, a stored hash that differs from the description's, not tried for this
+  description in the last 6 hours, last changed more than 30 seconds ago (the debounce: someone still typing is not
+  summarised after every save). Newest change first. Overlapping runs (external cron, a second replica) skip claimed
+  rows, so no summary is paid for twice. Cutoffs are compared as naive UTC like the other jobs.
 - Per workspace, `callOrgLlm` with the task title and description (first 6,000 characters), JSON schema
   `{ summary }`, providers Anthropic / OpenAI / Gemini (no search model), usage metric `tasks:summaries`, 15 s timeout,
   at most 3 calls at a time. Same budget guard as every workspace AI call.
-- The answer is cleaned (one paragraph, no wrapping quotes, cut at `TASK_SUMMARY_MAX`) and stored with the hash of the
-  description it was made from; `updated_at` is not touched (sorting, GitHub sync and the debounce ignore it). The
-  task's space is told to read again (realtime, best effort).
-- No key, budget reached, provider error, timeout, empty answer: only the attempt is stored (tried hash and time), so
-  the row is tried again after 6 hours or when the description changes.
+- The answer is cleaned (one paragraph, no wrapping quotes, cut at `TASK_SUMMARY_MAX`) and stored only while the
+  description is still the text it was made from (an edit meanwhile waits for the next run); `updated_at` is not
+  touched (sorting, GitHub sync and the debounce ignore it). Each project with new summaries is told once to read
+  again (realtime, best effort).
+- Budget reached, provider error, timeout, empty answer: only the claimed attempt stays, so the row is tried again
+  after 6 hours or when the description changes.
 - Descriptions and summaries are never logged; failures log the task id and the error kind only.
 
 ## Reads
@@ -89,8 +92,9 @@ the DTO mapper. Migration via `corepack yarn db:generate`.
 3. **15-second timeout instead of the title suggestion's 3 seconds.** Nobody waits on it, and a 3-second limit cut
    off most summaries of long descriptions in practice. Same budget guard, providers and key as every workspace AI
    call; no separate switch (no key means no summary).
-4. **Failed attempts are retried after 6 hours** (or at once when the description changes). A workspace that adds a
-   key sees summaries for existing tasks within 6 hours, new edits within a minute.
+4. **Workspaces without a usable key are never picked** (filtered in SQL, like Tasks-off projects), so they cost
+   nothing and do not crowd the batch; adding a key summarises existing tasks over the next minutes. Failed calls are
+   retried after 6 hours (or at once when the description changes).
 5. **Project tasks only.** A personal task belongs to no workspace, so there is no workspace key to use; personal
    tasks get the clamp only.
 6. **Summary writes leave `updated_at` alone** (no re-sort, no GitHub push, no debounce loop) and tell the project's
@@ -101,3 +105,8 @@ the DTO mapper. Migration via `corepack yarn db:generate`.
 8. **The summary is plain text**, never rendered as markdown (it is model output).
 9. **Agent prompts are unchanged**: 12C builds them from `description`, so agents keep the full text; `docs/mcp.md`
    says to read the description before acting.
+10. **Review leftovers, kept on purpose:** the DTO hashes a description only when the task has a stored summary
+    (microseconds per task; list reads stay cheap); the clamp hides overflow visually, so links further down a long
+    description stay in the tab order (the alternative, `inert`, would also take the visible links out); the deadline
+    code is close to the title suggestion's but differs on purpose (no caller signal, the deadline reads as "no
+    summary").
