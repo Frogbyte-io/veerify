@@ -368,6 +368,8 @@ export default {
     inboxConversationId: { type: String, default: '' },
     /** Text the description starts with (the command palette's "Create task" from a search). */
     initialDescription: { type: String, default: '' },
+    /** A title to start with in a project (Stage 12I: a missing task suggested by Plan with AI). */
+    initialTitle: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
     /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
@@ -588,7 +590,7 @@ export default {
       this.destination = this.projectId
       this.defaultsApplied = false
       this.description = this.initialDescription.slice(0, 50_000)
-      this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
+      this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : this.initialTitle.slice(0, 300)
       this.type = 'task'
       this.priority = 'none'
       this.status = this.defaultStatus

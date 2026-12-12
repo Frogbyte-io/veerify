@@ -148,7 +148,7 @@ export async function generatePlanProposal(
         providers: ['anthropic', 'openai', 'gemini'],
       },
       {
-        noKey: 'Add an AI key in Workspace settings → AI keys to get plan suggestions',
+        noKey: 'Add an AI key in Workspace settings → AI & API keys to get plan suggestions',
         upstream: 'The AI provider could not suggest changes. Try again in a moment',
       }
     )
