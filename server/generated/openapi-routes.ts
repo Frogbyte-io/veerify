@@ -23444,7 +23444,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Record a meeting decision",
-      "description": "Records a decision in an open meeting (Stage 12H) and writes it to the task at once. `note` changes nothing (`on_track`, `not_now`, `keep`); `change` writes `patch` (`status`, `priority`, `dueDate`, `assigneeIds`) to `taskId`; `sort` writes up to 100 `items` (`{ taskId, patch }`, step `new`) as one decision; `create` logs a task created during the meeting. Each write requires the task unchanged since it was read (409 otherwise: reload). Items that fail are returned in `failed`; the call fails only when none could be written. Returns `{ decision, failed, meeting, tasks, people, suggestedOwners }`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Records a decision in an open meeting (Stage 12H) and writes it to the task at once. `note` changes nothing (`on_track`, `not_now`, `keep`); `change` writes `patch` (`status`, `priority`, `dueDate`, `assigneeIds`) to `taskId`; `sort` writes up to 100 `items` (`{ taskId, patch }`, step `new`) as one decision; `create` logs a task you created during the meeting. Send `expectUpdatedAt` (per item for a sort) with the task's `updatedAt` as you showed it: a task changed since is refused with 409 (look at it again). Items that fail are returned in `failed`; the call fails only when none could be written. Returns `{ decision, failed, meeting, tasks, people, suggestedOwners }`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "recordTaskMeetingDecision",
       "security": [
         {
@@ -23514,6 +23514,10 @@ export const openapiPaths = {
                     "keep"
                   ]
                 },
+                "expectUpdatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
                 "patch": {
                   "type": "object",
                   "properties": {
@@ -23565,6 +23569,10 @@ export const openapiPaths = {
                       },
                       "patch": {
                         "type": "object"
+                      },
+                      "expectUpdatedAt": {
+                        "type": "string",
+                        "format": "date-time"
                       }
                     }
                   }
@@ -23602,7 +23610,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Undo a meeting decision",
-      "description": "Undoes a decision of an open meeting (Stage 12H): writes back what each task held before, but only for tasks unchanged since (the others are listed in `failed` and left as they are); a task created during the meeting is deleted (restorable for 24 hours); a note is just marked undone. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Undoes a decision of an open meeting (Stage 12H): writes back what each task held before, but only for tasks unchanged since (the others are listed in `failed` and left as they are); a task created during the meeting is deleted (restorable for 24 hours) unless it changed since; a note is just marked undone. With `taskId` only that task's part is undone (one card of a board sort). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "undoTaskMeetingDecision",
       "security": [
         {
@@ -23638,6 +23646,21 @@ export const openapiPaths = {
           }
         }
       ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "`{ decision, failed, meeting, tasks, people, suggestedOwners }`"

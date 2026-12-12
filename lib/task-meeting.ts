@@ -11,6 +11,8 @@ import {
   type SortStart,
   type SortTask,
 } from './task-sort-rounds'
+import { isValidTimezone } from './newsletter'
+import { todayInZone } from './task-timeline'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, type TaskPriority, type TaskStatus } from './tasks'
 
 export const MEETING_STEPS = ['wins', 'stuck', 'unowned', 'new', 'missing', 'recap'] as const
@@ -313,8 +315,7 @@ function zoneParts(instant: Date, timeZone: string) {
 
 /** The calendar date `YYYY-MM-DD` of `instant` in `timeZone`. */
 export function dateInZone(instant: Date, timeZone: string): string {
-  const p = zoneParts(instant, timeZone)
-  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`
+  return todayInZone(timeZone, instant)
 }
 
 /** The instant of a wall time (`YYYY-MM-DD`, `HH:MM`) in `timeZone`. */
@@ -331,14 +332,7 @@ export function wallTimeToInstant(date: string, time: string, timeZone: string):
   return new Date(guess)
 }
 
-export function isValidTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value })
-    return true
-  } catch {
-    return false
-  }
-}
+export const isValidTimeZone = isValidTimezone
 
 /**
  * The next meeting time after `now` (a meeting that started up to two hours ago still counts, so the card says "now"

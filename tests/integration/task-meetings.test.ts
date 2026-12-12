@@ -129,6 +129,34 @@ describe('meeting mode (real Postgres)', () => {
       statusCode: 409,
     })
 
+    // A decision on a task as the screen showed it before someone changed it: 409.
+    await expect(
+      recordMeetingDecision(proj, meetingId, actor, {
+        step: 'stuck',
+        action: 'change',
+        taskId: overdue.id,
+        patch: { status: 'backlog' },
+        expectUpdatedAt: '2020-01-01T00:00:00.000Z',
+      })
+    ).rejects.toMatchObject({ statusCode: 409 })
+
+    // One card of a board sort can be undone alone.
+    const extra = await createTask(proj, f.ownerId, { title: 'Another new one' })
+    const pair = await recordMeetingDecision(proj, meetingId, actor, {
+      step: 'new',
+      action: 'sort',
+      items: [
+        { taskId: extra.id, patch: { priority: 'low' } },
+        { taskId: slow.id, patch: { priority: 'low' } },
+      ],
+    })
+    const one = await undoMeetingDecision(proj, meetingId, pair.decision.id, actor, { taskId: extra.id })
+    expect(one.decision.undoneAt).toBeNull()
+    expect(one.decision.items.find((i) => i.taskId === extra.id)?.undone).toBe(true)
+    expect((await db.select().from(task).where(eq(task.id, extra.id)))[0].priority).toBe('none')
+    expect((await db.select().from(task).where(eq(task.id, slow.id)))[0].priority).toBe('low')
+    await undoMeetingDecision(proj, meetingId, pair.decision.id, actor)
+
     // The sort board's result is one decision.
     const sorted = await recordMeetingDecision(proj, meetingId, actor, {
       step: 'new',
@@ -172,6 +200,26 @@ describe('meeting mode (real Postgres)', () => {
     expect(created.decision.text).toContain('Thought of it now')
     await undoMeetingDecision(proj, meetingId, created.decision.id, actor)
     expect((await db.select().from(task).where(eq(task.id, made.id)))[0].deletedAt).not.toBeNull()
+
+    // A created task someone changed since is not deleted by Undo; one made by someone else cannot be logged.
+    const kept = await createTask(proj, f.ownerId, { title: 'Worked on already' })
+    const keptDecision = await recordMeetingDecision(proj, meetingId, actor, {
+      step: 'missing',
+      action: 'create',
+      taskId: kept.id,
+    })
+    await runTaskBulk(actor, {
+      action: 'update',
+      items: [{ projectId: proj.id, taskId: kept.id, patch: { priority: 'high' } }],
+    })
+    await expect(undoMeetingDecision(proj, meetingId, keptDecision.decision.id, actor)).rejects.toMatchObject({
+      statusCode: 409,
+    })
+    expect((await db.select().from(task).where(eq(task.id, kept.id)))[0].deletedAt).toBeNull()
+    const theirs = await createTask(proj, f.memberId, { title: 'Made by the member' })
+    await expect(
+      recordMeetingDecision(proj, meetingId, actor, { step: 'missing', action: 'create', taskId: theirs.id })
+    ).rejects.toMatchObject({ statusCode: 400 })
 
     const ended = await endMeeting(proj, meetingId)
     expect(ended.ended).toBe(true)

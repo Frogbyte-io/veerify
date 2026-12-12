@@ -8,8 +8,8 @@
  *       Records a decision in an open meeting (Stage 12H) and writes it to the task at once. `note` changes nothing
  *       (`on_track`, `not_now`, `keep`); `change` writes `patch` (`status`, `priority`, `dueDate`, `assigneeIds`)
  *       to `taskId`; `sort` writes up to 100 `items` (`{ taskId, patch }`, step `new`) as one decision; `create`
- *       logs a task created during the meeting. Each write requires the task unchanged since it was read (409
- *       otherwise: reload). Items that fail are returned in `failed`; the call fails only when none could be written.
+ *       logs a task you created during the meeting. Send `expectUpdatedAt` (per item for a sort) with the task's
+ *       `updatedAt` as you showed it: a task changed since is refused with 409 (look at it again). Items that fail are returned in `failed`; the call fails only when none could be written.
  *       Returns `{ decision, failed, meeting, tasks, people, suggestedOwners }`. Any project member, with the Tasks tool
  *       on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: recordTaskMeetingDecision
@@ -37,6 +37,7 @@
  *               action: { type: string, enum: [note, change, sort, create] }
  *               taskId: { type: string }
  *               note: { type: string, enum: [on_track, not_now, keep] }
+ *               expectUpdatedAt: { type: string, format: date-time }
  *               patch:
  *                 type: object
  *                 properties:
@@ -53,6 +54,7 @@
  *                   properties:
  *                     taskId: { type: string }
  *                     patch: { type: object }
+ *                     expectUpdatedAt: { type: string, format: date-time }
  *     responses:
  *       200: { description: The decision and the meeting }
  *       400: { description: "Validation failed, or nothing changes" }

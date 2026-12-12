@@ -640,8 +640,18 @@ export const taskMeetingDecisionSchema = z
     taskId: z.string().trim().min(1).max(200).optional(),
     note: z.enum(Object.keys(MEETING_NOTES) as [MeetingNote, ...MeetingNote[]]).optional(),
     patch: meetingPatch.optional(),
+    // The task's `updatedAt` as the screen showed it: 409 when it changed since.
+    expectUpdatedAt: isoTimestamp.optional(),
     items: z
-      .array(z.object({ taskId: z.string().trim().min(1).max(200), patch: meetingPatch }).strict())
+      .array(
+        z
+          .object({
+            taskId: z.string().trim().min(1).max(200),
+            patch: meetingPatch,
+            expectUpdatedAt: isoTimestamp.optional(),
+          })
+          .strict()
+      )
       .min(1)
       .max(TASK_BULK_MAX)
       .refine(
@@ -656,7 +666,7 @@ export const taskMeetingDecisionSchema = z
     if (value.action === 'sort') {
       if (!value.items) issue('A sort takes items')
       if (value.step !== 'new') issue('A sort belongs to the New this week step')
-      if (value.taskId || value.patch || value.note) issue('A sort takes only items')
+      if (value.taskId || value.patch || value.note || value.expectUpdatedAt) issue('A sort takes only items')
       return
     }
     if (!value.taskId) issue('taskId is required')
@@ -668,3 +678,6 @@ export const taskMeetingDecisionSchema = z
   })
 
 export type TaskMeetingDecisionInput = z.infer<typeof taskMeetingDecisionSchema>
+
+/** `POST …/decisions/{id}/undo`: optionally only one task of the decision (one card of a board sort). */
+export const taskMeetingUndoSchema = z.object({ taskId: z.string().trim().min(1).max(200).optional() }).strict()

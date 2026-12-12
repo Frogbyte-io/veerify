@@ -27,7 +27,8 @@ const OPEN = ne(task.status, 'done')
 export const overdueAndSlow: StuckProvider = async (projectId, ctx) => {
   const live = and(eq(task.projectId, projectId), isNull(task.deletedAt), OPEN)
   const cutoff = new Date(ctx.now.getTime() - MEETING_SLOW_DAYS * 86_400_000)
-  const lastChange = sql<string>`coalesce((select max(${taskActivity.createdAt}) from ${taskActivity} where ${taskActivity.taskId} = ${task.id} and ${taskActivity.kind} = 'status_changed'), ${task.createdAt})`
+  // Timestamps are stored in UTC without a zone: compare and read them as UTC text, whatever the process's zone.
+  const lastChange = sql`coalesce((select max(${taskActivity.createdAt}) from ${taskActivity} where ${taskActivity.taskId} = ${task.id} and ${taskActivity.kind} = 'status_changed'), ${task.createdAt})`
   const [overdue, slow] = await Promise.all([
     db
       .select({ id: task.id, dueDate: task.dueDate })
@@ -36,16 +37,22 @@ export const overdueAndSlow: StuckProvider = async (projectId, ctx) => {
       .orderBy(asc(task.dueDate), asc(task.number))
       .limit(MEETING_LIMITS.stuck),
     db
-      .select({ id: task.id, since: lastChange })
+      .select({ id: task.id, since: sql<string>`(${lastChange})::text` })
       .from(task)
-      .where(and(live, inArray(task.status, ['in_progress', 'review']), sql`${lastChange} <= ${cutoff}`))
+      .where(
+        and(
+          live,
+          inArray(task.status, ['in_progress', 'review']),
+          sql`${lastChange} <= ${cutoff.toISOString()}::timestamp`
+        )
+      )
       .orderBy(asc(lastChange), asc(task.number))
       .limit(MEETING_LIMITS.stuck),
   ])
   const out = new Map<string, StuckReason[]>()
   for (const row of overdue) out.set(row.id, [{ kind: 'overdue', since: row.dueDate }])
   for (const row of slow) {
-    const since = row.since ? new Date(row.since).toISOString() : null
+    const since = row.since ? new Date(`${row.since.replace(' ', 'T')}Z`).toISOString() : null
     out.set(row.id, [...(out.get(row.id) ?? []), { kind: 'slow', since }])
   }
   return out
