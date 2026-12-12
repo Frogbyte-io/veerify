@@ -40,7 +40,10 @@ vi.mock('~/server/utils/auth-middleware', () => ({
 }))
 vi.mock('~/server/utils/rate-limit', () => ({ requireRateLimit: async () => {}, rateLimits: { relaxed: {} } }))
 // Voting needs a public project and product; that rule is covered elsewhere.
-vi.mock('~/server/utils/feedback-access', () => ({ requirePublicFeedback: async () => {} }))
+vi.mock('~/server/utils/feedback-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/server/utils/feedback-access')>()),
+  requirePublicFeedback: async () => {},
+}))
 vi.mock('~/lib/email', async (orig) => {
   const mod = (await orig()) as Record<string, unknown>
   return Object.fromEntries(

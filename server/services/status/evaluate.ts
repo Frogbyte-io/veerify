@@ -11,6 +11,11 @@ export interface CheckResult {
   statusCode?: number | null
   /** The failure was the network (DNS, refused, timeout), not a wrong answer. The runner's guard counts these. */
   networkError?: boolean
+  /**
+   * The failure cannot be judged yet (a heartbeat ping expected while Veerify itself was down). Like the network
+   * guard, it is not counted: the monitor keeps its state and is checked again.
+   */
+  inconclusive?: boolean
 }
 
 export function up(message: string, latencyMs: number | null, extra: Partial<CheckResult> = {}): CheckResult {
@@ -132,24 +137,76 @@ export function evaluateDomainRdap(body: string, warnDays: number, latencyMs: nu
   return up(`Registered until ${day}`, latencyMs)
 }
 
-/** A heartbeat is down once no ping arrived within the interval plus the grace period. */
-export function evaluateHeartbeat(
-  input: { lastHeartbeatAt: Date | null; createdAt: Date; intervalSeconds: number; graceSeconds: number },
-  now: Date
-): CheckResult {
+/**
+ * How long the runner may go without checking a heartbeat (checked every minute) before Veerify counts as having
+ * been down. Pings sent in that gap (a deploy, an outage) never arrived.
+ */
+export const RUNNER_GAP_MS = 150_000
+
+export interface HeartbeatTiming {
+  lastHeartbeatAt: Date | null
+  createdAt: Date
+  intervalSeconds: number
+  graceSeconds: number
+}
+
+/** When the next ping is due: the last ping (or creation) plus the interval and grace. */
+export function heartbeatDueAt(input: HeartbeatTiming): Date {
+  const since = input.lastHeartbeatAt ?? input.createdAt
+  return new Date(since.getTime() + (input.intervalSeconds + input.graceSeconds) * 1000)
+}
+
+/**
+ * When Veerify last came back from being down, for a heartbeat monitor. This check ends downtime (returns `now`)
+ * when the monitor was last checked before this process started, or over `RUNNER_GAP_MS` ago, and its ping fell
+ * due after that last check, so it may have been sent while nobody was listening. A ping already overdue at the
+ * last check was missed while Veerify was up and never gets this grace, so it cannot be renewed. Otherwise the
+ * stored time.
+ */
+export function heartbeatResumedAt(
+  monitor: HeartbeatTiming & { lastCheckedAt: Date | null; heartbeatResumedAt: Date | null },
+  now: Date,
+  processStartedAt: Date
+): Date | null {
+  const lastChecked = monitor.lastCheckedAt
+  if (!lastChecked) return monitor.heartbeatResumedAt
+  const gap = lastChecked < processStartedAt || now.getTime() - lastChecked.getTime() > RUNNER_GAP_MS
+  if (gap && heartbeatDueAt(monitor) > lastChecked) return now
+  return monitor.heartbeatResumedAt
+}
+
+function formatUtcTime(date: Date): string {
+  return `${date.toISOString().slice(11, 16)} UTC`
+}
+
+/**
+ * A heartbeat is down once no ping arrived within the interval plus the grace period. When the ping was expected
+ * before Veerify came back from being down (`resumedAt`), it may have been sent while nobody was listening: the
+ * job gets a full interval plus grace from `resumedAt` before a missing ping counts.
+ */
+export function evaluateHeartbeat(input: HeartbeatTiming & { resumedAt?: Date | null }, now: Date): CheckResult {
   const allowedMs = (input.intervalSeconds + input.graceSeconds) * 1000
   const since = input.lastHeartbeatAt ?? input.createdAt
-  const overdueMs = now.getTime() - since.getTime() - allowedMs
-  if (overdueMs <= 0) {
+  const dueAt = heartbeatDueAt(input).getTime()
+  if (now.getTime() <= dueAt) {
     return up(input.lastHeartbeatAt ? 'Heartbeat received on time' : 'Waiting for the first heartbeat', null)
   }
   const minutes = Math.max(1, Math.round((now.getTime() - since.getTime()) / 60000))
-  return down(
-    input.lastHeartbeatAt
-      ? `No heartbeat for ${formatDuration(minutes)}`
-      : `No heartbeat received since the monitor was created ${formatDuration(minutes)} ago`,
-    null
-  )
+  const missing = input.lastHeartbeatAt
+    ? `No heartbeat for ${formatDuration(minutes)}`
+    : `No heartbeat received since the monitor was created ${formatDuration(minutes)} ago`
+  const resumedAt = input.resumedAt
+  // The ping was expected (interval, before grace) by the time Veerify came back, so it may have been sent while
+  // nobody was listening. A ping expected later had Veerify up to receive it.
+  const expectedAt = since.getTime() + input.intervalSeconds * 1000
+  if (resumedAt && expectedAt <= resumedAt.getTime() && now.getTime() <= resumedAt.getTime() + allowedMs) {
+    return down(
+      `${missing}, but Veerify was unavailable until ${formatUtcTime(resumedAt)}: waiting for the next ping`,
+      null,
+      { inconclusive: true }
+    )
+  }
+  return down(missing, null)
 }
 
 export function evaluateMailDelivery(
