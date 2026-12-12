@@ -77,6 +77,12 @@
           @keydown.enter.prevent="$event.target.blur()"
           @blur="saveTitle"
         />
+        <TaskChecklist
+          :api="taskApi"
+          :github-linked="Boolean(task.github)"
+          :remote-summary="task.checklist"
+          @changed="onChecklistChanged"
+        />
         <div class="space-y-1" @focusin="onDescriptionFocusIn" @focusout="onDescriptionFocusOut">
           <div class="flex items-center justify-between gap-2">
             <Label for="task-description">Description</Label>
@@ -1072,6 +1078,10 @@ export default {
       }
     },
 
+    onChecklistChanged(summary) {
+      this.task = { ...this.task, checklist: summary }
+      this.refreshActivity()
+    },
     refreshActivity() {
       this.$refs.activity?.load()
       // An assignment or a mention may have made someone (the viewer too) follow the task.

@@ -229,6 +229,22 @@
             @toggle-part="$emit('toggle-part', $event)"
           />
 
+          <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('checklist')">
+            <TaskPanePartSwitch
+              part="checklist"
+              label="Checklist"
+              :on="!off.includes('checklist')"
+              @toggle="$emit('toggle-part', $event)"
+            />Checklist
+          </section>
+          <TaskChecklist
+            v-else-if="shows('checklist')"
+            :api="taskApi"
+            :github-linked="Boolean(task.github)"
+            :remote-summary="task.checklist"
+            @changed="onChecklistChanged"
+          />
+
           <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
             <h3 class="flex items-center gap-2 text-sm font-semibold">
               <TaskPanePartSwitch
@@ -477,6 +493,12 @@ export default {
     this.request++
   },
   methods: {
+    /** A checklist change: the row's `n/m` follows at once. */
+    onChecklistChanged(summary) {
+      if (!this.task) return
+      this.task = { ...this.task, checklist: summary }
+      this.$emit('changed', this.task)
+    },
     shows(part) {
       return this.customize || !this.off.includes(part)
     },

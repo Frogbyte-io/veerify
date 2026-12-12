@@ -101,6 +101,7 @@
           <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
+          <TaskChecklistChip :summary="task.checklist" />
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
           <span v-if="moreLabels" class="shrink-0">+{{ moreLabels }}</span>
           <!-- Phones reach the issue from the task's own menu; wider screens link it here. -->
