@@ -26,8 +26,19 @@ export async function loadAgentPromptContext(
   row: { id: string; projectId: string | null; epicId: string | null },
   /** The task key prefix of the task's space (VEER, ME), for the epic key. */
   keyPrefix: string,
-  executor: Tx | typeof db = db
+  executor: Tx | typeof db = db,
+  /**
+   * The epic and labels when the caller already has them (the task DTO carries both): then only the links are read.
+   */
+  known?: { epic: AgentPromptContext['epic']; labels: string[] }
 ): Promise<AgentPromptContext> {
+  if (known) {
+    return {
+      epic: known.epic,
+      labels: [...known.labels].sort((a, b) => a.localeCompare(b)),
+      links: await loadPromptLinks(row.id, executor),
+    }
+  }
   const [epicRow] =
     row.projectId && row.epicId
       ? await executor
@@ -37,15 +48,19 @@ export async function loadAgentPromptContext(
           .limit(1)
       : []
   const labels = await labelsByTask([row], executor)
-  const links = await executor
-    .select({ url: taskLink.url, title: taskLink.title })
-    .from(taskLink)
-    .where(eq(taskLink.taskId, row.id))
-    .orderBy(asc(taskLink.createdAt), asc(taskLink.id))
-    .limit(AGENT_PROMPT_MAX_LINKS)
+  const links = await loadPromptLinks(row.id, executor)
   return {
     epic: epicRow ? { key: formatEpicKey(keyPrefix, epicRow.number), title: epicRow.title } : null,
     labels: (labels.get(row.id) ?? []).map((label) => label.name).sort((a, b) => a.localeCompare(b)),
     links,
   }
+}
+
+function loadPromptLinks(taskId: string, executor: Tx | typeof db) {
+  return executor
+    .select({ url: taskLink.url, title: taskLink.title })
+    .from(taskLink)
+    .where(eq(taskLink.taskId, taskId))
+    .orderBy(asc(taskLink.createdAt), asc(taskLink.id))
+    .limit(AGENT_PROMPT_MAX_LINKS)
 }

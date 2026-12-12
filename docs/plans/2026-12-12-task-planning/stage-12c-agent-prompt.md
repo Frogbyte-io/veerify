@@ -47,6 +47,13 @@ accepts an edited prompt. A REST handoff route lets the panel (and personal API 
    `TaskFullView` after Links. Copy agent prompt in the panel's ⋯ menu works even with the part switched off.
 10. **Setup link** for "no webhook": `/workspace?tab=integrations`; members who cannot set it up read "Ask a workspace
     admin to set up agent handoff" with the same link (the page itself says who can change it).
+11. **Follow-ups (#270).** A prompt still to be read is copied as a pending `ClipboardItem` started in the click, so
+    Safari / Firefox keep the click's permission; if that is refused the plain write runs, then the Edit dialog with the
+    text selected. When the section is not shown (part off, compact pane) the panel keeps a headless
+    `TaskAgentSection` that renders only that dialog and reads nothing until Copy. `GET …/agent-prompt` takes the epic
+    and labels from the task DTO and reads only links (`loadAgentPromptContext(…, known)`; the handoff still reads all
+    three in its own transaction). Task changes only mark the prompt stale; it is read again when the section scrolls
+    into view (`IntersectionObserver`) or on Copy / Edit. Start needs no fresh read: the server builds its own prompt.
 
 ## Tasks
 

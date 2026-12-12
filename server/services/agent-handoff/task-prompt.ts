@@ -51,7 +51,11 @@ export async function getTaskAgentPrompt(params: {
   const { task } = params
   const personal = !task.projectId
   const [context, webhook, lastRows] = await Promise.all([
-    loadAgentPromptContext(task, keyPrefixOf(task.key)),
+    // The DTO already carries the epic and labels: only the links are read.
+    loadAgentPromptContext(task, keyPrefixOf(task.key), db, {
+      epic: task.epic ? { key: task.epic.key, title: task.epic.title } : null,
+      labels: task.labels.map((label) => label.name),
+    }),
     params.organizationId && !personal ? getAgentWebhook(params.organizationId) : Promise.resolve(null),
     personal
       ? Promise.resolve([])

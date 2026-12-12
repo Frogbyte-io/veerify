@@ -106,6 +106,24 @@ for (const size of [
       await expect(page.getByTestId('task-agent-dialog')).toHaveCount(0)
       // The preview still shows the built prompt.
       await expect(section.getByTestId('task-agent-preview')).toContainText(`Work on Veerify task ${task.key}`)
+
+      // With the Agent section switched off (a docked pane, wide screens), ⋯ → Copy agent prompt reads the prompt on
+      // the click and still copies it.
+      await page.setViewportSize({ width: 1800, height: 900 })
+      await page.evaluate(() =>
+        window.localStorage.setItem('veerify.tasks.pane', JSON.stringify({ hidden: false, off: ['agent'] }))
+      )
+      await page.reload()
+      await expect(page.getByTestId('task-detail-title')).toContainText('Board revision', {
+        timeout: PAGE_LOAD,
+      })
+      await expect(page.getByTestId('task-agent')).toHaveCount(0)
+      await page.evaluate(() => navigator.clipboard.writeText(''))
+      await page.getByTestId('task-detail-menu').click()
+      await page.getByTestId('task-detail-copy-agent-prompt').click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(copied)
+      await page.evaluate(() => window.localStorage.removeItem('veerify.tasks.pane'))
+      await page.setViewportSize(size.viewport)
     })
   })
 }

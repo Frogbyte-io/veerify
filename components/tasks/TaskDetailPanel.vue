@@ -306,6 +306,16 @@
         @available="githubCreateAvailable = $event"
         @created="onIssueCreated"
       />
+      <!-- ⋯ → Copy agent prompt when the Agent section is not shown (switched off, compact): reads only on Copy. -->
+      <TaskAgentSection
+        v-if="task && !loading && (compact || !shows('agent'))"
+        ref="agentCopy"
+        :key="`copy:${taskApi}`"
+        :api="taskApi"
+        :task-key="task.key"
+        :version="task.updatedAt"
+        headless
+      />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
         v-if="task && !error && !compact && !customize && shows('comments')"
@@ -484,7 +494,8 @@ export default {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
       // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
-      this.$refs.agent?.load({ quiet: true })
+      this.$refs.agent?.refresh()
+      this.$refs.agentCopy?.refresh()
     },
     taskProject() {
       if (this.open) this.load()
@@ -701,19 +712,14 @@ export default {
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
     },
-    /** ⋯ → Copy agent prompt: through the Agent section, or read here when it is switched off. */
-    async copyAgentPrompt() {
-      if (this.$refs.agent) {
-        await this.$refs.agent.copyPrompt()
-        return
-      }
-      try {
-        const response = await $fetch(`${this.taskApi}/agent-prompt`)
-        await navigator.clipboard.writeText(response.data.prompt)
-        toast.success('Prompt copied')
-      } catch {
-        toast.error('Could not copy the agent prompt. Show the Agent section (Choose fields…) to copy it from there.')
-      }
+    /**
+     * ⋯ → Copy agent prompt: through the Agent section, or its headless copy when the section is not shown. Called
+     * straight from the click (no await first), so the clipboard write keeps the click's permission.
+     */
+    copyAgentPrompt() {
+      const agent = this.$refs.agent || this.$refs.agentCopy
+      if (agent) agent.copyPrompt()
+      else toast.error('Could not copy the agent prompt')
     },
     async copyLink() {
       try {

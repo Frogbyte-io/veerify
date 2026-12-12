@@ -166,7 +166,7 @@
           :task-status="task.status"
           @changed="refreshActivity"
         />
-        <TaskLinks ref="links" :api="taskApi" @changed="$refs.agent?.load({ quiet: true })" />
+        <TaskLinks ref="links" :api="taskApi" @changed="$refs.agent?.refresh()" />
         <TaskAgentSection
           ref="agent"
           :key="taskApi"
@@ -1031,7 +1031,7 @@ export default {
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
-      this.$refs.agent?.load({ quiet: true })
+      this.$refs.agent?.refresh()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
