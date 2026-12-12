@@ -22,6 +22,7 @@ import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { recordTaskActivity } from './activity'
 import { lockTaskSpaces, nextWriteTime, personalSpace, projectSpace, type TaskSpace } from './space'
 import { lastPosition } from './tasks'
+import { publishLinkedTaskSpaces } from './dependencies'
 
 const logger = createLogger('tasks')
 
@@ -134,6 +135,7 @@ export async function runWaitingWake(now: Date = new Date()): Promise<{ woken: n
       woken++
       for (const { inserted, params } of done.notifications) announceNotification(inserted, params)
       await publishTasksChanged(space)
+      await publishLinkedTaskSpaces(candidate.id)
     } catch (error) {
       logger.error('Failed to bring a task back from Waiting', {
         taskId: candidate.id,

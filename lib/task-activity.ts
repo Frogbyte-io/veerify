@@ -26,7 +26,7 @@ export const TASK_ACTIVITY_KINDS = [
   'deleted',
   'restored',
   'handed_to_agent',
-  // Stage 12A: `data.key` / `data.title` of the other task, as it was then.
+  // Stage 12A: `data.key` of the other task as it was then, when both are in one project (else no key).
   'dependency_added',
   'dependency_removed',
   'unlock_added',
@@ -242,13 +242,13 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
         ? `handed the task to an agent (${String(entry.data.agent)})`
         : 'handed the task to an agent'
     case 'dependency_added':
-      return `made it need ${String(entry.data.key ?? 'a task')}`
+      return `made it need ${String(entry.data.key ?? 'a task in another project')}`
     case 'dependency_removed':
-      return `removed its need for ${String(entry.data.key ?? 'a task')}`
+      return `removed its need for ${String(entry.data.key ?? 'a task in another project')}`
     case 'unlock_added':
-      return `made ${String(entry.data.key ?? 'a task')} need it`
+      return `made ${String(entry.data.key ?? 'a task in another project')} need it`
     case 'unlock_removed':
-      return `made ${String(entry.data.key ?? 'a task')} no longer need it`
+      return `made ${String(entry.data.key ?? 'a task in another project')} no longer need it`
     case 'dependencies_dropped': {
       const count = Number(entry.data.count) || 0
       return `dropped ${count === 1 ? '1 dependency' : `${count} dependencies`} when it moved`

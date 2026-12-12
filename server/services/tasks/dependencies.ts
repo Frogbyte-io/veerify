@@ -32,6 +32,9 @@ import { isOrganizationAdminRole } from '~/server/utils/project-access'
 import { lockAccessSnapshot, roleIn } from './access-lock'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { lockTaskSpaces, personalSpace, projectSpace, type TaskSpace } from './space'
 
 export type { TaskDependencyRef, TaskReadiness }
@@ -242,20 +245,36 @@ function lockKeyOf(row: { projectId: string | null; ownerUserId: string | null }
   return row.projectId ? `task-deps:${orgOf.get(row.projectId) ?? row.projectId}` : `task-deps:user:${row.ownerUserId}`
 }
 
-/** The path `from` → … → `to` through needs, or null (`from` does not reach `to`). Includes deleted tasks. */
+/**
+ * The path `from` → … → `to` through needs, or null (`from` does not reach `to`). Includes deleted tasks. Walks links,
+ * each at most once (`union` on the link), so its cost is bounded by the links reachable from `from`, never by the
+ * number of paths; the path is rebuilt from the links read.
+ */
 async function needsPath(tx: Tx, from: string, to: string): Promise<string[] | null> {
   const result = await tx.execute(sql`
-    with recursive reach(id, path) as (
-      select ${taskDependency.needsTaskId}, array[${taskDependency.taskId}, ${taskDependency.needsTaskId}]
-        from ${taskDependency} where ${taskDependency.taskId} = ${from}
-      union all
-      select d.needs_task_id, r.path || d.needs_task_id
-        from ${taskDependency} d join reach r on d.task_id = r.id
-        where not d.needs_task_id = any(r.path)
+    with recursive reach(via, id) as (
+      select ${taskDependency.taskId}, ${taskDependency.needsTaskId} from ${taskDependency}
+        where ${taskDependency.taskId} = ${from}
+      union
+      select d.task_id, d.needs_task_id from ${taskDependency} d join reach r on d.task_id = r.id
     )
-    select path from reach where id = ${to} limit 1`)
-  const row = (result as unknown as { rows: { path: string[] }[] }).rows[0]
-  return row ? row.path : null
+    select via, id from reach`)
+  const links = (result as unknown as { rows: { via: string; id: string }[] }).rows
+  if (!links.some((link) => link.id === to)) return null
+  // Breadth first from `from`, keeping the first way each task was reached.
+  const cameFrom = new Map<string, string>([[from, from]])
+  const queue = [from]
+  while (queue.length && !cameFrom.has(to)) {
+    const at = queue.shift()!
+    for (const link of links) {
+      if (link.via !== at || cameFrom.has(link.id)) continue
+      cameFrom.set(link.id, at)
+      queue.push(link.id)
+    }
+  }
+  const path = [to]
+  while (path[0] !== from) path.unshift(cameFrom.get(path[0]!)!)
+  return path
 }
 
 /**
@@ -372,6 +391,9 @@ export async function applyTaskDependencyChanges(
           })
           continue
         }
+        // The activity of each task names the other only within one project: anyone who can open one task sees its
+        // activity, and a task of another project may be one they cannot open.
+        const shownKey = (key: string | null) => (self.projectId === other.projectId ? key : null)
         const pair = and(eq(taskDependency.taskId, self.id), eq(taskDependency.needsTaskId, other.id))!
         if (result.action === 'remove') {
           const removed = await tx.delete(taskDependency).where(pair).returning({ taskId: taskDependency.taskId })
@@ -381,10 +403,10 @@ export async function applyTaskDependencyChanges(
           }
           result.outcome = 'removed'
           await recordTaskActivity(tx, self.id, actorUserId, [
-            { kind: 'dependency_removed', data: { needsTaskId: other.id, key: result.needsKey } },
+            { kind: 'dependency_removed', data: { needsTaskId: other.id, key: shownKey(result.needsKey) } },
           ])
           await recordTaskActivity(tx, other.id, actorUserId, [
-            { kind: 'unlock_removed', data: { taskId: self.id, key: result.taskKey } },
+            { kind: 'unlock_removed', data: { taskId: self.id, key: shownKey(result.taskKey) } },
           ])
         } else {
           const [existing] = await tx.select({ taskId: taskDependency.taskId }).from(taskDependency).where(pair)
@@ -419,10 +441,10 @@ export async function applyTaskDependencyChanges(
             .values({ taskId: self.id, needsTaskId: other.id, createdByUserId: actorUserId })
           result.outcome = 'added'
           await recordTaskActivity(tx, self.id, actorUserId, [
-            { kind: 'dependency_added', data: { needsTaskId: other.id, key: result.needsKey } },
+            { kind: 'dependency_added', data: { needsTaskId: other.id, key: shownKey(result.needsKey) } },
           ])
           await recordTaskActivity(tx, other.id, actorUserId, [
-            { kind: 'unlock_added', data: { taskId: self.id, key: result.taskKey } },
+            { kind: 'unlock_added', data: { taskId: self.id, key: shownKey(result.taskKey) } },
           ])
         }
         changed = true
@@ -476,4 +498,26 @@ export async function countTaskDependencies(taskId: string, executor: Pick<typeo
     .from(taskDependency)
     .where(or(eq(taskDependency.taskId, taskId), eq(taskDependency.needsTaskId, taskId)))
   return Number(row?.n ?? 0)
+}
+
+/**
+ * After a task's status changed (or it was deleted or restored), the tasks linked to it show another readiness: tell
+ * their spaces (other projects included) to read again. Best effort, after commit.
+ */
+export async function publishLinkedTaskSpaces(taskId: string): Promise<void> {
+  try {
+    const rows = await db
+      .selectDistinct({ projectId: task.projectId, ownerUserId: task.ownerUserId })
+      .from(taskDependency)
+      .innerJoin(
+        task,
+        sql`${task.id} = case when ${taskDependency.taskId} = ${taskId} then ${taskDependency.needsTaskId} else ${taskDependency.taskId} end`
+      )
+      .where(and(or(eq(taskDependency.taskId, taskId), eq(taskDependency.needsTaskId, taskId)), isNull(task.deletedAt)))
+    for (const row of rows) {
+      await publishTasksChanged(row.projectId ? projectSpace(row.projectId) : personalSpace(row.ownerUserId!))
+    }
+  } catch (error) {
+    createLogger('tasks').warn('Could not tell linked tasks about a change', safeErrorFields(error))
+  }
 }

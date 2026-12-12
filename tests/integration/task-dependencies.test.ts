@@ -195,6 +195,35 @@ describe('task dependencies (real Postgres)', () => {
     expect(await edges()).toHaveLength(0)
   })
 
+  it('checks cycles in links walked, not paths: a wide layered graph stays fast', async () => {
+    // 8 layers of 5 tasks, each needing every task of the next layer: 5^7 paths from the top, 140 links.
+    const layers: { id: string }[][] = []
+    for (let layer = 0; layer < 8; layer++) {
+      layers.push(
+        await Promise.all(
+          Array.from({ length: 5 }, (_, i) =>
+            createTask(f.proj, f.ownerId, { title: `L${layer}-${i}`, status: 'todo' })
+          )
+        )
+      )
+    }
+    const links = layers
+      .slice(0, -1)
+      .flatMap((layer, index) => layer.flatMap((t) => layers[index + 1]!.map((next) => add(t.id, next.id))))
+    expect((await link(f.ownerId, ...links)).every((r) => r.outcome === 'added')).toBe(true)
+    const top = layers[0]![0]!
+    const bottom = layers[7]![0]!
+    const started = Date.now()
+    // No cycle: a new top-level task needing the top one walks the whole graph.
+    const extra = await createTask(f.proj, f.ownerId, { title: 'Extra', status: 'todo' })
+    expect((await link(f.ownerId, add(extra.id, top.id)))[0]!.outcome).toBe('added')
+    // A cycle through all eight layers names the path.
+    const cycle = (await link(f.ownerId, add(bottom.id, top.id)))[0]!
+    expect(Date.now() - started).toBeLessThan(5000)
+    expect(cycle.error?.code).toBe('DEPENDENCY_CYCLE')
+    expect(cycle.error?.message.split('→')).toHaveLength(8)
+  })
+
   it('never lets two concurrent writes close a cycle', async () => {
     const a = await createTask(f.proj, f.ownerId, { title: 'A', status: 'todo' })
     const b = await createTask(f.other, f.ownerId, { title: 'B', status: 'todo' })

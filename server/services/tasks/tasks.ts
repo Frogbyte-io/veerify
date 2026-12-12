@@ -78,7 +78,7 @@ import {
   type Tx,
 } from './counter'
 import { isProjectEpic } from './epics'
-import { dependencyInfoOfTasks, readinessCondition } from './dependencies'
+import { dependencyInfoOfTasks, publishLinkedTaskSpaces, readinessCondition } from './dependencies'
 import type { TaskDependencyRef, TaskReadiness, TaskReadinessFilter } from '~/lib/task-dependencies'
 import { WORKSPACE_PROJECT_NAME } from './workspace-project'
 import { addTaskFollowers } from './followers'
@@ -862,6 +862,8 @@ export async function updateTask(
     return updated!
   })
   if (queued) kickSyncOps(kickDelay)
+  // Linked tasks in other spaces show another readiness now (Stage 12A).
+  if (changed.status) await publishLinkedTaskSpaces(taskId)
 
   return { task: await taskToDto(space, row, actorUserId), addedAssigneeIds, mentionedUserIds, changed }
 }
@@ -961,6 +963,7 @@ export async function moveTaskDetailed(
     return updated!
   })
   if (queued) kickSyncOps()
+  if (statusChanged) await publishLinkedTaskSpaces(taskId)
 
   return { task: await taskToDto(space, row, actorUserId), statusChanged }
 }
@@ -1029,6 +1032,7 @@ export async function softDeleteTask(
     return { updatedAt: deleted.updatedAt, queued }
   })
   if (queued) kickSyncOps()
+  await publishLinkedTaskSpaces(taskId)
   return { updatedAt: updatedAt.toISOString() }
 }
 
@@ -1067,6 +1071,7 @@ export async function restoreTask(
     return { row: restored!, queued }
   })
   if (queued) kickSyncOps()
+  await publishLinkedTaskSpaces(taskId)
   return taskToDto(space, row, actorUserId)
 }
 
