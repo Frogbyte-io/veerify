@@ -1,19 +1,26 @@
 <template>
   <div class="flex h-full min-h-0 flex-col" data-testid="task-plan-panel">
-    <header class="flex items-center gap-2 border-b px-3 py-2.5">
+    <header class="flex items-center gap-2 border-b px-3 py-2">
       <Icon name="lucide:sparkles" class="h-4 w-4 shrink-0 text-primary" />
-      <h2 class="min-w-0 truncate text-[13.5px] font-semibold">Plan suggestions · {{ projectName }}</h2>
-      <div class="ml-auto flex shrink-0 items-center gap-1">
+      <!-- The project name gets its own line, so neither it nor the title is cut short; a long name has a tooltip. -->
+      <div class="min-w-0 flex-1 leading-tight" data-testid="task-plan-title">
+        <h2 class="truncate text-[13.5px] font-semibold">Plan suggestions</h2>
+        <p class="truncate text-xs text-muted-foreground" :title="projectName" data-testid="task-plan-project">
+          {{ projectName }}
+        </p>
+      </div>
+      <div class="flex shrink-0 items-center gap-0.5">
         <Button
           variant="ghost"
-          size="sm"
-          class="h-7 px-2"
+          size="icon"
+          class="h-7 w-7"
+          title="Ask AI again"
+          aria-label="Ask AI again"
           :disabled="generating || busy"
           data-testid="task-plan-ask"
           @click="generate()"
         >
-          <Icon name="lucide:refresh-cw" class="mr-1 h-3.5 w-3.5" />
-          Ask AI
+          <Icon name="lucide:refresh-cw" class="h-3.5 w-3.5" />
         </Button>
         <Button
           variant="ghost"
@@ -34,17 +41,32 @@
         <Skeleton v-for="n in 4" :key="n" class="h-14 w-full" />
       </div>
 
+      <!-- No workspace AI key: not an error, nothing to retry. Agents can still send suggestions. -->
+      <div
+        v-else-if="noKey && !proposals.length"
+        class="space-y-3 px-1 py-6 text-center text-sm text-muted-foreground"
+        data-testid="task-plan-no-key"
+      >
+        <Icon name="lucide:sparkles" class="mx-auto h-6 w-6 text-muted-foreground/70" />
+        <p class="font-medium text-foreground">Plan with AI needs an AI key</p>
+        <p class="text-[12.5px] leading-relaxed">
+          It reads this project's tasks and epics and suggests dependencies, areas, epic moves, similar tasks, risks and
+          missing tasks, each with a reason. Nothing changes until you apply it.
+        </p>
+        <Button v-if="canManageKeys" as-child size="sm" variant="outline">
+          <NuxtLink :to="{ path: '/workspace', query: { tab: 'keys' } }" data-testid="task-plan-keys-link">
+            <Icon name="lucide:key-round" class="mr-1.5 h-3.5 w-3.5" />
+            Add an AI key
+          </NuxtLink>
+        </Button>
+        <p v-else class="text-[12.5px]" data-testid="task-plan-keys-ask">
+          A workspace owner or admin can add one in Workspace settings → AI &amp; API keys.
+        </p>
+        <p class="text-xs">Agents connected over MCP can send suggestions to this list without a key.</p>
+      </div>
+
       <div v-else-if="error" class="space-y-3 py-4 text-center" data-testid="task-plan-error">
         <p class="text-sm text-destructive">{{ error }}</p>
-        <p v-if="noKey" class="text-xs text-muted-foreground">
-          Plan with AI uses your workspace's own AI key.
-          <NuxtLink
-            :to="{ path: '/workspace', query: { tab: 'keys' } }"
-            class="font-medium text-primary hover:underline"
-            data-testid="task-plan-keys-link"
-            >Add a key</NuxtLink
-          >
-        </p>
         <Button variant="outline" size="sm" data-testid="task-plan-retry" @click="retry">Retry</Button>
       </div>
 
@@ -220,6 +242,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorDetails, apiErrorMessage } from '~/lib/api-error'
+import { loadActiveProject } from '~/lib/active-project'
 import { groupPlanChanges, isActionablePlanKind, planAge, planChangeEpicKey, proposedPlanEdges } from '~/lib/task-plan'
 
 const KIND_ICONS = {
@@ -257,7 +280,12 @@ export default {
       generation: null,
       error: '',
       noKey: false,
+      // Workspace owners and admins add AI keys (Workspace settings → AI & API keys).
+      canManageKeys: false,
       info: '',
+      unsubscribePlan: null,
+      unregisterReconnect: null,
+      reloadTimer: null,
       lastAction: 'load',
       request: 0,
     }
@@ -292,18 +320,28 @@ export default {
       },
     },
     projectId() {
+      clearTimeout(this.reloadTimer)
       this.proposals = []
       this.selectedId = ''
       this.info = ''
+      this.noKey = false
+      this.subscribe()
       this.load()
     },
   },
   mounted() {
+    this.subscribe()
+    // Events sent while the socket was down are lost: read again after a reconnect.
+    if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.scheduleRefresh())
+    this.loadKeyRole()
     this.load()
   },
   beforeUnmount() {
     this.request++
     this.generation?.abort()
+    this.unsubscribePlan?.()
+    this.unregisterReconnect?.()
+    clearTimeout(this.reloadTimer)
   },
   methods: {
     age(iso) {
@@ -347,8 +385,64 @@ export default {
       this.$emit('show', planChangeEpicKey(change) || '')
     },
     fail(err, fallback) {
+      if (apiErrorDetails(err)?.reason === 'no_key') {
+        // The calm "needs a key" state, not an error: retrying cannot help until someone adds one.
+        this.noKey = true
+        this.error = ''
+        if (this.proposals.length) {
+          toast.info('Plan with AI needs a workspace AI key (Workspace settings → AI & API keys)')
+        }
+        return
+      }
       this.error = apiErrorMessage(err, fallback)
-      this.noKey = apiErrorDetails(err)?.reason === 'no_key'
+    },
+    /** Workspace owners and admins get a link to add the key (read up front, so the no-key state never flips). */
+    async loadKeyRole() {
+      try {
+        const context = await loadActiveProject()
+        this.canManageKeys = ['owner', 'admin'].includes(context?.organization?.role || '')
+      } catch {
+        this.canManageKeys = false
+      }
+    },
+    scheduleRefresh(delay = 400) {
+      clearTimeout(this.reloadTimer)
+      this.reloadTimer = setTimeout(() => this.refresh(), delay)
+    },
+    /**
+     * `plan.changed` on the project channel (#289): a proposal was added, applied or dismissed, here or elsewhere.
+     * Reads the open proposals again, quietly and debounced; never while this panel asks the AI or writes.
+     */
+    subscribe() {
+      this.unsubscribePlan?.()
+      this.unsubscribePlan = null
+      const realtime = this.$realtime
+      if (!import.meta.client || !realtime?.subscribe) return
+      const projectId = this.projectId
+      this.unsubscribePlan = realtime.subscribe(`project:${projectId}`, {
+        onEvent: (envelope) => {
+          if (envelope?.type !== 'plan.changed' || envelope.projectId !== projectId) return
+          this.scheduleRefresh()
+        },
+        onSubscribeError: (reason) => console.warn(`Could not subscribe to plan updates: ${reason}`),
+      })
+    },
+    async refresh() {
+      if (this.loading || this.generating || this.busy) {
+        // Try again once the panel's own request is done.
+        this.scheduleRefresh(1000)
+        return
+      }
+      const request = ++this.request
+      try {
+        const response = await $fetch(this.api, { query: { status: 'open' } })
+        if (request !== this.request) return
+        this.proposals = response?.data || []
+        this.error = ''
+        if (this.proposals.length) this.info = ''
+      } catch {
+        // A quiet refresh: the list on screen stays; the next event or Ask AI reads again.
+      }
     },
     retry() {
       if (this.lastAction === 'generate') this.generate()
@@ -362,6 +456,7 @@ export default {
       this.lastAction = 'load'
       this.loading = true
       this.error = ''
+      this.noKey = false
       try {
         const response = await $fetch(this.api, { query: { status: 'open' } })
         if (request !== this.request) return
@@ -387,6 +482,7 @@ export default {
       this.lastAction = 'generate'
       this.generating = true
       this.error = ''
+      this.noKey = false
       this.info = ''
       try {
         const response = await $fetch(`${this.api}/generate`, { method: 'POST', signal: controller.signal })
@@ -418,6 +514,7 @@ export default {
       const proposal = this.current
       const ids = this.tickedIds
       if (!proposal || !ids.length || this.busy) return
+      this.request++
       this.applying = true
       try {
         const response = await $fetch(`${this.api}/${encodeURIComponent(proposal.id)}/apply`, {
@@ -443,6 +540,7 @@ export default {
     async dismiss(changeIds) {
       const proposal = this.current
       if (!proposal || this.busy) return
+      this.request++
       this.dismissing = true
       try {
         const response = await $fetch(`${this.api}/${encodeURIComponent(proposal.id)}/dismiss`, {

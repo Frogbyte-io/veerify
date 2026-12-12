@@ -123,11 +123,20 @@ test('an agent proposal shows from the Map bar, draws dashed arrows, and Apply w
   await panel.getByTestId(`task-plan-dismiss-${risk!.id}`).click()
   await expect(panel.getByTestId('task-plan-group-risks')).toHaveCount(0)
   await panel.getByTestId('task-plan-dismiss').click()
-  // Nothing open is left; asking the AI without a workspace key says how to add one.
+  // Nothing open is left; asking the AI without a workspace key is a calm empty state (no error, no Retry) that
+  // says what Plan with AI does and, for a workspace owner, links to where the key is added.
   await expect(panel.getByTestId('task-plan-empty')).toBeVisible()
   await panel.getByTestId('task-plan-empty-ask').click()
-  await expect(panel.getByTestId('task-plan-error')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(panel.getByTestId('task-plan-no-key')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(panel.getByTestId('task-plan-keys-link')).toBeVisible()
+  await expect(panel.getByTestId('task-plan-error')).toHaveCount(0)
+  await expect(panel.getByTestId('task-plan-retry')).toHaveCount(0)
+
+  // A proposal sent elsewhere (an agent) shows up in the open panel through plan.changed (#289).
+  const pushed = await propose(page.request)
+  await expect(panel.getByTestId(`task-plan-change-${pushed.changes[0]!.id}`)).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(panel.getByTestId('task-plan-no-key')).toHaveCount(0)
+  await panel.getByTestId('task-plan-dismiss').click()
 
   const layout = (await (await page.request.get(`/api/tasks/projects/${projectId}/${tasks.layout!.key}`)).json()).data
   expect(layout.needs.map((ref: Ref) => ref.key)).toEqual([tasks.schematic!.key])

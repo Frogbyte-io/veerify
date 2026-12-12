@@ -177,7 +177,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
   - **Show** opens the map of the relevant epic (the task's epic, or the epic itself); without an epic, the project map.
   - Footer: "n selected", **Dismiss** (the whole proposal), **Apply n**: one request, a toast with what was applied and
     refused; the map reads again.
-  - No key / budget / timeout: the server's sentence, Retry, and for no key a link to Workspace settings → AI keys.
+  - No key: a calm empty state, not an error: what Plan with AI does, **Add an AI key** (Workspace settings → AI & API
+    keys) for workspace owners/admins, a plain sentence for others, no Retry (Ask AI in the header stays). Budget /
+    timeout / other failures: the server's sentence in red with Retry.
 - Playwright `tests/e2e/tasks-plan.spec.ts` (desktop 1280 + phone 390): an agent proposal (made through the API with a
   personal key) shows in the panel from the Map bar, dashed arrow on the epic map, untick hides it, Apply adds the
   dependency, Dismiss closes; the project ⋯ entry; phone sheet.
@@ -240,3 +242,7 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
     whose own agent (personal key) proposed is, since the agent works on its own. An admin with an unread plan
     notification of the project from the last hour is not told again, so an agent's burst is one notification. One
     switch, on by default.
+14. **The panel header puts the project name on its own line** under "Plan suggestions" (cut with a tooltip only when
+    it is longer than the panel), and Ask AI is an icon button with a tooltip, so neither title is cut to a few letters.
+15. **The panel reads its proposals again on `plan.changed` and after a realtime reconnect**, quietly (no skeleton) and
+    debounced; Apply and Dismiss invalidate an older read in flight so it never puts their result back.
