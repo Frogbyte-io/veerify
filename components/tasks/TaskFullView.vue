@@ -286,15 +286,17 @@
           </div>
         </div>
         <!-- Stage 12A: Needs / Unlocks as compact chip rows, like Labels. -->
-        <TaskDependencies
-          layout="stacked"
-          :task="task"
-          :api="taskApi"
-          :personal="isPersonal"
-          :disabled="busy"
-          @changed="onDependenciesChanged"
-          @open="openDependency"
-        />
+        <div class="space-y-3" data-testid="task-dependencies">
+          <TaskDependencies
+            layout="stacked"
+            :task="task"
+            :api="taskApi"
+            :personal="isPersonal"
+            :disabled="busy"
+            @changed="onDependenciesChanged"
+            @open="openDependency"
+          />
+        </div>
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
