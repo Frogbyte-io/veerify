@@ -1,0 +1,1 @@
+ALTER TABLE "status_monitor" ADD COLUMN "heartbeat_resumed_at" timestamp;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import {
@@ -7,6 +7,7 @@ import {
   conversationAttachment,
   conversationMessage,
   supportAttachmentUpload,
+  type SupportReplyHold,
 } from '~/server/database/schema/support'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { enqueueOutboundDelivery } from '~/server/utils/outbound-delivery'
@@ -239,14 +240,31 @@ export interface CommitMessageWithAttachmentsInput {
   beforeMessage?: (tx: Tx) => Promise<void>
   /** Runs last in the commit transaction, after every write and its lock waits; if it throws, nothing is committed. */
   beforeCommit?: () => void
+  /**
+   * Hold an outgoing reply `ms` before it is sent, so its author can undo it (#38). A held reply changes nothing else
+   * on the conversation (reply times, deadline, auto-claim); the release applies that, then the follow-ups: its
+   * `message_created` rules (`automation`), "send and resolve" (`resolve`) and a type switch (`behaviour`). Ignored
+   * with attachments.
+   */
+  holdForUndo?: { ms: number } & SupportReplyHold
+}
+
+/** How many customer messages a conversation has (`support-reply-hold.ts` compares it at release). */
+export async function countIncoming(tx: Pick<typeof db, 'select'>, conversationId: string): Promise<number> {
+  const [row] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(conversationMessage)
+    .where(and(eq(conversationMessage.conversationId, conversationId), eq(conversationMessage.kind, 'incoming')))
+  return Number(row?.n ?? 0)
 }
 
 /** Insert the canonical message graph and consume the reservation atomically. */
 export async function commitMessageWithAttachments(
   input: CommitMessageWithAttachmentsInput
-): Promise<typeof conversationMessage.$inferSelect> {
+): Promise<typeof conversationMessage.$inferSelect & { undo?: { undoUntil: Date; undoMs: number } }> {
   try {
     return await db.transaction(async (tx) => {
+      let undo: { undoUntil: Date; undoMs: number } | undefined
       const uploadIds = input.reservation.map((item) => item.uploadId)
       const locked = uploadIds.length > 0 ? await lockUploads(tx, uploadIds) : []
       // As with reservation, validate after acquiring every row lock so time
@@ -273,6 +291,14 @@ export async function commitMessageWithAttachments(
       }
 
       await input.beforeMessage?.(tx)
+
+      // A reply reads the conversation under its lock, after `beforeMessage`, so the first reply time sees every reply
+      // committed before this one (and Undo, #38, which takes this lock first, waits for it).
+      const [current] = input.outgoing
+        ? await tx.select().from(conversation).where(eq(conversation.id, input.conversationId)).for('update')
+        : [input.existingConversation]
+      const before = current ?? input.existingConversation
+      const hold = input.outgoing && input.holdForUndo && input.reservation.length === 0 ? input.holdForUndo : null
 
       const [message] = await tx
         .insert(conversationMessage)
@@ -302,14 +328,11 @@ export async function commitMessageWithAttachments(
         )
       }
 
-      const conversationUpdates: Partial<typeof conversation.$inferInsert> = {
-        lastActivityAt: now,
-        updatedAt: now,
-      }
-      if (input.outgoing) {
+      const conversationUpdates: Partial<typeof conversation.$inferInsert> = { lastActivityAt: now, updatedAt: now }
+      if (input.outgoing && !hold) {
         conversationUpdates.lastAgentReplyAt = now
         conversationUpdates.nextResponseDueAt = null
-        if (!input.existingConversation.firstResponseAt) conversationUpdates.firstResponseAt = now
+        if (!before.firstResponseAt) conversationUpdates.firstResponseAt = now
 
         // The claim is conditional at the database boundary, not on the
         // caller's earlier conversation snapshot. Two agents may have the
@@ -330,7 +353,10 @@ export async function commitMessageWithAttachments(
           )
         }
       }
-      await tx.update(conversation).set(conversationUpdates).where(eq(conversation.id, input.conversationId))
+      // A held reply (#38) changes nothing on the conversation, not even its activity or update time, until released.
+      if (!hold) {
+        await tx.update(conversation).set(conversationUpdates).where(eq(conversation.id, input.conversationId))
+      }
       if (input.outgoing) {
         // The caller cannot smuggle request data into the durable outbox.
         // Rebuild the attachment references from the locked reservation.
@@ -345,7 +371,21 @@ export async function commitMessageWithAttachments(
                 }))
               : undefined,
         }
-        await enqueueOutboundDelivery(tx, { messageId: message.id, payload: deliveryPayload })
+        undo =
+          (await enqueueOutboundDelivery(tx, {
+            messageId: message.id,
+            payload: deliveryPayload,
+            ...(hold
+              ? {
+                  hold: {
+                    ...hold,
+                    // Under the conversation lock, which inbound intake also takes before filing a message.
+                    incomingCount: await countIncoming(tx, input.conversationId),
+                    startStatus: before.status,
+                  },
+                }
+              : {}),
+          })) ?? undefined
       }
       for (const item of input.reservation) {
         await tx
@@ -360,7 +400,7 @@ export async function commitMessageWithAttachments(
           .where(eq(supportAttachmentUpload.id, item.uploadId))
       }
       input.beforeCommit?.()
-      return message
+      return undo ? { ...message, undo } : message
     })
   } catch (error) {
     await markAttachmentCleanupRequired(input.reservation, error)

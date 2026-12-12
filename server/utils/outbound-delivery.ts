@@ -6,6 +6,7 @@ import {
   conversationAttachment,
   conversationMessage,
   supportOutboundDelivery,
+  type SupportReplyHold,
 } from '~/server/database/schema/support'
 import {
   sendEmail as defaultSendEmail,
@@ -92,19 +93,43 @@ export function computeNextAttemptAt(attemptCount: number, now: Date, random: ()
  */
 export async function enqueueOutboundDelivery(
   tx: Tx,
-  input: { messageId: string; kind?: string; payload: OutboundDeliveryPayload; idempotencyKey?: string }
-): Promise<void> {
+  input: {
+    messageId: string
+    kind?: string
+    payload: OutboundDeliveryPayload
+    idempotencyKey?: string
+    /**
+     * Hold the reply for Undo (#38) for `ms`, counted on the database clock from this insert (after the caller's lock
+     * waits): it is not sent, and changes nothing else, until `releaseHeldReplies` releases it.
+     */
+    hold?: { ms: number } & SupportReplyHold
+  }
+): Promise<{ undoUntil: Date; undoMs: number } | null> {
   const now = new Date()
   const deliveryId = randomUUID()
-  await tx.insert(supportOutboundDelivery).values({
-    id: deliveryId,
-    messageId: input.messageId,
-    kind: input.kind ?? 'email',
-    payload: input.payload,
-    idempotencyKey: input.idempotencyKey ?? randomUUID(),
-    createdAt: now,
-    updatedAt: now,
-  })
+  const hold = input.hold
+  const [row] = await tx
+    .insert(supportOutboundDelivery)
+    .values({
+      id: deliveryId,
+      messageId: input.messageId,
+      kind: input.kind ?? 'email',
+      payload: input.payload,
+      idempotencyKey: input.idempotencyKey ?? randomUUID(),
+      ...(hold
+        ? {
+            nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${hold.ms / 1000})`,
+            // Everything but the duration is stored.
+            hold: (({ ms: _ms, ...stored }) => stored)(hold),
+          }
+        : {}),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning({
+      nextAttemptAt: supportOutboundDelivery.nextAttemptAt,
+      undoMs: sql<number>`floor(extract(epoch from (${supportOutboundDelivery.nextAttemptAt} - clock_timestamp())) * 1000)::int`,
+    })
 
   // Emitted inside the caller's transaction, so a rollback leaves a queued
   // count with no row behind it. Accepted rather than papered over: this
@@ -117,6 +142,7 @@ export async function enqueueOutboundDelivery(
     messageId: input.messageId,
     kind: input.kind ?? 'email',
   })
+  return hold && row?.nextAttemptAt ? { undoUntil: row.nextAttemptAt, undoMs: Math.max(0, Number(row.undoMs)) } : null
 }
 
 export interface OutboundClaim {
@@ -264,6 +290,7 @@ export async function claimNextOutboundDelivery(options: { now?: Date } = {}): P
         AND attempt_count < ${MAX_DELIVERY_ATTEMPTS}
         AND (lease_expires_at IS NULL OR lease_expires_at < ${now})
         AND (next_attempt_at IS NULL OR next_attempt_at <= ${now})
+        AND (hold IS NULL OR released_at IS NOT NULL)
       ORDER BY created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -896,6 +923,11 @@ export interface RunOutboundDeliveryWorkerDeps {
   maxBatch?: number
   /** Defaults to `reapAbandonedOutboundDeliveries` - injectable so unit tests never touch the db. */
   reap?: () => Promise<number>
+  /**
+   * Defaults to releasing replies whose Undo hold ended (`server/utils/support-reply-hold.ts`), so they can be claimed
+   * in this same pass - injectable so unit tests never touch the db. Their follow-ups run in their own pass.
+   */
+  releaseHeld?: () => Promise<void>
 }
 
 /**
@@ -913,11 +945,23 @@ export async function runOutboundDeliveryWorker(
   const claimNext = deps.claimNext ?? claimNextOutboundDelivery
   const process = deps.process ?? processOutboundDelivery
   const reap = deps.reap ?? reapAbandonedOutboundDeliveries
+  const releaseHeld =
+    deps.releaseHeld ??
+    (async () => {
+      // Imported here: releasing uses conversation updates, which import the reply code that imports this module.
+      const hold = await import('~/server/utils/support-reply-hold')
+      await hold.releaseHeldReplies()
+    })
   const maxBatch = deps.maxBatch ?? DEFAULT_WORKER_MAX_BATCH
 
   // Before claiming: anything abandoned on its final attempt is invisible to the
   // claim predicate, so it must be settled here or never.
   await reap()
+  // Replies whose Undo hold ended become claimable only once released (#38). A failure here leaves them held for the
+  // next pass and must not stop other deliveries.
+  await releaseHeld().catch((error) => {
+    logger.error('Releasing held replies failed', { error: error instanceof Error ? error.message : error })
+  })
 
   let processed = 0
   for (let i = 0; i < maxBatch; i++) {
