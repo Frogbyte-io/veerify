@@ -19,7 +19,7 @@ import { lockMembership, lockProjectParents } from '~/server/services/oauth/memb
 import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
-import { buildAgentPrompt } from '~/lib/agent-prompt'
+import { agentHandoffBlocker, agentHandoffBlockerText, buildAgentPrompt } from '~/lib/agent-prompt'
 import { loadAgentPromptContext, type AgentPromptContext } from './prompt-context'
 
 export const HANDOFF_EVENT = 'task.handoff'
@@ -220,6 +220,21 @@ export type HandoffPayload = {
   requestedBy: { id: string; name: string }
   prompt: string
   reportBack: { method: 'POST'; url: string; body: { body: string }; auth: string }
+}
+
+/** `HandoffError` codes for the Start rule's reasons (personal and no webhook have their own paths). */
+export const HANDOFF_BLOCKER_CODES = {
+  personal: 'PERSONAL_TASK',
+  done: 'TASK_DONE',
+  blocked: 'TASK_BLOCKED',
+  area: 'AGENT_AREA',
+  no_webhook: 'NO_WEBHOOK',
+} as const
+
+/** The task's page, as the handoff and the prompt link it. */
+export function taskPageUrl(baseUrl: string, key: string, projectId: string | null): string {
+  const query = projectId ? `?project=${encodeURIComponent(projectId)}` : ''
+  return `${baseUrl}/tasks/${encodeURIComponent(key)}${query}`
 }
 
 /** The task's comments route, where the agent reports back. */
@@ -425,7 +440,6 @@ export async function handOffTask(params: {
       ? await tx.select().from(task).where(where).limit(1).for('share')
       : await tx.select().from(task).where(where).limit(1)
     if (!taskRow) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
-    if (taskRow.status === 'done') throw new HandoffError('TASK_DONE', 'Done tasks are not handed to an agent.')
     await lockMembership(tx, params.userId, params.task.project.id)
     const [proj] = await tx.select().from(project).where(eq(project.id, params.task.project.id)).limit(1)
     if (
@@ -442,6 +456,9 @@ export async function handOffTask(params: {
       .where(eq(taskProjectSettings.projectId, proj.id))
       .limit(1)
     if (!settings) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    // The rule the panel shows Start by (`agentHandoffBlocker`), on the row as it is now; the webhook is checked apart.
+    const blocker = agentHandoffBlocker({ personal: false, status: taskRow.status, webhookActive: true })
+    if (blocker) throw new HandoffError(HANDOFF_BLOCKER_CODES[blocker], agentHandoffBlockerText(blocker))
     const key = formatTaskKey(settings.key, taskRow.number)
     // Only the send needs the prompt's context; the reservation only checks.
     const context = lock ? await loadAgentPromptContext(taskRow, settings.key, tx) : {}
@@ -453,7 +470,7 @@ export async function handOffTask(params: {
       status: taskRow.status,
       priority: taskRow.priority,
       dueDate: taskRow.dueDate ?? null,
-      url: `${params.baseUrl}/tasks/${encodeURIComponent(key)}?project=${encodeURIComponent(proj.id)}`,
+      url: taskPageUrl(params.baseUrl, key, proj.id),
       project: { id: proj.id, name: proj.name },
     }
     return { live, context }

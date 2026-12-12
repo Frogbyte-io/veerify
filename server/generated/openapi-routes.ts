@@ -20155,7 +20155,7 @@ export const openapiPaths = {
           "description": "Project or task not found"
         },
         "409": {
-          "description": "NO_WEBHOOK, TASK_DONE, TOO_SOON or WEBHOOK_CHANGED"
+          "description": "NO_WEBHOOK, TASK_DONE, TASK_BLOCKED, AGENT_AREA, TOO_SOON or WEBHOOK_CHANGED"
         },
         "429": {
           "description": "RATE_LIMITED: 30 handoffs per person per hour"

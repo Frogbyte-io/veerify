@@ -170,11 +170,6 @@ export default {
     },
   },
   watch: {
-    api() {
-      this.data = null
-      this.editing = false
-      this.load()
-    },
     version() {
       this.load({ quiet: true })
     },
@@ -195,6 +190,8 @@ export default {
       try {
         const response = await $fetch(`${api}/agent-prompt`)
         if (request !== this.request) return
+        // An open, unedited draft follows the new prompt; an edited one is kept as it is.
+        if (this.editing && this.data && this.draft === this.data.prompt) this.draft = response.data.prompt
         this.data = response.data
         return response.data
       } catch (err) {

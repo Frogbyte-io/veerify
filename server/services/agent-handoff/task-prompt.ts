@@ -16,7 +16,7 @@ import {
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 import { userDisplayName } from '~/server/utils/user-display-name'
-import { getAgentWebhook, taskCommentsUrl } from './index'
+import { getAgentWebhook, taskCommentsUrl, taskPageUrl } from './index'
 import { loadAgentPromptContext } from './prompt-context'
 
 export type TaskAgentPromptDto = {
@@ -34,12 +34,6 @@ export type TaskAgentPromptDto = {
   }
   /** The last successful handoff of this task, from its activity. */
   lastHandoff: { at: string; byUserId: string | null; byName: string | null; agent: string | null } | null
-}
-
-/** The task's page, as the handoff links it. */
-export function taskPageUrl(baseUrl: string, key: string, projectId: string | null): string {
-  const query = projectId ? `?project=${encodeURIComponent(projectId)}` : ''
-  return `${baseUrl}/tasks/${encodeURIComponent(key)}${query}`
 }
 
 function keyPrefixOf(key: string): string {

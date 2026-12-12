@@ -30,8 +30,9 @@ accepts an edited prompt. A REST handoff route lets the panel (and personal API 
    `agentHandoffBlocker()` takes optional `readiness` and `agentArea`; absent means "not blocked" / "any area".
 3. **Rule order** for why Start is not offered: personal task → done → blocked (12A) → area not agent-workable (12G) →
    no active webhook. Personal tasks still show the section with Copy (a prompt is useful anywhere), only never hand off.
-4. **The server enforces the same rule.** `handOffTask()` refuses a done task (`TASK_DONE`) under its locks, for the
-   REST route and the MCP tool alike, so the button rule is not only cosmetic.
+4. **The server enforces the same rule.** `handOffTask()` calls `agentHandoffBlocker()` on the locked row (after the
+   access re-check) and refuses with `TASK_DONE` (later `TASK_BLOCKED` / `AGENT_AREA`), for the REST route and the MCP
+   tool alike, so the button rule is not only cosmetic and 12A / 12G only extend one function.
 5. **Edits apply to one copy or handoff.** `POST …/agent-handoff` takes `prompt` (max 20 000 characters); when given,
    the payload's `prompt` is that text, the rest of the payload (task, reportBack) is still built from the locked rows.
    Nothing is stored. The note field of the MCP tool stays (the REST route also takes `note`).
@@ -85,3 +86,12 @@ reason, message, agentName, setupUrl }, lastHandoff }`.
 - `docs/mcp.md`: the REST route next to `hand_off_to_agent`; `.agents/CLAUDE.md`: one line that the prompt comes only
   from `buildAgentPrompt`.
 - `harness:verify`, review, ready.
+
+## Review (2026-12-12)
+
+The `sol-loop` reviewer (GPT Sol) could not run in this environment (no Codex CLI, no Sol model offered), so the
+branch was reviewed with `code-review` at high effort. Fixed: the prompt refreshes after link changes and realtime /
+panel reloads, an unedited open draft follows the new prompt, the server uses `agentHandoffBlocker` after its access
+re-check, one `taskPageUrl` for preview and handoff, `POST …/agent-handoff` authenticates before refusing a personal
+task. Declined as follow-ups: copying when the Agent part is off fetches first (Safari / Firefox may refuse the
+clipboard there), the prompt route re-reads epic and labels the DTO already has, the prompt reloads after every save.

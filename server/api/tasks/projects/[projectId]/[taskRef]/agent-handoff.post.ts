@@ -39,15 +39,13 @@
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project or task not found }
- *       409: { description: "NO_WEBHOOK, TASK_DONE, TOO_SOON or WEBHOOK_CHANGED" }
+ *       409: { description: "NO_WEBHOOK, TASK_DONE, TASK_BLOCKED, AGENT_AREA, TOO_SOON or WEBHOOK_CHANGED" }
  *       429: { description: "RATE_LIMITED: 30 handoffs per person per hour" }
  *       502: { description: "DELIVERY_FAILED: the webhook did not accept the task" }
  */
 import { z } from 'zod'
 import { AGENT_PROMPT_MAX_LENGTH } from '~/lib/agent-prompt'
-import { PERSONAL_SPACE } from '~/lib/tasks'
-import { handOffTask, HandoffError } from '~/server/services/agent-handoff'
-import { taskPageUrl } from '~/server/services/agent-handoff/task-prompt'
+import { handOffTask, HandoffError, taskPageUrl } from '~/server/services/agent-handoff'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
 import { createErrorResponse, createSuccessResponse } from '~/server/utils/response'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
@@ -65,6 +63,8 @@ const bodySchema = z
 const STATUS_BY_CODE: Record<string, number> = {
   NO_WEBHOOK: 409,
   TASK_DONE: 409,
+  TASK_BLOCKED: 409,
+  AGENT_AREA: 409,
   TOO_SOON: 409,
   WEBHOOK_CHANGED: 409,
   TASK_NOT_FOUND: 404,
@@ -73,12 +73,12 @@ const STATUS_BY_CODE: Record<string, number> = {
 }
 
 export default defineEventHandler(async (event) => {
-  if (getRouterParam(event, 'projectId') === PERSONAL_SPACE) {
+  // Authenticated (and the task found) first, then refused when it is personal.
+  const { session, project, task } = await loadSpaceRouteTask(event)
+  if (!project) {
     const message = 'Personal tasks are not handed to the workspace agent.'
     throw createError({ statusCode: 400, statusMessage: message, data: createErrorResponse('PERSONAL_TASK', message) })
   }
-  const { session, project, task } = await loadSpaceRouteTask(event)
-  if (!project) throw createError({ statusCode: 404, statusMessage: 'Not Found' })
   // No body is fine: every field is optional.
   const body = (await validateBody(event, bodySchema)) ?? {}
   const baseUrl = getPublicBaseUrl()

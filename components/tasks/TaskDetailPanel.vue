@@ -483,6 +483,8 @@ export default {
     reloadToken() {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
+      // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
+      this.$refs.agent?.load({ quiet: true })
     },
     taskProject() {
       if (this.open) this.load()
