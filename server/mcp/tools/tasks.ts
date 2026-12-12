@@ -26,7 +26,7 @@ type ListedTask = {
 }
 
 /** Ready tasks first by due date (none last), then by how many open tasks they unlock. */
-export function orderReadyTasks<T extends Pick<ListedTask, 'dueDate' | 'unlocks'>>(tasks: T[]): T[] {
+export function orderReadyTasks<T extends { dueDate: string | null; unlocks: { status: string }[] }>(tasks: T[]): T[] {
   const unlocks = (task: T) => task.unlocks.filter((ref) => isOpenStatus(ref.status)).length
   return [...tasks].sort((a, b) => {
     if (a.dueDate !== b.dueDate) {
