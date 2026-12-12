@@ -52,6 +52,16 @@ beforeEach(async () => {
         ],
       })
     }
+    if (req.method === 'GET' && req.path === '/api/projects/active') {
+      return ok({ project: { id: 'proj-1', slug: 'main' } })
+    }
+    if (req.method === 'GET' && req.path === '/api/projects/acme') return ok({ id: 'p1', slug: 'acme' })
+    if (req.method === 'GET' && req.path.startsWith('/api/tasks/projects/')) {
+      return ok({ outline: ['ACME-1 | todo/ready | - | - | - | Board revision'] })
+    }
+    if (req.method === 'POST' && req.path.endsWith('/plan-proposals')) {
+      return ok({ proposal: { id: 'pp1', status: 'open', changes: [{ id: 'c1' }] }, dropped: [] })
+    }
     return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: req.path } } }
   })
   const server = createVeerifyMcpServer({ principal, callApi, contextPinned: false })
@@ -106,6 +116,42 @@ describe('task planning MCP tools', () => {
     const json = JSON.parse(result.text)
     expect(json.tasks.map((t: { key: string }) => t.key)).toEqual(['ACME-1', 'ACME-3'])
     expect(json.tasks[0]).toMatchObject({ project: 'Acme', assignees: ['Alex'], unlocks: ['ACME-4'] })
+  })
+})
+
+describe('planning MCP tools (12I)', () => {
+  it('get_project_plan reads the active project, or the one named by slug, with an epic', async () => {
+    await call('get_project_plan')
+    expect(callApi).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'GET', path: '/api/tasks/projects/proj-1/plan' })
+    )
+    const result = await call('get_project_plan', { project: 'acme', epic: 'ACME-E2' })
+    expect(callApi).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'GET', path: '/api/tasks/projects/p1/plan?epic=ACME-E2' })
+    )
+    expect(JSON.parse(result.text).outline).toHaveLength(1)
+  })
+
+  it('propose_plan_changes posts the changes and says nothing is applied', async () => {
+    const changes = [{ kind: 'add_dependency', task: 'ACME-2', needs: 'ACME-1', reason: 'Needs the board first' }]
+    const result = await call('propose_plan_changes', { changes, summary: 'Order of the board work' })
+    expect(result.isError).toBe(false)
+    expect(callApi).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/tasks/projects/proj-1/plan-proposals',
+        body: { changes, summary: 'Order of the board work' },
+      })
+    )
+    const json = JSON.parse(result.text)
+    expect(json.proposal.id).toBe('pp1')
+    expect(json.note).toMatch(/Nothing changes until a person applies it/)
+  })
+
+  it('propose_plan_changes refuses an unknown kind or a change without a reason', async () => {
+    expect((await call('propose_plan_changes', { changes: [{ kind: 'rename', reason: 'x' }] })).isError).toBe(true)
+    expect((await call('propose_plan_changes', { changes: [{ kind: 'risk', task: 'ACME-1' }] })).isError).toBe(true)
+    expect(callApi).not.toHaveBeenCalled()
   })
 })
 

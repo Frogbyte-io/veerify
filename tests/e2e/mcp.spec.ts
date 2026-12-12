@@ -104,6 +104,8 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'list_ready_tasks',
         'get_my_focus',
         'plan_my_day',
+        'get_project_plan',
+        'propose_plan_changes',
         'whoami',
       ].sort()
     )
