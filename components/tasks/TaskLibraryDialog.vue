@@ -125,8 +125,8 @@
                     {{ filled(blueprint.title) }}
                   </p>
                   <p class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    <span>{{ blueprint.checklist.length }} checks</span>
-                    <span v-if="blueprint.links.length">· {{ blueprint.links.length }} links</span>
+                    <span>{{ countLabel(blueprint.checklist.length, 'check') }}</span>
+                    <span v-if="blueprint.links.length">· {{ countLabel(blueprint.links.length, 'link') }}</span>
                     <Badge
                       v-if="existing[blueprint.id]"
                       variant="success"
@@ -359,6 +359,10 @@ export default {
     },
   },
   methods: {
+    /** "1 check", "3 links". */
+    countLabel(count, noun) {
+      return `${count} ${noun}${count === 1 ? '' : 's'}`
+    },
     onOpenChange(value) {
       if (!value && this.adding) return
       this.$emit('update:open', value)

@@ -103,7 +103,8 @@
         >
           <template #label>{{ blueprint.title }}</template>
           <template #description>
-            {{ blueprint.checklist.length }} checks · {{ blueprint.links.length }} links
+            {{ countLabel(blueprint.checklist.length, 'check')
+            }}{{ blueprint.links.length ? ` · ${countLabel(blueprint.links.length, 'link')}` : '' }}
             <template v-if="kitNames(blueprint).length"> · {{ kitNames(blueprint).join(', ') }}</template>
           </template>
           <div class="flex items-center">
@@ -409,6 +410,10 @@ export default {
     this.load()
   },
   methods: {
+    /** "1 check", "3 links". */
+    countLabel(count, noun) {
+      return `${count} ${noun}${count === 1 ? '' : 's'}`
+    },
     base() {
       return this.organizationId ? { organizationId: this.organizationId } : {}
     },
