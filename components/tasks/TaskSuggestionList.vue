@@ -51,7 +51,6 @@ import { shortDate } from '~/lib/task-suggestions'
 
 const ICONS = {
   waited_on: 'lucide:lock-open',
-  back: 'lucide:clock',
   due: 'lucide:calendar-clock',
   grab: 'lucide:sparkles',
 }

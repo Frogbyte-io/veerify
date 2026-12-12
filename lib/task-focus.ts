@@ -91,7 +91,7 @@ export function focusGroups<T extends FocusTask>(
     {
       id: 'now',
       label: 'Now',
-      hint: startedToday ? `In progress · ${startedToday} more on Today` : 'In progress',
+      hint: startedToday && by.now!.length ? `In progress · ${startedToday} more on Today` : 'In progress',
       tasks: by.now!,
       empty: nowEmptyText(startedToday, by.ready!.length),
     },

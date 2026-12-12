@@ -4,6 +4,7 @@ import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
 import {
   activeNavUrl,
   activeTabUrl,
+  sidebarActiveUrl,
   clearMobileHeader,
   mobileShell,
   moreNavGroups,
@@ -160,12 +161,13 @@ describe('Tasks entries (Stage 12E)', () => {
   })
 
   it('lights the sidebar entry (every entry counts, query routes included)', () => {
-    const items = groups.flatMap((group) => group.items)
-    const nav = navPaths(groups)
-    expect(activeTabUrl('/tasks', items, nav, { view: 'my' })).toBe('/tasks')
-    expect(activeTabUrl('/tasks', items, nav, { project: 'p1' })).toBe('/tasks?project=active')
-    expect(activeTabUrl('/tasks', items, nav, { project: 'p1', layout: 'board' })).toBe('/tasks?project=active')
-    expect(activeTabUrl('/tasks/ACME-1', items, nav, {})).toBe('/tasks')
+    expect(sidebarActiveUrl(groups, '/tasks', { view: 'my' })).toBe('/tasks')
+    expect(sidebarActiveUrl(groups, '/tasks', { project: 'p1' })).toBe('/tasks?project=active')
+    expect(sidebarActiveUrl(groups, '/tasks', { project: 'p1', layout: 'board' })).toBe('/tasks?project=active')
+    expect(sidebarActiveUrl(groups, '/tasks/ACME-1', {})).toBe('/tasks')
+    expect(sidebarActiveUrl(groups, '/settings', { tab: 'notifications' })).toBe('/settings?tab=notifications')
+    expect(sidebarActiveUrl(groups, '/settings', {})).toBe('/settings')
+    expect(sidebarActiveUrl(groups, '/feedback/abc', {})).toBe('/feedback')
   })
 
   it('highlights one entry in the More sheet', () => {

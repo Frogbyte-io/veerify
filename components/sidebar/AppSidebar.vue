@@ -9,7 +9,7 @@ import {
 } from '~/lib/active-project'
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, navHref, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
-import { activeTabUrl, mobileShell, navPaths, navVisibilityContext } from '~/lib/mobile-shell'
+import { mobileShell, navVisibilityContext, sidebarActiveUrl } from '~/lib/mobile-shell'
 import { toast } from 'vue-sonner'
 import { LOCKED_NAV_KEYS, applyNavPreferences, groupNavKey, toggleHiddenKey } from '~/lib/nav-preferences'
 import { ensureNavPreferences, saveNavPreferences, useNavPreferences } from '~/lib/nav-preferences-client'
@@ -177,17 +177,10 @@ const visibleGroups = computed(() =>
   editing.value ? allowedGroups.value : applyNavPreferences(allowedGroups.value, navPrefs.value)
 )
 
-// The entry for the current page: the longest matching path; the two Tasks entries share /tasks and are told apart
-// by the query (Stage 12E, `tasksEntryNavUrl`).
+// The entry for the current page (lib/mobile-shell.ts): query entries such as Notifications match exactly, others
+// by the longest path; the two Tasks entries are told apart by the query.
 const route = useRoute()
-const currentNavUrl = computed(() =>
-  activeTabUrl(
-    route.path,
-    visibleGroups.value.flatMap((group) => group.items),
-    navPaths(visibleGroups.value),
-    route.query
-  )
-)
+const currentNavUrl = computed(() => sidebarActiveUrl(visibleGroups.value, route.path, route.query))
 
 function isHidden(key: string) {
   return Boolean(navPrefs.value?.hidden?.includes(key))

@@ -276,3 +276,22 @@ export function activeNavUrl(urls: readonly string[], path: string, query: Recor
   }
   return best?.url ?? null
 }
+
+/**
+ * The desktop sidebar's current entry: one whose path and query both match (Notifications is
+ * `/settings?tab=notifications`), else the longest matching path (`/feedback/abc` → Feedback). The two Tasks entries
+ * share `/tasks` and are told apart by the query (Stage 12E).
+ */
+export function sidebarActiveUrl(
+  groups: readonly SidebarNavGroup[],
+  path: string,
+  query: Record<string, unknown>
+): string | null {
+  const items = visibleItems(groups)
+  const exact = activeNavUrl(
+    items.map((item) => item.url),
+    path,
+    query
+  )
+  return exact ?? activeTabUrl(path, items, navPaths(groups), query)
+}

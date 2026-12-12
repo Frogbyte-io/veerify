@@ -294,11 +294,11 @@ export default {
       const today = this.today
       const wait = SUGGESTIONS_THROTTLE_MS - (Date.now() - this.suggestionsAt)
       const withSuggestions = options.suggestions !== false && (options.suggestions === true || wait <= 0)
-      // A read here replaces the scheduled one (and any older one still in flight).
-      const suggestionsRequest = withSuggestions ? ++this.suggestionsRequest : 0
       if (withSuggestions) {
         clearTimeout(this.suggestionsTimer)
         this.suggestionsTimer = null
+        // Its own request: a newer loadExtras that skips suggestions (throttled) must not drop this answer.
+        this.loadSuggestions()
       } else if (options.suggestions !== false && !this.suggestionsTimer) {
         this.suggestionsTimer = setTimeout(() => {
           this.suggestionsTimer = null
@@ -318,33 +318,35 @@ export default {
       const results = await Promise.allSettled([
         $fetch('/api/tasks/day', { query: { day: today } }),
         $fetch('/api/tasks/list', { query: doneQuery }),
-        withSuggestions ? $fetch('/api/tasks/suggestions', { query: { today } }) : Promise.resolve(null),
       ])
       if (request !== this.extrasRequest) return
-      const [picks, done, suggested] = results
+      const [picks, done] = results
       if (picks.status === 'fulfilled') this.picks = picks.value?.data?.tasks || []
       if (done.status === 'fulfilled') this.doneThisWeek = done.value?.data?.tasks || []
-      if (withSuggestions && suggested.status === 'fulfilled' && suggestionsRequest === this.suggestionsRequest) {
-        this.suggestions = suggested.value?.data?.suggestions || []
-        this.suggestionsAt = Date.now()
-      }
       this.picksLoading = false
-      this.suggestionsLoading = false
       const failed = results.find((result) => result.status === 'rejected')
       this.extrasError = failed ? apiErrorMessage(failed.reason, 'Could not load your day') : ''
     },
 
-    /** Suggestions alone (the throttle's trailing read). */
+    /**
+     * Suggested for you. My focus already lists every open task of yours in a group, so it asks only for tasks of
+     * others (`exclude=mine`): the server's cap of 6 then fills with those instead of tasks hidden here.
+     */
     async loadSuggestions() {
       const today = todayInZone()
       const request = ++this.suggestionsRequest
+      this.suggestionsAt = Date.now()
       try {
-        const response = await $fetch('/api/tasks/suggestions', { query: { today } })
+        const response = await $fetch('/api/tasks/suggestions', { query: { today, exclude: 'mine' } })
         if (request !== this.suggestionsRequest) return
         this.suggestions = response?.data?.suggestions || []
-        this.suggestionsAt = Date.now()
-      } catch {
-        // Kept as shown; the next list change reads them again.
+      } catch (err) {
+        // Kept as shown; Retry (or the next list change) reads them again.
+        if (request !== this.suggestionsRequest) return
+        this.suggestionsAt = 0
+        this.extrasError = apiErrorMessage(err, 'Could not load suggestions')
+      } finally {
+        if (request === this.suggestionsRequest) this.suggestionsLoading = false
       }
     },
 

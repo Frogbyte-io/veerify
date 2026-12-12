@@ -62,7 +62,7 @@ describe('focusGroups', () => {
     const allPicked = focusGroups(started, { picks: started }).find((g) => g.id === 'now')!
     expect(allPicked.tasks).toEqual([])
     expect(allPicked.empty).toBe('The 2 tasks in progress are on Today.')
-    expect(allPicked.hint).toBe('In progress · 2 more on Today')
+    expect(allPicked.hint).toBe('In progress')
     const some = focusGroups([...started, other], { picks: [started[0]!] }).find((g) => g.id === 'now')!
     expect(some.tasks.map((x) => x.id)).toEqual([started[1]!.id, other.id])
     expect(some.hint).toBe('In progress · 1 more on Today')
