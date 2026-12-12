@@ -21,10 +21,10 @@ settings tab, history page, Playwright).
 ## Schema (`server/database/schema/task-meetings.ts`, exported from `schema/index.ts`)
 
 - `task_meeting_settings (project_id pk → project, name, weekday int 0–6 (0 = Sunday), time text 'HH:MM',
-  time_zone text, updated_by_user_id, created_at, updated_at)`. One row per project, written by project admins. No row:
+time_zone text, updated_by_user_id, created_at, updated_at)`. One row per project, written by project admins. No row:
   defaults (name "<Project> weekly", Monday 09:00, UTC) and the card says "No weekly meeting yet".
 - `task_meeting (id, project_id → project cascade, organization_id, name, started_by_user_id → user set null,
-  started_at, ended_at, since, agenda jsonb, decisions jsonb default [])`. Unique partial index on `project_id` where
+started_at, ended_at, since, agenda jsonb, decisions jsonb default [])`. Unique partial index on `project_id` where
   `ended_at is null`: one open meeting per project; starting again resumes it. `since` is where "this week" starts
   (the previous meeting's end, else 7 days back, at most 31 days back). `agenda` freezes the step lists at start
   (`{ wins: [taskId], stuck: [{ taskId, reasons }], unowned: [taskId], new: [taskId] }`) so a decided card does not
@@ -34,7 +34,7 @@ settings tab, history page, Playwright).
 
 - `MEETING_STEPS` (`wins`, `stuck`, `unowned`, `new`, `missing`, `recap`) with names and questions.
 - Decision shape: `{ id, step, kind: 'note' | 'change' | 'sort' | 'create', text, who, items: [{ taskId, key, title,
-  before, after, updatedAt, undone? }], byUserId, at, undoneAt }`. `before` / `after` hold only the changed fields
+before, after, updatedAt, undone? }], byUserId, at, undoneAt }`. `before` / `after` hold only the changed fields
   (`status`, `priority`, `dueDate`, `assigneeIds`).
 - `MEETING_NOTES` (`on_track` "still on track", `not_now` "not now", `keep` "stays in backlog"): decisions that change
   nothing but are logged and in the recap.
@@ -71,22 +71,23 @@ settings tab, history page, Playwright).
     reverted and is reported. A created task is deleted (bulk delete, restorable for 24 hours as usual). Notes just
     get `undoneAt`.
   - End: sets `ended_at` once (idempotent) and, only for the call that ended it, `queueDiscordEvent(projectId,
-    { type: 'meeting_recap', … })` after the update.
+{ type: 'meeting_recap', … })` after the update.
 - Routes (Tasks access: any project member with Tasks on; settings PUT: project admins):
 
-| Route                                                                          | Purpose                                       |
-| ------------------------------------------------------------------------------ | --------------------------------------------- |
-| `GET /api/tasks/projects/[projectId]/meeting` (`?agenda=1`)                    | Summary; with `agenda=1` the live agenda      |
-| `PUT /api/tasks/projects/[projectId]/meeting`                                  | Meeting settings (admins)                     |
-| `GET /api/tasks/projects/[projectId]/meetings`                                 | History (newest first, `?before=` cursor)     |
-| `POST /api/tasks/projects/[projectId]/meetings`                                | Start (or resume) the meeting                 |
-| `GET /api/tasks/projects/[projectId]/meetings/[meetingId]`                     | The meeting with its agenda tasks and recap   |
-| `POST /api/tasks/projects/[projectId]/meetings/[meetingId]/decisions`          | Record a decision (writes the tasks)          |
-| `POST …/meetings/[meetingId]/decisions/[decisionId]/undo`                      | Undo one decision                             |
-| `POST /api/tasks/projects/[projectId]/meetings/[meetingId]/end`                | Finish: recap to Discord, meeting kept        |
+| Route                                                                 | Purpose                                     |
+| --------------------------------------------------------------------- | ------------------------------------------- |
+| `GET /api/tasks/projects/[projectId]/meeting` (`?agenda=1`)           | Summary; with `agenda=1` the live agenda    |
+| `PUT /api/tasks/projects/[projectId]/meeting`                         | Meeting settings (admins)                   |
+| `GET /api/tasks/projects/[projectId]/meetings`                        | History (newest first, `?before=` cursor)   |
+| `POST /api/tasks/projects/[projectId]/meetings`                       | Start (or resume) the meeting               |
+| `GET /api/tasks/projects/[projectId]/meetings/[meetingId]`            | The meeting with its agenda tasks and recap |
+| `POST /api/tasks/projects/[projectId]/meetings/[meetingId]/decisions` | Record a decision (writes the tasks)        |
+| `POST …/meetings/[meetingId]/decisions/[decisionId]/undo`             | Undo one decision                           |
+| `POST /api/tasks/projects/[projectId]/meetings/[meetingId]/end`       | Finish: recap to Discord, meeting kept      |
 
-  Decision body: `{ step, action: 'note' | 'change' | 'sort' | 'create', taskId?, note?, patch?, items? }`; tasks must
-  be in the project; `sort` takes up to 100 `{ taskId, patch }` (the sort view's `finish` items).
+Decision body: `{ step, action: 'note' | 'change' | 'sort' | 'create', taskId?, note?, patch?, items? }`; tasks must
+be in the project; `sort` takes up to 100 `{ taskId, patch }` (the sort view's `finish` items).
+
 - Discord: `meeting_recap` added per the checklist (`DISCORD_EVENT_TYPES`, embed in `payload.ts`, option in
   `ProjectSettingsIntegrations.vue`, OpenAPI enums of both webhook routes). Embed: "Meeting recap: <name>", per-person
   lines, fields Wins / Decisions / Duration, link to the history page.
@@ -162,5 +163,9 @@ settings tab, history page, Playwright).
     (nothing happens until someone presses Start).
 11. **Any project member can run a meeting** (they can change these tasks anyway); only project admins change its
     name and time.
-12. **Time zone** of the meeting is set in its settings (the saving admin's browser zone by default); "today" for
+12. **On phones the header has no Meeting button** (Sort, layouts and settings already fill it and squeeze the view
+    title); the meeting card in the views sheet starts it there. From 640px the header button shows.
+13. **Re-deciding a card is allowed**: a second decision on the same card is logged after the first (both stay in the
+    log; Undo works per decision), so a mistake can be corrected without Undo.
+14. **Time zone** of the meeting is set in its settings (the saving admin's browser zone by default); "today" for
     overdue is measured in it.
