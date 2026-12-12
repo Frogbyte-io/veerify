@@ -2,12 +2,20 @@
   <div class="space-y-6">
     <SettingsSection
       title="Custom Domain"
-      description="Serve your feedback board on your own domain instead of the default Veerify URL."
+      description="Serve your public site (feedback board, roadmap and changelog) on your own domain instead of the default Veerify URL."
     >
+      <p
+        v-if="siteNote"
+        class="flex items-start gap-2 bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+        data-testid="domain-site-note"
+      >
+        <Icon name="lucide:info" class="mt-0.5 h-4 w-4 shrink-0" />
+        {{ siteNote }}
+      </p>
       <Field class="p-4">
         <FieldLabel for="custom-domain">Domain</FieldLabel>
         <div class="flex gap-2">
-          <Input id="custom-domain" v-model="form.customDomain" placeholder="feedback.yourapp.com" class="font-mono" />
+          <Input id="custom-domain" v-model="form.customDomain" placeholder="hub.yourapp.com" class="font-mono" />
           <Button :disabled="isSaving" @click="save">
             <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Save
@@ -19,7 +27,7 @@
         </div>
         <FieldDescription class="text-[13px]">
           Enter a subdomain you control, for example
-          <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback.yourapp.com</code>.
+          <code class="rounded bg-muted px-1 py-0.5 font-mono">hub.yourapp.com</code>.
         </FieldDescription>
       </Field>
 
@@ -119,7 +127,7 @@
         </p>
         <p class="text-xs text-muted-foreground">
           <strong>Note:</strong> Some DNS providers only require the subdomain part (e.g.
-          <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback</code>) in the Name / Host field, as they
+          <code class="rounded bg-muted px-1 py-0.5 font-mono">hub</code>) in the Name / Host field, as they
           automatically append your base domain.
         </p>
         <ol class="list-inside list-decimal space-y-1.5 pl-1 text-sm text-muted-foreground">
@@ -135,6 +143,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsDomain',
@@ -159,6 +168,16 @@ export default {
     }
   },
   computed: {
+    // The domain serves the public site, which needs a public tool and a public project
+    siteNote() {
+      if (!hasPublicSiteTool(resolveProjectModules(this.project?.settings))) {
+        return 'This project has no public pages yet, so the domain has nothing to show. Switch on Feedback, Roadmap or Changelog in Tools.'
+      }
+      if (!this.project?.isPublic) {
+        return 'This project is private, so the domain shows nothing to visitors until you make it public in General → Visibility.'
+      }
+      return ''
+    },
     cnameTarget() {
       return useRuntimeConfig().public.cnameTarget || 'cname.veerify.io'
     },

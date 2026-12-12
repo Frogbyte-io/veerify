@@ -27,6 +27,7 @@ async function createTestProject(
       name: `E2E Feedback ${slug}`,
       slug,
       description: 'Created by Playwright admin feedback test',
+      tools: ['feedbackEnabled'],
     },
   })
   const payload = await response.json()

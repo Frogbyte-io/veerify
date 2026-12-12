@@ -31,6 +31,7 @@ async function createTestProject(
       slug,
       description: 'Created for multi-tenant auth testing',
       isPublic,
+      tools: ['feedbackEnabled'],
     },
   })
   const payload = await response.json()
