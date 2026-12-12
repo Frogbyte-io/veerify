@@ -121,6 +121,8 @@ describe('createVeerifyMcpServer', () => {
         'library_list',
         'library_add_tasks',
         'mail_stop_forwarding',
+        'list_project_tools',
+        'set_project_tools',
       ].sort()
     )
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]))
@@ -299,5 +301,33 @@ describe('createVeerifyMcpServer', () => {
 
     const missing = await call('search_api', { operationId: 'doesNotExist' })
     expect(missing.isError).toBe(true)
+  })
+})
+
+describe('project tool switches', () => {
+  it('lists the active project tools and switches only the named ones', async () => {
+    routes['GET /api/projects/active'] = () =>
+      ok({ project: { id: 'proj-1', slug: 'web' }, organization: { id: 'org-1' }, products: [], modules: {} })
+    routes['GET /api/projects/web/tools'] = () => ok({ isPublic: false, tools: [] })
+    routes['PATCH /api/projects/web/tools'] = (req) => ok({ received: req.body })
+
+    expect((await call('list_project_tools')).json).toEqual({ isPublic: false, tools: [] })
+    const result = await call('set_project_tools', {
+      enable: ['feedbackEnabled', 'roadmapEnabled'],
+      disable: ['tasksEnabled'],
+    })
+    expect(result.json).toEqual({
+      received: { tools: { feedbackEnabled: true, roadmapEnabled: true, tasksEnabled: false } },
+    })
+  })
+
+  it('refuses contradictory or empty changes and unknown tools without calling the API', async () => {
+    const before = callApi.mock.calls.length
+    expect(
+      (await call('set_project_tools', { project: 'web', enable: ['tasksEnabled'], disable: ['tasksEnabled'] })).isError
+    ).toBe(true)
+    expect((await call('set_project_tools', { project: 'web' })).isError).toBe(true)
+    expect((await call('set_project_tools', { project: 'web', enable: ['emailEnabled'] })).isError).toBe(true)
+    expect(callApi.mock.calls.length).toBe(before)
   })
 })

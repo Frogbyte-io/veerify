@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { projectPaths, shellTitle } from '~/lib/public-shell'
+import { firstPublicTab, projectPaths, shellTitle } from '~/lib/public-shell'
 import { isModuleOffMessage } from '~/lib/changelog-editor'
 
 describe('projectPaths', () => {
@@ -43,5 +43,22 @@ describe('isModuleOffMessage', () => {
     expect(isModuleOffMessage('Changelog is not enabled for this project')).toBe(true)
     expect(isModuleOffMessage('You do not have access to this project')).toBe(false)
     expect(isModuleOffMessage('')).toBe(false)
+  })
+})
+
+describe('firstPublicTab', () => {
+  it('opens the feedback board while Feedback is on', () => {
+    expect(firstPublicTab({ feedbackEnabled: true, roadmapEnabled: true })).toBe('feedback')
+  })
+
+  it('falls back to the first other tool that is on, then testimonials', () => {
+    expect(firstPublicTab({ feedbackEnabled: false, roadmapEnabled: true, changelogEnabled: true })).toBe('roadmap')
+    expect(firstPublicTab({ changelogEnabled: true })).toBe('changelog')
+    expect(firstPublicTab({}, true)).toBe('testimonials')
+  })
+
+  it('has nothing to open when no public tool is on', () => {
+    expect(firstPublicTab({ feedbackEnabled: false })).toBeNull()
+    expect(firstPublicTab(null)).toBeNull()
   })
 })

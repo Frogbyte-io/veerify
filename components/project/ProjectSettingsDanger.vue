@@ -7,8 +7,8 @@
     >
       <SettingsRow label="Delete this project" stack>
         <template #description>
-          Permanently delete "{{ project.name }}" with all its products, feedback, categories, and roadmap items. This
-          cannot be undone.
+          Permanently delete "{{ project.name }}" with all its products and the data of every tool, including tools that
+          are switched off. This cannot be undone.
         </template>
         <Button variant="destructive" @click="showDeleteDialog = true"> Delete Project </Button>
       </SettingsRow>
@@ -20,8 +20,9 @@
         <DialogHeader>
           <DialogTitle class="text-destructive">Delete Project</DialogTitle>
           <DialogDescription>
-            This will permanently delete <span class="font-semibold">{{ project.name }}</span> and all associated data
-            including its products, feedback, votes, categories, and roadmap items.
+            This will permanently delete <span class="font-semibold">{{ project.name }}</span> and all associated data:
+            its products and the data of every tool (feedback, Inbox conversations, tasks, monitors, subscribers and the
+            rest), including tools that are switched off.
           </DialogDescription>
         </DialogHeader>
         <div class="py-4 space-y-3">

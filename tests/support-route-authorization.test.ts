@@ -107,6 +107,11 @@ vi.mock('~/server/utils/project-context', () => ({
 }))
 
 vi.mock('~/server/utils/support-access', () => access)
+// The bridge routes also need the project's Feedback tool; that check has its own tests.
+vi.mock('~/server/utils/feedback-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/server/utils/feedback-access')>()),
+  requireFeedbackOnForProject: vi.fn(async () => undefined),
+}))
 
 // Project access (org/project membership) is its own module; routes call it for
 // project-scoped endpoints. Delegates to the same stubs the tests already drive.

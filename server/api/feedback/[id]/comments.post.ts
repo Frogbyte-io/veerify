@@ -54,7 +54,7 @@ import { sendNewCommentNotificationEmail } from '~/lib/email'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
-import { requirePublicFeedback } from '~/server/utils/feedback-access'
+import { requirePublicFeedback, requireFeedbackOn } from '~/server/utils/feedback-access'
 
 const logger = createLogger('feedback')
 
@@ -103,7 +103,7 @@ export default defineEventHandler(async (event) => {
   let isTeamMember = false
   if (session?.user) {
     try {
-      await requireProjectAccess(fb.projectId, session.user.id)
+      requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id))
       isTeamMember = true
     } catch {
       await requirePublicFeedback(fb)

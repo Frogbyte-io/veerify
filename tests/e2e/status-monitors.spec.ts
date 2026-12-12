@@ -46,7 +46,7 @@ async function shot(page: Page, name: string) {
 test('status is gated by the project tool switch', async ({ page }) => {
   await login(page)
   const createResponse = await page.request.post('/api/projects', {
-    data: { name: `E2E Status ${RUN}`, slug: PROJECT_SLUG },
+    data: { tools: ['feedbackEnabled'], name: `E2E Status ${RUN}`, slug: PROJECT_SLUG },
   })
   expect(createResponse.status()).toBe(201)
   projectId = (await createResponse.json()).data.project.id as string
@@ -157,7 +157,7 @@ test('All projects lists the monitors of every project with Status on', async ({
   await login(page)
   const extraSlug = `e2e-status-all-${RUN}`
   const created = await page.request.post('/api/projects', {
-    data: { name: `E2E Status All ${RUN}`, slug: extraSlug },
+    data: { tools: ['feedbackEnabled'], name: `E2E Status All ${RUN}`, slug: extraSlug },
   })
   expect(created.status()).toBe(201)
   const extraId = (await created.json()).data.project.id as string
