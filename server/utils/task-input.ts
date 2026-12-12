@@ -1,5 +1,5 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
-import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
+import { SORT_ALL_ROUNDS, SORT_MAX_TASKS, SORT_STARTS } from '~/lib/task-sort-rounds'
 import {
   isValidTimeZone,
   MEETING_DECISION_KINDS,
@@ -795,7 +795,7 @@ export const projectPlanQuerySchema = z.object({ epic: z.string().trim().min(1).
 export const taskSortSuggestionsSchema = z
   .object({
     projectId: z.string().trim().min(1).max(200),
-    round: z.enum(SORT_ROUNDS),
+    round: z.enum(SORT_ALL_ROUNDS),
     today: calendarDate.optional(),
     tasks: z
       .array(

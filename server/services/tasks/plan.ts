@@ -2,8 +2,7 @@
  * The plan read (Stage 12I): a whole project in one call, for agents (`get_project_plan`) and Plan with AI. Open tasks
  * first, then those done recently, with their epic, effective area, needs / unlocks (12A, as the viewer sees them) and
  * readiness. Plan: `docs/plans/2026-12-12-task-planning/stage-12i-plan-ai.md`.
- *
- * 12B (checklists) plugs in here: add `checklist: { done, total }` per task and a column in the outline.
+ * Each task carries its checklist count (12B, #287), also an `n/m` column in the outline.
  */
 import { and, eq, gte, inArray, ne, type SQL } from 'drizzle-orm'
 import { task } from '~/server/database/schema/tasks'
@@ -31,6 +30,8 @@ export type PlanTask = {
   needs: string[]
   unlocks: string[]
   readiness: TaskReadiness
+  /** Checklist items done and in all (12B); `{ done: 0, total: 0 }` without a checklist. */
+  checklist: { done: number; total: number }
   dueDate: string | null
   waiting: { reason: string | null; until: string | null } | null
   /** Internal (the generator's input); never part of an API answer. */
@@ -52,7 +53,7 @@ export type ProjectPlan = {
   areas: { id: string; name: string; color: string }[]
   epics: PlanEpic[]
   tasks: PlanTask[]
-  /** `KEY | status | area | epic | needs A,B | title`, one line per task (`lib/task-plan.ts`). */
+  /** `KEY | status | area | epic | needs A,B | n/m | title`, one line per task (`lib/task-plan.ts`). */
   outline: string[]
   counts: { tasks: number; open: number; done: number }
   /** More tasks than `PLAN_TASK_LIMIT`: the rest (done ones first) are left out. */
@@ -72,6 +73,7 @@ function planTask(dto: TaskDto, epicKeys: Map<string, string>): PlanTask {
     needs: dto.needs.map((ref) => ref.key),
     unlocks: dto.unlocks.map((ref) => ref.key),
     readiness: dto.readiness,
+    checklist: { done: dto.checklist.done, total: dto.checklist.total },
     dueDate: dto.dueDate,
     waiting: dto.waiting ? { reason: dto.waiting.reason, until: dto.waiting.until } : null,
     description: dto.description,
@@ -85,6 +87,7 @@ export function outlineLines(tasks: PlanTask[]): PlanTaskLine[] {
     area: item.area,
     epic: item.epic,
     needs: item.needs,
+    checklist: item.checklist,
     title: item.title,
   }))
 }

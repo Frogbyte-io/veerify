@@ -407,9 +407,9 @@ null }`).
 Planning reads the whole project and suggests many changes at once; people decide (Stage 12I).
 
 1. `get_project_plan` (`project`: id or slug, default the active one; `epic`: one epic key) returns the areas, open
-   epics and one `outline` line per task: `KEY | status | area | epic | needs A,B | title` (`todo/ready`,
-   `todo/blocked`), plus the same per task in `tasks` with priority, assignees, unlocks, readiness, due date and
-   waiting. Open tasks first, then those done in the last 14 days, at most 400 (`truncated`). Same as
+   epics and one `outline` line per task: `KEY | status | area | epic | needs A,B | n/m | title` (`todo/ready`,
+   `todo/blocked`; `n/m` checklist items done / total, `-` for none), plus the same per task in `tasks` with
+   priority, assignees, unlocks, readiness, checklist, due date and waiting. Open tasks first, then those done in the last 14 days, at most 400 (`truncated`). Same as
    `GET /api/tasks/projects/{projectId}/plan`.
 2. Check dependency ideas with `set_task_dependencies` and `dry_run: true` (cycles come back with their path).
 3. `propose_plan_changes` with `changes[]`, each with a `kind` and a one-line `reason`: `add_dependency` /

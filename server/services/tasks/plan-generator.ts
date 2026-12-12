@@ -36,7 +36,8 @@ const PLAN_LIBRARY_TITLE_CHARS = 120
 
 const SYSTEM_PROMPT = [
   "You review the plan of one project in a team's task tracker and suggest changes to its structure.",
-  'You get the areas, the open epics and one line per task: KEY | status | area | epic | needs KEYS | title,',
+  'You get the areas, the open epics and one line per task: KEY | status | area | epic | needs KEYS | checklist',
+  'done/total (- for none) | title,',
   'sometimes followed by an indented line with the start of its description.',
   'Status "todo/ready" means it can start now, "todo/blocked" that something it needs is still open.',
   'Suggest only changes that clearly help, each with a specific one-line reason. Kinds:',

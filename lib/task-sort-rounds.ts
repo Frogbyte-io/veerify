@@ -1,5 +1,5 @@
 /**
- * Stage 12D: sorting new tasks in rounds (Priority, Start, Who). Pure: the rounds and their columns, keyboard keys,
+ * Stage 12D: sorting new tasks in rounds (Priority, Start, Who, and Where when the project has areas, #287). Pure: the rounds and their columns, keyboard keys,
  * which cards a round shows, placing / undoing, the rule suggestions and the changes a finished sort makes. The sort
  * view (`TaskSortRounds`), the suggestion service and the MCP tool `sort_tasks` all use these, so they agree.
  */
@@ -10,14 +10,24 @@ export const SORT_WINDOW_DAYS = 14
 /** Tasks per sort: the bulk limit, so Apply is one request. */
 export const SORT_MAX_TASKS = 100
 
+/** The rounds every sort has. */
 export const SORT_ROUNDS = ['priority', 'start', 'who'] as const
-export type SortRound = (typeof SORT_ROUNDS)[number]
+/** Every round: Where (the task's area, Stage 12G) is added when the project has areas. */
+export const SORT_ALL_ROUNDS = [...SORT_ROUNDS, 'where'] as const
+export type SortRound = (typeof SORT_ALL_ROUNDS)[number]
+
+/** The rounds of a sort in a project with (or without) areas. */
+export function sortRoundsFor(hasAreas: boolean): readonly SortRound[] {
+  return hasAreas ? SORT_ALL_ROUNDS : SORT_ROUNDS
+}
 
 export const SORT_STARTS = ['now', 'next', 'later', 'wontdo'] as const
 export type SortStart = (typeof SORT_STARTS)[number]
 
 /** The Who column that leaves a task to whoever takes it (no assignee). */
 export const SORT_UP_FOR_GRABS = 'up_for_grabs'
+/** The Where column that gives a task no area of its own (it follows its epic's, if any). */
+export const SORT_NO_AREA = 'no_area'
 
 export type SortColumn = { id: string; label: string; key: string | null; image?: string | null }
 
@@ -25,6 +35,7 @@ export const SORT_ROUND_INFO: Record<SortRound, { name: string; question: string
   priority: { name: 'Priority', question: 'How important is it?' },
   start: { name: 'Start', question: 'When do we start it?' },
   who: { name: 'Who', question: 'Who does it?' },
+  where: { name: 'Where', question: 'Which part of the work is it?' },
 }
 
 /** Urgent first, None last: keys 1–5. */
@@ -46,6 +57,9 @@ const RESERVED_WHO_KEYS = new Set(['U', 'Z'])
 
 export type SortPerson = { userId: string; name: string; image?: string | null }
 
+/** An area of the project (Where round), in lane order. */
+export type SortArea = { id: string; name: string; color?: string | null }
+
 export type SortTask = {
   id: string
   key: string
@@ -57,6 +71,9 @@ export type SortTask = {
   dueDate: string | null
   assignees: { id: string; name: string; image?: string | null }[]
   epic?: { id: string; key?: string; title: string } | null
+  /** The task's own area (null when it follows its epic's) and its effective area (Stage 12G). */
+  areaId?: string | null
+  area?: { id: string; name: string } | null
   createdAt: string
 }
 
@@ -98,9 +115,18 @@ export function whoColumns(people: SortPerson[]): SortColumn[] {
   ]
 }
 
-export function roundColumns(round: SortRound, people: SortPerson[]): SortColumn[] {
+/** The Where round's columns: the areas in lane order (keys 1–9), then No area (0). */
+export function whereColumns(areas: SortArea[]): SortColumn[] {
+  return [
+    ...areas.map((area, index) => ({ id: area.id, label: area.name, key: index < 9 ? String(index + 1) : null })),
+    { id: SORT_NO_AREA, label: 'No area', key: '0' },
+  ]
+}
+
+export function roundColumns(round: SortRound, people: SortPerson[], areas: SortArea[] = []): SortColumn[] {
   if (round === 'priority') return PRIORITY_COLUMNS
   if (round === 'start') return START_COLUMNS
+  if (round === 'where') return whereColumns(areas)
   return whoColumns(people)
 }
 
@@ -115,11 +141,15 @@ export type SortDecisions = {
   priority: Record<string, TaskPriority>
   start: Record<string, SortStart>
   who: Record<string, string>
+  /** Area id, or `SORT_NO_AREA`. */
+  where: Record<string, string>
 }
 
 export type SortSession = {
   taskIds: string[]
-  /** Index into SORT_ROUNDS. */
+  /** The rounds of this sort, in order (`sortRoundsFor`). */
+  rounds: readonly SortRound[]
+  /** Index into `rounds`. */
   round: number
   decisions: SortDecisions
   /** Every drop, newest last: the round, the task and what it had before (absent: unsorted). */
@@ -129,11 +159,12 @@ export type SortSession = {
   finished: boolean
 }
 
-export function createSortSession(taskIds: string[]): SortSession {
+export function createSortSession(taskIds: string[], rounds: readonly SortRound[] = SORT_ROUNDS): SortSession {
   const session: SortSession = {
     taskIds: [...taskIds],
+    rounds: [...rounds],
     round: 0,
-    decisions: { priority: {}, start: {}, who: {} },
+    decisions: { priority: {}, start: {}, who: {}, where: {} },
     undo: [],
     selected: null,
     finished: false,
@@ -142,19 +173,20 @@ export function createSortSession(taskIds: string[]): SortSession {
 }
 
 export function currentRound(session: SortSession): SortRound {
-  return SORT_ROUNDS[session.round] ?? 'priority'
+  return session.rounds[session.round] ?? 'priority'
 }
 
 const PRIORITY_RANK: Record<TaskPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
 /**
- * The cards a round shows: every task for Priority and Start; Who leaves out Won't do and Later. After the
- * first round they are ordered by the priority chosen (stable otherwise).
+ * The cards a round shows: every task for Priority and Start; Who leaves out Won't do and Later, Where leaves out
+ * Won't do. After the first round they are ordered by the priority chosen (stable otherwise).
  */
 export function roundTaskIds(session: SortSession, round: SortRound = currentRound(session)): string[] {
   const { start, priority } = session.decisions
   let ids = session.taskIds
   if (round === 'who') ids = ids.filter((id) => start[id] !== 'wontdo' && start[id] !== 'later')
+  if (round === 'where') ids = ids.filter((id) => start[id] !== 'wontdo')
   if (round !== 'priority') {
     const rank = (id: string) => (priority[id] ? PRIORITY_RANK[priority[id]!] : 5)
     ids = ids
@@ -219,7 +251,7 @@ export function undoLast(session: SortSession): SortSession {
   if (!last) return session
   return {
     ...session,
-    round: SORT_ROUNDS.indexOf(last.round),
+    round: Math.max(0, session.rounds.indexOf(last.round)),
     decisions: withDecision(session.decisions, last.round, last.taskId, last.previous),
     undo: session.undo.slice(0, -1),
     selected: last.taskId,
@@ -239,18 +271,18 @@ export function stepSelection(session: SortSession, direction: 1 | -1): SortSess
 }
 
 export function goToRound(session: SortSession, round: number): SortSession {
-  const index = Math.max(0, Math.min(SORT_ROUNDS.length - 1, round))
+  const index = Math.max(0, Math.min(session.rounds.length - 1, round))
   const next = { ...session, round: index, finished: false }
   return { ...next, selected: unsortedIds(next)[0] ?? roundTaskIds(next)[0] ?? null }
 }
 
 /** Next round, or the review list after the last one. */
 export function advance(session: SortSession): SortSession {
-  if (session.round >= SORT_ROUNDS.length - 1) return { ...session, finished: true }
+  if (session.round >= session.rounds.length - 1) return { ...session, finished: true }
   return goToRound(session, session.round + 1)
 }
 
-export type SortPatch = { priority?: TaskPriority; status?: TaskStatus; assigneeIds?: string[] }
+export type SortPatch = { priority?: TaskPriority; status?: TaskStatus; assigneeIds?: string[]; areaId?: string | null }
 
 export type SortChange = {
   taskId: string
@@ -273,10 +305,17 @@ function startPatch(status: TaskStatus, start: SortStart): { status?: TaskStatus
  * What a sort changes, task by task, against the tasks as they are now (decisions that change nothing are left out).
  * Ordered Now, Next, then the rest, so in To do (a status change lands at the end of the column) Now sits above Next.
  */
-export function sortChanges(session: SortSession, tasks: SortTask[], people: SortPerson[] = []): SortChange[] {
+export function sortChanges(
+  session: SortSession,
+  tasks: SortTask[],
+  people: SortPerson[] = [],
+  areas: SortArea[] = []
+): SortChange[] {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const nameOf = new Map(people.map((person) => [person.userId, person.name]))
+  const areaName = new Map(areas.map((area) => [area.id, area.name]))
   const { priority, start, who } = session.decisions
+  const where = session.decisions.where ?? {}
   const changes: SortChange[] = []
   for (const id of session.taskIds) {
     const task = byId.get(id)
@@ -308,6 +347,17 @@ export function sortChanges(session: SortSession, tasks: SortTask[], people: Sor
         parts.push(`assign ${nameOf.get(chosenWho) ?? 'someone'}`)
       }
     }
+    // Where only counts for cards the Where round shows, and only an area the task does not have already.
+    const chosenWhere = chosenStart === 'wontdo' ? undefined : where[id]
+    if (chosenWhere === SORT_NO_AREA) {
+      if (task.areaId) {
+        patch.areaId = null
+        parts.push('no own area')
+      }
+    } else if (chosenWhere && chosenWhere !== task.area?.id) {
+      patch.areaId = chosenWhere
+      parts.push(`area ${areaName.get(chosenWhere) ?? 'chosen'}`)
+    }
     if (Object.keys(patch).length) {
       changes.push({
         taskId: id,
@@ -335,8 +385,9 @@ export function sortReviewedIds(session: SortSession, tasks: SortTask[], changes
   const known = new Set(tasks.map((task) => task.id))
   const changed = new Set(changes.map((change) => change.taskId))
   const { priority, start, who } = session.decisions
+  const where = session.decisions.where ?? {}
   return session.taskIds.filter(
-    (id) => known.has(id) && !changed.has(id) && Boolean(priority[id] || start[id] || who[id])
+    (id) => known.has(id) && !changed.has(id) && Boolean(priority[id] || start[id] || who[id] || where[id])
   )
 }
 
@@ -365,6 +416,22 @@ function daysUntil(date: string, today: string): number {
 
 const TYPE_PLURAL: Record<TaskType, string> = { bug: 'bugs', story: 'stories', task: 'tasks' }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Where: the area the task has (kept), else an area named in its title or description, else No area. */
+function whereRule(task: SortTask, areas: SortArea[]): { column: string; reason: string } {
+  if (task.area && areas.some((area) => area.id === task.area!.id))
+    return { column: task.area.id, reason: 'Already set' }
+  const text = `${task.title}\n${task.description ?? ''}`
+  const named = areas.find((area) =>
+    new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(area.name)}($|[^\\p{L}\\p{N}])`, 'iu').test(text)
+  )
+  if (named) return { column: named.id, reason: `Mentions ${named.name}` }
+  return { column: SORT_NO_AREA, reason: 'No area fits clearly' }
+}
+
 /**
  * The rules Suggest uses without an AI key (and for any card the AI leaves out): keywords, type and due date for
  * Priority; the chosen priority for Start; who worked on the epic or the type lately for Who.
@@ -377,8 +444,10 @@ export function ruleSuggestion(
     priority?: TaskPriority
     owners?: SortOwnerHints
     people?: SortPerson[]
+    areas?: SortArea[]
   }
 ): { column: string; reason: string } {
+  if (round === 'where') return whereRule(task, context.areas ?? [])
   if (round === 'priority') {
     // A priority set already is kept: Accept never overwrites it.
     if (task.priority !== 'none') return { column: task.priority, reason: 'Already set' }

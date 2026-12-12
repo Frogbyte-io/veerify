@@ -36,6 +36,12 @@ describe('task pane prefs', () => {
     expect(PANE_PARTS.map((part) => part.key)).not.toContain('github')
   })
 
+  it('keeps the Agent section out of the pane (full view only, #287) and drops a stored agent switch', () => {
+    expect(PANE_PARTS.map((part) => part.key)).not.toContain('agent')
+    expect(PANE_PARTS.map((part) => part.key)).toEqual(expect.arrayContaining(['area', 'checklist']))
+    expect(parsePanePrefs(JSON.stringify({ v: 2, off: ['agent', 'area'] })).off).toEqual(['area'])
+  })
+
   it('offers no people, epic or labels switches for a personal task', () => {
     const keys = panePartsFor(true).map((part) => part.key)
     expect(keys).not.toContain('assignees')
