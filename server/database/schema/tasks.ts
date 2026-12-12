@@ -105,6 +105,14 @@ export const task = pgTable(
     priority: text('priority').notNull().default('none'),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    // AI summary of a long description (Stage 12K, `tasks:summaries` job): the text, the SHA-256 (hex) of the
+    // description it was written from (shown only while that still matches) and when. `…Tried…`: the last attempt,
+    // success or not, so a failing one is retried only after a while or when the description changes.
+    descriptionSummary: text('description_summary'),
+    descriptionSummaryHash: text('description_summary_hash'),
+    descriptionSummaryAt: timestamp('description_summary_at'),
+    descriptionSummaryTriedHash: text('description_summary_tried_hash'),
+    descriptionSummaryTriedAt: timestamp('description_summary_tried_at'),
     // Order within a status column.
     position: doublePrecision('position').notNull(),
     // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.

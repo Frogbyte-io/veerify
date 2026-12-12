@@ -353,7 +353,7 @@ const getTaskTool = defineTool({
   name: 'get_task',
   title: 'Get task',
   description:
-    'One task by key: description, status, dates, assignees, dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.',
+    'One task by key: description (and summary, an AI summary of a long description, or null), status, dates, assignees, dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.',
   scopes: ['tasks:read'],
   inputSchema: { key: taskKey, project: taskProject },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -365,6 +365,8 @@ const getTaskTool = defineTool({
       key: task.key,
       title: task.title,
       description: task.description,
+      // Stage 12K: a short AI summary of a long description (null when there is none or it is out of date).
+      summary: task.summary?.text ?? null,
       type: task.type,
       status: task.status,
       priority: task.priority,

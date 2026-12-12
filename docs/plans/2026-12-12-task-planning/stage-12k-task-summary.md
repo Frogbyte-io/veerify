@@ -79,3 +79,25 @@ the DTO mapper. Migration via `corepack yarn db:generate`.
   above the clamped description in the panel and on the task page.
 
 ## Decisions made without the user
+
+1. **A per-minute job, not a hook on every write.** Descriptions change through the routes, bulk edits, GitHub issue
+   sync, imports and moves; the job reads the description's hash in SQL, so every path is covered without touching
+   them, and the 30-second debounce comes for free from `updated_at`. Cost: one indexed-free scan of long descriptions
+   per minute (filtered by length first), fine at today's task counts; a partial index can come later if needed.
+2. **SHA-256 over UTF-8, computed in Postgres and Node**, so stale rows are picked in SQL and staleness is checked on
+   read without another query.
+3. **15-second timeout instead of the title suggestion's 3 seconds.** Nobody waits on it, and a 3-second limit cut
+   off most summaries of long descriptions in practice. Same budget guard, providers and key as every workspace AI
+   call; no separate switch (no key means no summary).
+4. **Failed attempts are retried after 6 hours** (or at once when the description changes). A workspace that adds a
+   key sees summaries for existing tasks within 6 hours, new edits within a minute.
+5. **Project tasks only.** A personal task belongs to no workspace, so there is no workspace key to use; personal
+   tasks get the clamp only.
+6. **Summary writes leave `updated_at` alone** (no re-sort, no GitHub push, no debounce loop) and tell the project's
+   Tasks space to read again, so an open list or panel picks it up.
+7. **Three lines of description under a summary in the panel, six without.** On the task page the description is
+   clamped only when a summary is shown (it is the page for reading it), and the summary hides while the description
+   is being edited.
+8. **The summary is plain text**, never rendered as markdown (it is model output).
+9. **Agent prompts are unchanged**: 12C builds them from `description`, so agents keep the full text; `docs/mcp.md`
+   says to read the description before acting.

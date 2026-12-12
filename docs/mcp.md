@@ -293,6 +293,12 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 
+### Long descriptions have a summary
+
+Long task descriptions (over 600 characters or 8 lines) get `summary`: one or two sentences written in the background
+with the workspace's own AI key (Stage 12K), `null` without a key or while the description changed since. Read the
+full `description` before acting on a task; the summary is for scanning.
+
 ### "Plan the order of this work, then pick up what is ready"
 
 Tasks can need other tasks done first (Stage 12A). Every task response carries `needs` and `unlocks` (linked tasks

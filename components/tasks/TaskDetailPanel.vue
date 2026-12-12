@@ -225,7 +225,14 @@
                   @toggle="$emit('toggle-part', $event)"
                 />Description
               </h3>
-              <TaskDescriptionClamp v-if="task.description" :reset-key="task.id" testid="task-detail-description-clamp">
+              <!-- Stage 12K: a long description's AI summary first; the description then takes fewer lines. -->
+              <TaskDescriptionSummary v-if="task.summary && task.description" :summary="task.summary" />
+              <TaskDescriptionClamp
+                v-if="task.description"
+                :lines="task.summary ? 3 : 6"
+                :reset-key="task.id"
+                testid="task-detail-description-clamp"
+              >
                 <TaskMentionText
                   :text="task.description"
                   :members="members"

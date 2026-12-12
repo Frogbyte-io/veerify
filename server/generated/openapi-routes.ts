@@ -1029,6 +1029,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-summaries": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Write AI summaries of long task descriptions",
+      "operationId": "cronTasksSummaries",
+      "responses": {
+        "200": {
+          "description": "Summaries written"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [
@@ -20086,7 +20103,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get a task",
-      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key, title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason, until, since; null unless the status is waiting). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key, title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason, until, since; null unless the status is waiting). `summary` (text, generatedAt) is an AI summary of a long description, written in the background with the workspace's AI key; null without one or while out of date. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTask",
       "security": [
         {

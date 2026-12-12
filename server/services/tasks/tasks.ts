@@ -97,6 +97,7 @@ import {
   type SpaceRef,
   type TaskSpace,
 } from './space'
+import { summaryOf, type TaskSummaryDto } from './summary'
 
 export type TaskDto = {
   id: string
@@ -111,6 +112,8 @@ export type TaskDto = {
   priority: TaskPriority
   title: string
   description: string
+  /** AI summary of a long description (Stage 12K), only while written from the description as it is now; else null. */
+  summary: TaskSummaryDto | null
   position: number
   /** Calendar date `YYYY-MM-DD`, or null. */
   startDate: string | null
@@ -361,6 +364,7 @@ async function toDtos(
     priority: row.priority as TaskPriority,
     title: row.title,
     description: row.description,
+    summary: summaryOf(row),
     position: row.position,
     startDate: row.startDate ?? null,
     dueDate: row.dueDate ?? null,
