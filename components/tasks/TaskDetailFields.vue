@@ -261,6 +261,9 @@
       </dd>
     </template>
 
+    <!-- Stage 12A: Needs / Unlocks rows (the panel passes TaskDependencies in its grid layout). -->
+    <slot name="dependencies" />
+
     <template v-if="task.github && shows('github')">
       <dt :class="dtClass('github')">
         <TaskPanePartSwitch
