@@ -167,6 +167,16 @@
           @changed="refreshActivity"
         />
         <TaskLinks ref="links" :api="taskApi" />
+        <!-- Stage 12A: what a Waiting task waits on, and what it needs / unlocks. -->
+        <TaskWaitingBox v-if="task.status === 'waiting'" :task="task" :disabled="busy" @save="save" />
+        <TaskDependencies
+          :task="task"
+          :api="taskApi"
+          :personal="isPersonal"
+          :disabled="busy"
+          @changed="onDependenciesChanged"
+          @open="openDependency"
+        />
         <TaskComments
           ref="comments"
           :api="taskApi"
@@ -183,15 +193,12 @@
       <aside class="space-y-4 text-sm">
         <label class="block space-y-1">
           <span class="text-xs text-muted-foreground">Status</span>
-          <select
-            :value="task.status"
-            :class="selectClass"
-            data-testid="task-status"
-            @change="save({ status: $event.target.value })"
-          >
+          <select :value="task.status" :class="selectClass" data-testid="task-status" @change="pickStatus($event)">
             <option v-for="option in statuses" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
+          <TaskReadinessChip :task="task" />
         </label>
+        <TaskWaitingDialog v-model:open="waitingOpen" @confirm="save({ status: 'waiting', ...$event })" />
         <label class="block space-y-1">
           <span class="text-xs text-muted-foreground">Type</span>
           <select
@@ -494,6 +501,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { describeMoveLosses } from '~/lib/task-move'
+import { completionMessage } from '~/lib/task-dependencies'
 import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
@@ -637,6 +645,7 @@ export default {
       editingDescription: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      waitingOpen: false,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
     }
@@ -754,7 +763,7 @@ export default {
           title: 'Mark done',
           icon: 'lucide:circle-check',
           keywords: ['complete', 'close', 'status'],
-          run: () => this.save({ status: 'done' }),
+          run: () => this.markDone(),
         })
       }
       const myId = this.me?.id
@@ -1091,6 +1100,39 @@ export default {
 
     save(patch) {
       return this.patch(patch)
+    },
+
+    /** The status select: Waiting asks why and until when first (Stage 12A). */
+    pickStatus(event) {
+      const status = event.target.value
+      if (status === 'waiting' && this.task.status !== 'waiting') {
+        // The select shows the stored status until the dialog is confirmed.
+        event.target.value = this.task.status
+        this.waitingOpen = true
+        return
+      }
+      if (status === 'done') this.markDone()
+      else this.save({ status })
+    },
+
+    /** Done, then says what it made ready (Stage 12A). */
+    async markDone() {
+      const id = this.task?.id
+      if (!(await this.save({ status: 'done' }))) return
+      if (this.task?.id === id && this.task.status === 'done') toast.success(completionMessage(this.task))
+    },
+
+    /** New dependency fields (Stage 12A). */
+    onDependenciesChanged(fields) {
+      if (!this.task) return
+      this.task = { ...this.task, ...fields }
+      this.refreshActivity()
+    },
+
+    /** A linked task: its own page (in the modal, the host decides). */
+    openDependency(ref) {
+      const query = ref.projectId ? { from: this.backTo, project: ref.projectId } : { from: this.backTo }
+      this.go({ path: `/tasks/${ref.key}`, query })
     },
 
     /** Commits a text field: one request per field at a time, the newest value last. */

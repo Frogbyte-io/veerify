@@ -30,6 +30,8 @@
   --color-task-open: var(--task-open);
   --color-task-progress: var(--task-progress);
   --color-task-review: var(--task-review);
+  --color-task-waiting: var(--task-waiting);
+  --color-task-waiting-soft: var(--task-waiting-soft);
   --color-task-closed: var(--task-closed);
   --color-primary-soft: var(--primary-soft);
   --color-border: var(--border);
@@ -94,6 +96,9 @@
   --task-open: oklch(0.55 0.15 150);
   --task-progress: oklch(0.62 0.15 70);
   --task-review: oklch(0.55 0.17 300);
+  /* Waiting (Stage 12A): a teal ring with clock hands; the soft tint backs its chip. */
+  --task-waiting: oklch(0.55 0.11 210);
+  --task-waiting-soft: oklch(0.95 0.03 210);
   --task-closed: oklch(0.5 0.012 255);
   --primary-soft: oklch(0.94 0.04 258);
   --border: oklch(0.915 0.01 255);
@@ -141,6 +146,8 @@
   --task-open: oklch(0.7 0.15 150);
   --task-progress: oklch(0.75 0.14 75);
   --task-review: oklch(0.7 0.15 300);
+  --task-waiting: oklch(0.74 0.11 210);
+  --task-waiting-soft: oklch(0.3 0.05 210);
   --task-closed: oklch(0.65 0.01 255);
   --primary-soft: oklch(0.3 0.07 258);
   --border: oklch(0.265 0.012 255);

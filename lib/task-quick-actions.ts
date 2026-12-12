@@ -20,6 +20,8 @@ export type QuickTask = {
   dueDate: string | null
   completedAt?: string | null
   recurrence?: unknown
+  /** While Waiting (Stage 12A): why and until when. */
+  waiting?: { reason: string | null; until: string | null; since?: string | null } | null
 }
 
 /** What a bulk update may change (`assigneeIds` only for tasks of one project). */
@@ -28,6 +30,9 @@ export type BulkPatch = {
   priority?: TaskPriority
   dueDate?: string | null
   assigneeIds?: string[]
+  /** With `status: 'waiting'` (Stage 12A). */
+  waitingReason?: string | null
+  waitingUntil?: string | null
 }
 
 export type BulkAction = 'update' | 'delete' | 'restore'
@@ -77,6 +82,10 @@ export function optimisticTask<T extends QuickTask>(task: T, patch: BulkPatch, n
     next.completedAt = patch.status === 'done' ? now.toISOString() : null
     // The server puts it at the end of its new column.
     next.position = Number.MAX_SAFE_INTEGER
+    next.waiting =
+      patch.status === 'waiting'
+        ? { reason: patch.waitingReason ?? null, until: patch.waitingUntil ?? null, since: now.toISOString() }
+        : null
   }
   return next
 }
@@ -98,6 +107,11 @@ export function undoUpdateItems(
     if (patch.status && patch.status !== task.status) {
       undo.status = task.status
       undo.position = task.position
+      // Back into Waiting with what it waited on (leaving cleared it).
+      if (task.status === 'waiting' && task.waiting) {
+        undo.waitingReason = task.waiting.reason
+        undo.waitingUntil = task.waiting.until
+      }
     }
     if (patch.priority && patch.priority !== task.priority) undo.priority = task.priority
     if (patch.dueDate !== undefined && patch.dueDate !== task.dueDate) undo.dueDate = task.dueDate

@@ -32,6 +32,15 @@
       />
       <path v-if="status === 'in_progress'" d="M10 5.5a4.5 4.5 0 0 1 0 9z" fill="currentColor" />
       <path v-else-if="status === 'review'" d="M10 5.5a4.5 4.5 0 1 1-4.5 4.5H10z" fill="currentColor" />
+      <path
+        v-else-if="status === 'waiting'"
+        d="M10 6v4.2l2.6 1.6"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     </template>
   </svg>
 </template>
@@ -39,7 +48,7 @@
 <script>
 /**
  * A task's status as a progress circle, like GitHub's: dashed (Backlog), empty ring (Todo), half filled (In progress),
- * three quarters (Review), filled check (Done). Colours come from the `--task-*` tokens.
+ * three quarters (Review), clock hands (Waiting), filled check (Done). Colours come from the `--task-*` tokens.
  */
 export default {
   name: 'TaskStatusIcon',
@@ -55,6 +64,7 @@ export default {
         backlog: 'text-task-closed',
         todo: 'text-task-open',
         in_progress: 'text-task-progress',
+        waiting: 'text-task-waiting',
         review: 'text-task-review',
         done: 'text-task-closed',
       }[this.status]

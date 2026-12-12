@@ -1,5 +1,6 @@
 <template>
-  <PageContainer width="full" data-testid="tasks-page">
+  <!-- data-hydrated: end-to-end tests wait for it before clicking server-rendered controls. -->
+  <PageContainer width="full" data-testid="tasks-page" :data-hydrated="hydrated ? 'true' : 'false'">
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
@@ -21,58 +22,65 @@
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
-        <!-- Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. -->
-        <header class="flex items-center gap-2" data-testid="tasks-header">
-          <button
-            type="button"
-            class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
-            data-testid="tasks-view-title"
-            @click="showViews = true"
-          >
-            <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
-            <span
-              v-if="changedKeys.length"
-              class="h-2 w-2 shrink-0 rounded-full bg-primary"
-              title="Filters changed"
-              data-testid="tasks-view-changed-dot"
-            />
-            <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
-          </button>
-          <DropdownMenu v-if="singleProjectId">
-            <DropdownMenuTrigger as-child>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-8 w-8 shrink-0"
-                aria-label="Project menu"
-                data-testid="tasks-project-menu"
-              >
-                <Icon name="lucide:ellipsis" class="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-settings"
+        <!--
+          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with the
+          project menu) truncates down to an 8rem basis; below that (docked pane, more tools) the buttons wrap under it
+          instead of being cut off, and wrap among themselves if one line cannot hold them: New task and search stay
+          visible.
+        -->
+        <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
+          <div class="flex min-w-0 shrink grow basis-32 items-center gap-2">
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-1.5 rounded-md text-left sm:max-w-80 md:pointer-events-none"
+              data-testid="tasks-view-title"
+              @click="showViews = true"
+            >
+              <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+              <span
+                v-if="changedKeys.length"
+                class="h-2 w-2 shrink-0 rounded-full bg-primary"
+                title="Filters changed"
+                data-testid="tasks-view-changed-dot"
+              />
+              <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
+            </button>
+            <DropdownMenu v-if="singleProjectId">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8 shrink-0"
+                  aria-label="Project menu"
+                  data-testid="tasks-project-menu"
                 >
-                  <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
-                  Tasks settings
-                </NuxtLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-epics"
-                >
-                  <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
-                  Epics
-                </NuxtLink>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <div class="ml-auto flex shrink-0 items-center gap-1">
-            <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
+                  <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-settings"
+                  >
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    Tasks settings
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-epics"
+                  >
+                    <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
+                    Epics
+                  </NuxtLink>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="tasks-toolbar">
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
               <button
                 v-for="option in layouts"
                 :key="option.value"
@@ -160,7 +168,12 @@
             >
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
-            <Button class="ml-1 max-sm:hidden" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
+            <Button
+              class="ml-1 shrink-0 max-sm:hidden"
+              :disabled="!hydrated"
+              data-testid="tasks-new"
+              @click="showCreate = true"
+            >
               <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
               New task
             </Button>
@@ -252,6 +265,14 @@
             :options="dueOptions"
             :changed="changedKeys.includes('due')"
             @update="setFilter('due', $event)"
+          />
+          <TaskFilterChip
+            label="Ready"
+            testid="readiness"
+            :value="state.readiness"
+            :options="readinessOptions"
+            :changed="changedKeys.includes('readiness')"
+            @update="setFilter('readiness', $event)"
           />
           <TaskFilterChip
             v-if="singleProjectId"
@@ -642,6 +663,12 @@
       :initial-description="createText"
       @created="onCreated"
     />
+    <TaskWaitingDialog
+      :open="waitingAsk.open"
+      :count="waitingAsk.count"
+      @update:open="onWaitingAskOpen"
+      @confirm="onWaitingAskConfirm"
+    />
   </PageContainer>
 </template>
 
@@ -652,6 +679,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
 import taskActionsMixin from '~/lib/task-actions-mixin'
+import taskWaitingAskMixin from '~/lib/task-waiting-ask-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import {
   groupTasksForView,
@@ -703,7 +731,7 @@ const COUNTS_DEBOUNCE_MS = 800
  */
 export default {
   name: 'TasksPage',
-  mixins: [taskViewsMixin, taskActionsMixin],
+  mixins: [taskViewsMixin, taskActionsMixin, taskWaitingAskMixin],
   data() {
     return {
       state: defaultViewState(),
@@ -915,6 +943,14 @@ export default {
       return [
         { value: '', label: 'Any priority' },
         ...TASK_PRIORITIES.map((v) => ({ value: v, label: TASK_PRIORITY_LABELS[v] })),
+      ]
+    },
+    /** Computed Ready / Blocked (Stage 12A). */
+    readinessOptions() {
+      return [
+        { value: '', label: 'Ready or not' },
+        { value: 'ready', label: 'Ready to start' },
+        { value: 'blocked', label: 'Blocked' },
       ]
     },
     dueOptions() {
