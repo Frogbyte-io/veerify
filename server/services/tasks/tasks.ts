@@ -1179,12 +1179,9 @@ export async function countOpenTasksBySpace(params: {
  * triaged: nobody changed its status, priority or assignees since it was created, so a sorted task does not come
  * back), newest first, at most `limit`, and how many there are in all. `limit: 0` only counts.
  */
-export async function listSortCandidateTasks(
-  projectId: string,
-  since: Date,
-  limit: number
-): Promise<{ tasks: TaskDto[]; total: number }> {
-  const where = and(
+/** Which tasks of a project are new for Sort in rounds (created since `since`). */
+export function sortCandidateWhere(projectId: string, since: Date) {
+  return and(
     eq(task.projectId, projectId),
     isNull(task.deletedAt),
     ne(task.status, 'done'),
@@ -1203,6 +1200,14 @@ export async function listSortCandidateTasks(
         )
     )
   )
+}
+
+export async function listSortCandidateTasks(
+  projectId: string,
+  since: Date,
+  limit: number
+): Promise<{ tasks: TaskDto[]; total: number }> {
+  const where = sortCandidateWhere(projectId, since)
   const [countRow] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(task)

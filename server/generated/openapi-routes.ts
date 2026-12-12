@@ -23323,7 +23323,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Mark sorted tasks that did not change",
-      "description": "Marks tasks that a sort placed without changing them (None, no move, Up for grabs while nobody is assigned) as sorted, so they no longer count as new in `GET /api/tasks/projects/{projectId}/sort`. Each gets a `sort_reviewed` activity entry; nothing else changes. Send the tasks the sort placed but `POST /api/tasks/bulk` did not change; cards left unsorted stay new. Ids that are not live tasks of the project are left out. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Marks tasks that a sort placed without changing them (None, no move, Up for grabs while nobody is assigned) as sorted, so they no longer count as new in `GET /api/tasks/projects/{projectId}/sort`. Each gets a `sort_reviewed` activity entry; nothing else changes. Send the tasks the sort placed but `POST /api/tasks/bulk` did not change; cards left unsorted stay new. Ids that are not live tasks of the project are left out, and so are tasks that are no longer new (marking twice records nothing). Any project member, with the Tasks tool on; 30 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "markTaskSortReviewed",
       "security": [
         {
@@ -23381,6 +23381,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     }

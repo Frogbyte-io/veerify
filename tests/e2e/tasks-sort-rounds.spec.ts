@@ -172,7 +172,7 @@ test('desktop: a sort that keeps a task as it is marks it as sorted', async ({ p
   await expect(review.getByTestId('task-sort-apply')).toHaveText('Mark as sorted')
   await review.getByTestId('task-sort-apply').click()
   await expect(sort).toBeHidden()
-  await expect(page.getByText('Marked 1 task as sorted')).toBeVisible()
+  await expect(page.getByText('1 task marked as sorted')).toBeVisible()
   expect(await stored(page.request, projectId, one.id)).toMatchObject({ priority: 'none', status: 'backlog' })
   // It does not come back in the next sort.
   const left = await page.request.get(`/api/tasks/projects/${projectId}/sort?count=1`)

@@ -59,7 +59,7 @@ export const taskTools: VeerifyTool[] = [
       "Sorts a project's new tasks (open, created in the last 14 days, no priority or nobody assigned; newest 100) like Sort in rounds on the board: priority, when to start (now / next / later / wontdo) and who (a person, or up_for_grabs).",
       'Without `decisions` and `suggest` it only lists the tasks and the people to choose from.',
       '`suggest: true` fills every field you did not decide with the suggestion (workspace AI key, rules without one), each with a reason.',
-      'Returns the changes it would make and the full `decisions` behind them. Nothing is written unless `apply: true`: then the changes go out as one bulk update and the per-task results come back. Tasks you decided that would not change (None, no move, up_for_grabs while unassigned) are marked as sorted on apply (`markedSorted`), so they do not come back.',
+      'Returns the changes it would make and the full `decisions` behind them. Nothing is written unless `apply: true`: then the changes go out as one bulk update and the per-task results come back. Tasks you decided that would not change (None, no move, up_for_grabs while unassigned) are listed in `keptAsIs` and marked as sorted on apply (`markedSorted`), so they do not come back.',
       'Show the user the changes first, then apply exactly those by calling again with the returned `decisions` and `apply: true` (`suggest` cannot be combined with `apply`, since suggestions may differ the second time).',
     ].join(' '),
     inputSchema: {
@@ -169,6 +169,11 @@ export const taskTools: VeerifyTool[] = [
         people,
         ...(source ? { suggestionSource: source } : {}),
         decisions: allDecisions,
+        // Decided but unchanged: apply marks these as sorted.
+        keptAsIs: reviewed.map((id) => {
+          const t = tasks.find((item) => item.id === id)!
+          return { taskId: id, key: t.key, title: t.title }
+        }),
         changes: changes.map((change) => ({
           taskId: change.taskId,
           key: change.key,

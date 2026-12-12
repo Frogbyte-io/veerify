@@ -123,6 +123,7 @@ describe('sort_tasks', () => {
     ]
     const proposal = await call({ decisions })
     expect(proposal.json.changes).toEqual([])
+    expect(proposal.json.keptAsIs.map((t: { key: string }) => t.key)).toEqual(['ACME-1', 'ACME-2'])
     const applied = await call({ decisions, apply: true })
     expect(applied.json).toMatchObject({ applied: true, succeeded: 0, failed: 0, markedSorted: 2 })
     expect(paths()).not.toContain('POST /api/tasks/bulk')

@@ -288,7 +288,8 @@ const DRAG_THRESHOLD_PX = 6
  * Sort in rounds (Stage 12D): a full-screen view that sorts a project's new tasks by priority, when to start and who,
  * by drag, keys or tap-then-column, with Suggest. Nothing is saved until Apply, which sends one bulk update. Used from
  * the Tasks board and (12H) from a meeting: `taskIds` limits the cards, `closeLabel` names the way back, and with
- * `applyChanges: false` the host applies the `finish` payload itself.
+ * `applyChanges: false` the host applies the `finish` payload itself: `items` through bulk and `reviewed` (placed,
+ * unchanged) through `POST …/sort/reviewed`, so they stop counting as new.
  */
 export default {
   name: 'TaskSortRounds',
@@ -598,17 +599,25 @@ export default {
       if (!this.applyChanges) return
       this.applying = true
       this.applyError = null
-      try {
-        // Unchanged tasks are marked first: if the changes fail, they are still sorted.
-        if (reviewed.length) {
-          await $fetch(`/api/tasks/projects/${this.projectId}/sort/reviewed`, {
+      // Unchanged tasks are marked beside the changes: if the changes fail, they are still sorted.
+      const marking = reviewed.length
+        ? $fetch(`/api/tasks/projects/${this.projectId}/sort/reviewed`, {
             method: 'POST',
             body: { taskIds: reviewed },
+          }).then((response) => {
+            this.marked = [...this.marked, ...reviewed]
+            return response?.data?.marked?.length ?? 0
           })
-          this.marked = [...this.marked, ...reviewed]
-        }
-        const response = changes.length ? await $fetch('/api/tasks/bulk', { method: 'POST', body }) : { data: {} }
-        const data = response?.data || {}
+        : Promise.resolve(0)
+      const changing = changes.length
+        ? $fetch('/api/tasks/bulk', { method: 'POST', body })
+        : Promise.resolve({ data: {} })
+      const [markedResult, changedResult] = await Promise.allSettled([marking, changing])
+      const markedCount = markedResult.status === 'fulfilled' ? markedResult.value : 0
+      try {
+        if (markedResult.status === 'rejected') throw markedResult.reason
+        if (changedResult.status === 'rejected') throw changedResult.reason
+        const data = changedResult.value?.data || {}
         const failures = {}
         for (const result of data.results || []) {
           if (!result.ok) failures[result.taskId] = result.error?.message || 'Could not be changed'
@@ -619,16 +628,22 @@ export default {
           results: data.results || [],
           succeeded: data.succeeded || 0,
           failed: data.failed || 0,
-          reviewed: reviewed.length,
+          reviewed: markedCount,
         })
         if (data.failed) {
           // The changed tasks are done; the failed ones stay listed to try again.
           const ok = new Set((data.results || []).filter((r) => r.ok).map((r) => r.taskId))
+          // Changed ones are not "kept as they were" on a retry.
+          this.marked = [...this.marked, ...ok]
           this.tasks = this.tasks.map((task) => (ok.has(task.id) ? { ...task, ...this.patched(task, changes) } : task))
           this.applyError = `${data.failed} of ${changes.length} could not be changed.`
         }
       } catch (err) {
         this.applyError = apiErrorMessage(err, 'Could not apply the changes')
+        // Something was written (tasks marked as sorted): the host refreshes its counts.
+        if (markedCount) {
+          this.$emit('applied', { changes, results: [], succeeded: 0, failed: changes.length, reviewed: markedCount })
+        }
       } finally {
         this.applying = false
       }
