@@ -230,6 +230,8 @@ export const taskImage = pgTable(
     id: text('id').primaryKey(),
     // Null once the task is gone for good: the cleanup job then removes the bytes and the row.
     taskId: text('task_id').references(() => task.id, { onDelete: 'set null' }),
+    // Stage 12J: an image in an epic's description instead (null once the epic is deleted; then cleaned up).
+    epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     storageKey: text('storage_key').notNull(),
     fileName: text('file_name').notNull(),
     contentType: text('content_type').notNull(),
@@ -243,6 +245,7 @@ export const taskImage = pgTable(
   },
   (table) => ({
     taskIdx: index('task_image_task_idx').on(table.taskId),
+    epicIdx: index('task_image_epic_idx').on(table.epicId),
   })
 )
 

@@ -1,5 +1,5 @@
 {
-  "id": "311dc385-24bf-4cce-b2c5-e87d35eb1fad",
+  "id": "c70f0dfe-61e7-4281-bae5-d2cac9840a4e",
   "prevId": "ee87b807-d2b3-4a1f-91a9-3f13732b6a01",
   "version": "7",
   "dialect": "postgresql",
@@ -18944,6 +18944,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "epic_id": {
+          "name": "epic_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "storage_key": {
           "name": "storage_key",
           "type": "text",
@@ -19008,6 +19014,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "task_image_epic_idx": {
+          "name": "task_image_epic_idx",
+          "columns": [
+            {
+              "expression": "epic_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -19017,6 +19038,19 @@
           "tableTo": "task",
           "columnsFrom": [
             "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "task_image_epic_id_epic_id_fk": {
+          "name": "task_image_epic_id_epic_id_fk",
+          "tableFrom": "task_image",
+          "tableTo": "epic",
+          "columnsFrom": [
+            "epic_id"
           ],
           "columnsTo": [
             "id"

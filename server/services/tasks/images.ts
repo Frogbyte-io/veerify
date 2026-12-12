@@ -15,7 +15,7 @@ import {
   taskImageUrl,
 } from '~/lib/task-images'
 import { db } from '~/server/database/drizzle'
-import { task, taskImage, type TaskImageRow } from '~/server/database/schema/tasks'
+import { epic, task, taskImage, type TaskImageRow } from '~/server/database/schema/tasks'
 import {
   isMissingStorageObject,
   processFeedbackAttachment,
@@ -82,9 +82,13 @@ export function withTypeExtension(fileName: string, declaredType: string): strin
   return `${fileName.replace(/\.[a-z0-9]{1,5}$/i, '')}${allowed[0]}`
 }
 
-/** Checks, cleans and stores an image for a task the caller has already been authorized for. */
+/**
+ * Checks, cleans and stores an image for a task (or, Stage 12J, an epic: `epicId`) the caller has already been
+ * authorized for.
+ */
 export async function storeTaskImage(input: {
-  taskId: string
+  taskId?: string
+  epicId?: string
   userId: string
   buffer: Buffer
   fileName: string
@@ -96,7 +100,8 @@ export async function storeTaskImage(input: {
   // Re-encoding can grow an image: what is stored (and served) stays within the upload limit too.
   if (processed.buffer.byteLength > TASK_IMAGE_MAX_BYTES) badImage('The image is too large once processed (10 MB)')
   const id = randomUUID()
-  const storageKey = `${TASK_IMAGE_KEY_PREFIX}/${input.taskId}/${id}${processed.extension}`
+  const owner = input.taskId ?? `epic-${input.epicId}`
+  const storageKey = `${TASK_IMAGE_KEY_PREFIX}/${owner}/${id}${processed.extension}`
   await getStorageProvider().putObject({
     key: storageKey,
     buffer: processed.buffer,
@@ -108,7 +113,8 @@ export async function storeTaskImage(input: {
       .insert(taskImage)
       .values({
         id,
-        taskId: input.taskId,
+        taskId: input.taskId ?? null,
+        epicId: input.taskId ? null : (input.epicId ?? null),
         storageKey,
         fileName,
         contentType: processed.contentType,
@@ -130,19 +136,32 @@ export async function storeTaskImage(input: {
 
 /**
  * The image if `userId` can open its task now: a live task of a project they can open with Tasks on, or their own
- * personal task. Null otherwise (callers answer 404, so other people's images are never revealed).
+ * personal task; for an epic's image (Stage 12J), the epic's project with Tasks on. Null otherwise (callers answer 404,
+ * so other people's images are never revealed).
  */
 export async function readableTaskImage(imageId: string, userId: string): Promise<TaskImageRow | null> {
   const [found] = await db
-    .select({ image: taskImage, projectId: task.projectId, ownerUserId: task.ownerUserId, deletedAt: task.deletedAt })
+    .select({
+      image: taskImage,
+      projectId: task.projectId,
+      ownerUserId: task.ownerUserId,
+      deletedAt: task.deletedAt,
+      epicProjectId: epic.projectId,
+    })
     .from(taskImage)
-    .innerJoin(task, eq(task.id, taskImage.taskId))
+    .leftJoin(task, eq(task.id, taskImage.taskId))
+    .leftJoin(epic, eq(epic.id, taskImage.epicId))
     .where(eq(taskImage.id, imageId))
     .limit(1)
-  if (!found || found.deletedAt) return null
-  if (found.ownerUserId) return found.ownerUserId === userId ? found.image : null
-  if (!found.projectId) return null
-  const proj = await getProjectById(found.projectId)
+  if (!found) return null
+  let projectId: string | null = null
+  if (found.image.taskId) {
+    if (found.deletedAt) return null
+    if (found.ownerUserId) return found.ownerUserId === userId ? found.image : null
+    projectId = found.projectId
+  } else projectId = found.epicProjectId
+  if (!projectId) return null
+  const proj = await getProjectById(projectId)
   if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return null
   return (await resolveProjectRole(proj, userId)) ? found.image : null
 }
@@ -158,7 +177,7 @@ export async function runTaskImageCleanup(): Promise<{ deleted: number; failed: 
   const rows = await db
     .select({ id: taskImage.id, storageKey: taskImage.storageKey })
     .from(taskImage)
-    .where(isNull(taskImage.taskId))
+    .where(and(isNull(taskImage.taskId), isNull(taskImage.epicId)))
     .limit(TASK_IMAGE_CLEANUP_BATCH)
   const storage = getStorageProvider()
   let deleted = 0

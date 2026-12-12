@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { organizationApiCredential } from '../../server/database/schema/marketing'
-import { epic as epicTable, epicComment } from '../../server/database/schema/tasks'
+import { epic as epicTable, epicComment, taskImage } from '../../server/database/schema/tasks'
+import { readableTaskImage } from '../../server/services/tasks/images'
 import {
   createEpicComment,
   deleteEpicComment,
@@ -146,6 +147,22 @@ describe('epic page (real Postgres)', () => {
     })
     const [row] = await db.select().from(epicComment).where(eq(epicComment.id, comments[0].id))
     expect(row.authorUserId).toBe(f.ownerId)
+  })
+
+  it("serves an epic's description images to people who can open the project only", async () => {
+    const epic = await createEpic(f.proj, f.ownerId, { title: 'Pictures' })
+    const id = `img-${Date.now()}`
+    await db.insert(taskImage).values({
+      id,
+      epicId: epic.id,
+      storageKey: `task-images/epic-${epic.id}/${id}.png`,
+      fileName: 'board.png',
+      contentType: 'image/png',
+      sizeBytes: 1,
+      uploadedByUserId: f.ownerId,
+    })
+    expect((await readableTaskImage(id, f.memberId))?.id).toBe(id)
+    expect(await readableTaskImage(id, f.outsiderId)).toBeNull()
   })
 
   it('summarises long epic descriptions with the tasks job rule; a stale summary is hidden', async () => {
