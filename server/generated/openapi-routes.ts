@@ -23966,6 +23966,18 @@ export const openapiPaths = {
             "format": "date",
             "description": "The caller's calendar date (within a day of UTC)"
           }
+        },
+        {
+          "in": "query",
+          "name": "exclude",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mine"
+            ],
+            "description": "`mine` leaves out your own tasks (waited_on, due): only tasks nobody is on"
+          }
         }
       ],
       "responses": {

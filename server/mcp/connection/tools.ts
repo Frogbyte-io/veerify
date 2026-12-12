@@ -4,13 +4,13 @@
  * the change feeds (`changes.ts`). No generic API access.
  * Writes use the same task services and notification helpers as the dashboard routes.
  */
-import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { feedback, feedbackCategory, feedbackComment, product } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, feedbackComment, product, project } from '~/server/database/schema/feedback'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } from '~/lib/tasks'
 import { todayInZone } from '~/lib/task-timeline'
@@ -367,33 +367,40 @@ const getMyFocus = defineTool({
   async handler(ctx) {
     const projects = await allowedProjects(ctx, 'tasksEnabled')
     const projectIds = projects.map((p) => p.id)
-    const workspaces = new Set(projects.map((p) => p.organizationId))
+    // The workspaces of the granted projects (Tasks on or not): their days only. A grant of Personal alone covers
+    // personal picks of any workspace.
+    const granted = ctx.grant.projectIds.length
+      ? await db
+          .select({ organizationId: project.organizationId })
+          .from(project)
+          .where(inArray(project.id, ctx.grant.projectIds))
+      : []
+    const workspaces = new Set(granted.map((row) => row.organizationId))
+    const personalOnly = ctx.grant.projectIds.length === 0
     const today = await userToday(ctx.user.id)
-    // With projects granted, only the days of their workspaces; with Personal alone, personal picks of any workspace.
     const rows = (await dayPickRowsAcross(ctx.user.id, today)).filter(
-      (row) => workspaces.size === 0 || workspaces.has(row.organizationId)
+      (row) => personalOnly || workspaces.has(row.organizationId)
     )
     const pickIds = [...new Set(rows.map((row) => row.taskId))]
-    const personalOwnerId = ctx.grant.includePersonal ? ctx.user.id : null
-    const picks = pickIds.length
-      ? (
-          await listTasksAcross({
+    const [picked, suggestions] = await Promise.all([
+      pickIds.length
+        ? listTasksAcross({
             projectIds,
-            personalOwnerId,
+            personalOwnerId: ctx.grant.includePersonal ? ctx.user.id : null,
             actorUserId: ctx.user.id,
             filters: { ids: pickIds },
             limit: pickIds.length,
             offset: 0,
-          })
-        ).tasks
-      : []
+          }).then((page) => page.tasks)
+        : Promise.resolve([] as TaskDto[]),
+      suggestionsIn(ctx.user.id, today, {
+        projectIds,
+        includePersonal: ctx.grant.includePersonal,
+        picked: new Set(pickIds),
+      }),
+    ])
     const order = new Map(pickIds.map((id, index) => [id, index]))
-    picks.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
-    const suggestions = await suggestionsIn(ctx.user.id, today, {
-      projectIds,
-      includePersonal: ctx.grant.includePersonal,
-      picked: new Set(pickIds),
-    })
+    const picks = [...picked].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
     const names = new Map(projects.map((p) => [p.id, p.name]))
     return {
       day: today,
