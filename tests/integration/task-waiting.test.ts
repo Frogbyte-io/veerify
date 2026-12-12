@@ -47,15 +47,15 @@ describe('the Waiting status (real Postgres)', () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Bring-up', status: 'todo' })
     const { task: waiting } = await updateTask(f.proj.id, t.id, f.ownerId, {
       status: 'waiting',
-      waitingReason: ' Parts from the supplier ',
+      waitingReason: ' Replacement parts ',
       waitingUntil: '2026-12-18',
     })
-    expect(waiting.waiting).toMatchObject({ reason: 'Parts from the supplier', until: '2026-12-18' })
+    expect(waiting.waiting).toMatchObject({ reason: 'Replacement parts', until: '2026-12-18' })
     const since = waiting.waiting!.since
     expect(since).toBeTruthy()
 
     const { task: moved } = await updateTask(f.proj.id, t.id, f.ownerId, { waitingUntil: '2026-12-20' })
-    expect(moved.waiting).toEqual({ reason: 'Parts from the supplier', until: '2026-12-20', since })
+    expect(moved.waiting).toEqual({ reason: 'Replacement parts', until: '2026-12-20', since })
 
     const back = await moveTask(f.proj.id, t.id, { status: 'todo' }, f.ownerId)
     expect(back.waiting).toBeNull()

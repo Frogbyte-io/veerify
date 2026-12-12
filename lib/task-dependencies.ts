@@ -84,3 +84,27 @@ export function completionMessage(completed: { key: string; status: string; unlo
     ? `${completed.key} done · ${ready.map((ref) => ref.key).join(', ')} now ready`
     : `${completed.key} done`
 }
+
+/** The Waiting chip: "Replacement parts · back 18 Dec" (reason cut near 28 characters), or "Waiting". */
+export function waitingChipText(
+  waiting: { reason: string | null; until: string | null } | null,
+  formatDate: (date: string) => string
+): string {
+  if (!waiting) return 'Waiting'
+  const reason = waiting.reason ? cutReason(waiting.reason) : 'Waiting'
+  return waiting.until ? `${reason} · back ${formatDate(waiting.until)}` : reason
+}
+
+function cutReason(reason: string): string {
+  if (reason.length <= 28) return reason
+  const cut = reason.slice(0, 28)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > 16 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
+/** Quick picks of the Waiting dialog: dates `days` after today. */
+export const WAITING_QUICK_PICKS = [
+  { label: 'In 3 days', days: 3 },
+  { label: 'In a week', days: 7 },
+  { label: 'In 2 weeks', days: 14 },
+] as const

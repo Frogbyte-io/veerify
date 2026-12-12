@@ -295,7 +295,7 @@ you can open: key, title, status, readiness), `needsHidden` (open needs in proje
 2. `list_ready_tasks` (`assignee` me / anyone / none, `project`) lists what can start now, soonest due first, then what
    unlocks most. The same list is `GET /api/tasks/list?readiness=ready` (`readiness=blocked` for the rest).
 3. A task that waits on something outside the team (parts, a reply) gets the **Waiting** status: `PATCH
-/api/tasks/projects/{projectId}/{taskKey}` with `{ "status": "waiting", "waitingReason": "Parts from the supplier",
+/api/tasks/projects/{projectId}/{taskKey}` with `{ "status": "waiting", "waitingReason": "Replacement parts",
 "waitingUntil": "2027-01-15" }`. On that date it comes back to To do by itself and its assignees are told; the
    task's `waiting` shows `reason`, `until` and `since` meanwhile.
 4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
