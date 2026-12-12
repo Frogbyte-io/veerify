@@ -99,6 +99,17 @@
   /* Waiting (Stage 12A): a teal ring with clock hands; the soft tint backs its chip. */
   --task-waiting: oklch(0.55 0.11 210);
   --task-waiting-soft: oklch(0.95 0.03 210);
+  /* Task areas (Stage 12G, lib/task-areas.ts): lane and dot colours. */
+  --area-orange: oklch(0.6 0.15 50);
+  --area-teal: oklch(0.55 0.1 190);
+  --area-violet: oklch(0.52 0.16 295);
+  --area-green: oklch(0.55 0.13 150);
+  --area-slate: oklch(0.5 0.03 255);
+  --area-pink: oklch(0.58 0.17 355);
+  --area-olive: oklch(0.55 0.11 105);
+  --area-blue: oklch(0.55 0.15 250);
+  --area-red: oklch(0.56 0.19 25);
+  --area-amber: oklch(0.66 0.14 80);
   --task-closed: oklch(0.5 0.012 255);
   --primary-soft: oklch(0.94 0.04 258);
   --border: oklch(0.915 0.01 255);
@@ -148,6 +159,16 @@
   --task-review: oklch(0.7 0.15 300);
   --task-waiting: oklch(0.74 0.11 210);
   --task-waiting-soft: oklch(0.3 0.05 210);
+  --area-orange: oklch(0.74 0.14 55);
+  --area-teal: oklch(0.72 0.1 190);
+  --area-violet: oklch(0.72 0.13 295);
+  --area-green: oklch(0.72 0.13 150);
+  --area-slate: oklch(0.7 0.03 255);
+  --area-pink: oklch(0.74 0.14 355);
+  --area-olive: oklch(0.74 0.11 105);
+  --area-blue: oklch(0.72 0.13 250);
+  --area-red: oklch(0.7 0.16 25);
+  --area-amber: oklch(0.8 0.13 80);
   --task-closed: oklch(0.65 0.01 255);
   --primary-soft: oklch(0.3 0.07 258);
   --border: oklch(0.265 0.012 255);

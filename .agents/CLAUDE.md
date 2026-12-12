@@ -306,6 +306,10 @@ project is a filter (`lib/task-view-config.ts`).
 - New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
   (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
   sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.
+- Areas (Stage 12G, `server/services/tasks/areas.ts`, `lib/task-areas.ts`): per project; a task's area is its own
+  `area_id`, else its epic's, else that epic's parent's (`effectiveTaskAreaId` in SQL, `areasOfTasks` for DTOs). Epics
+  nest one level (`assertParent` in `epics.ts`). Anything that moves a task to another project or Personal clears its
+  `area_id`, like `epic_id`. The Map layout reads `…/map` and `…/epics/[epicRef]/map` (`server/services/tasks/map.ts`).
 - AI summaries (12K, `server/services/tasks/summary.ts`, job `tasks:summaries`): long descriptions (`lib/task-summary.ts`)
   get one or two sentences from the workspace key, stored with the description's SHA-256 and shown only while it
   matches. Never log descriptions or summaries; never bump `updated_at` when writing one.

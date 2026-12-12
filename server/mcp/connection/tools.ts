@@ -16,6 +16,7 @@ import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } fr
 import { todayInZone } from '~/lib/task-timeline'
 import type { OAuthScope } from '~/lib/oauth-scopes'
 import { getAgentWebhook, handOffTask, HandoffError } from '~/server/services/agent-handoff'
+import { findProjectArea, listAreaRows } from '~/server/services/tasks/areas'
 import {
   applyChecklistChanges,
   applyChecklistChangesInTx,
@@ -142,8 +143,29 @@ function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<st
     assignees: task.assignees.map((a) => a.name),
     labels: task.labels.map((l) => l.name),
     readiness: task.readiness,
+    area: task.area?.name ?? null,
     url: taskUrl(ctx, task),
   }
+}
+
+/**
+ * An area of the project by name (any case) or id, for `create_task` / `update_task` (Stage 12G); null clears the
+ * task's own area. Unknown names answer the project's areas.
+ */
+async function resolveAreaInput(
+  projectId: string,
+  value: string | null | undefined
+): Promise<string | null | undefined> {
+  if (value === undefined || value === null) return value
+  const area = await findProjectArea(projectId, value)
+  if (area) return area.id
+  const names = (await listAreaRows(projectId)).map((row) => row.name)
+  throw new ConnectionToolError(
+    'UNKNOWN_AREA',
+    names.length
+      ? `No area "${value}" in this project. Areas: ${names.join(', ')}.`
+      : 'This project has no areas yet. A project admin adds them in Tasks settings.'
+  )
 }
 
 async function userToday(userId: string): Promise<string> {
@@ -427,7 +449,7 @@ const getTaskTool = defineTool({
   name: 'get_task',
   title: 'Get task',
   description:
-    'One task by key: description (and summary, an AI summary of a long description, or null), status, dates, assignees, its checklist (items with id, text and done), dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.',
+    "One task by key: description (and summary, an AI summary of a long description, or null), status, dates, assignees, epic, area (its own or its epic's), its checklist (items with id, text and done), dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.",
   scopes: ['tasks:read'],
   inputSchema: { key: taskKey, project: taskProject },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -452,6 +474,8 @@ const getTaskTool = defineTool({
       project: proj ? { id: proj.id, name: proj.name } : PERSONAL_SPACE,
       assignees: task.assignees.map((a) => a.name),
       labels: task.labels.map((l) => l.name),
+      epic: task.epic ? { key: task.epic.key, title: task.epic.title } : null,
+      area: task.area ? { name: task.area.name, fromEpic: task.area.inherited !== null } : null,
       completedAt: task.completedAt,
       needs: grantedRefs(ctx, task.needs),
       unlocks: grantedRefs(ctx, task.unlocks),
@@ -474,7 +498,7 @@ const createTaskTool = defineTool({
   name: 'create_task',
   title: 'Create task',
   description:
-    "Creates a task in a project (id or slug) or in your personal tasks ('personal'), as you. Optional description (markdown), priority, status (default backlog), dueDate (YYYY-MM-DD) and assignToMe.",
+    "Creates a task in a project (id or slug) or in your personal tasks ('personal'), as you. Optional description (markdown), priority, status (default backlog), dueDate (YYYY-MM-DD), area (a name of the project's areas, e.g. Firmware) and assignToMe.",
   scopes: ['tasks:write'],
   inputSchema: {
     project: projectRef.describe("A project id or slug, or 'personal'"),
@@ -483,18 +507,22 @@ const createTaskTool = defineTool({
     priority: z.enum(TASK_PRIORITIES).optional(),
     status: z.enum(TASK_STATUSES).optional(),
     dueDate: z.string().date().optional(),
+    area: z.string().min(1).max(200).optional().describe('An area of the project by name (project tasks only)'),
     assignToMe: z.boolean().optional(),
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { space, project: proj } = await requireTaskSpaceRef(ctx, input.project)
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    if (!proj && input.area) throw new ConnectionToolError('VALIDATION_ERROR', 'Personal tasks have no area.')
+    const areaId = proj ? await resolveAreaInput(proj.id, input.area) : undefined
     const body = parseInput(createTaskSchema, {
       title: input.title,
       description: input.description,
       priority: input.priority,
       status: input.status,
       dueDate: input.dueDate,
+      ...(areaId ? { areaId } : {}),
       ...(proj && input.assignToMe ? { assigneeIds: [ctx.user.id] } : {}),
     })
     await requireLiveGrant(ctx, ['tasks:write'], place)
@@ -537,7 +565,7 @@ const updateTaskTool = defineTool({
   name: 'update_task',
   title: 'Update task',
   description:
-    "Changes a task's status (done marks it complete), priority, due date (YYYY-MM-DD, or null to clear) or title, and its checklist: checklist.add appends items, checklist.check / uncheck / remove name items by id or exact text (as get_task returns them). An unknown name changes nothing.",
+    "Changes a task's status (done marks it complete), priority, due date (YYYY-MM-DD, or null to clear), title or area (a name of the project's areas, or null to take the epic's again), and its checklist: checklist.add appends items, checklist.check / uncheck / remove name items by id or exact text (as get_task returns them). An unknown name changes nothing.",
   scopes: ['tasks:write'],
   inputSchema: {
     key: taskKey,
@@ -546,6 +574,7 @@ const updateTaskTool = defineTool({
     priority: z.enum(TASK_PRIORITIES).optional(),
     dueDate: z.string().date().nullable().optional(),
     title: z.string().min(1).max(300).optional(),
+    area: z.string().min(1).max(200).nullable().optional(),
     checklist: z
       .object({
         add: z.array(z.string().min(1).max(500)).max(100).optional().describe('New items, added at the end'),
@@ -559,6 +588,7 @@ const updateTaskTool = defineTool({
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
+    if (!proj && input.area) throw new ConnectionToolError('VALIDATION_ERROR', 'Personal tasks have no area.')
     const checklistChanges = input.checklist ? parseInput(checklistChangesSchema, input.checklist) : null
     const patch = Object.fromEntries(
       Object.entries({
@@ -566,6 +596,7 @@ const updateTaskTool = defineTool({
         priority: input.priority,
         dueDate: input.dueDate,
         title: input.title,
+        areaId: proj ? await resolveAreaInput(proj.id, input.area) : undefined,
       }).filter(([, value]) => value !== undefined)
     )
     if (!Object.keys(patch).length && !checklistChanges) {
@@ -611,6 +642,7 @@ const updateTaskTool = defineTool({
       status: task.status,
       priority: task.priority,
       dueDate: task.dueDate,
+      area: task.area?.name ?? null,
       url: taskUrl(ctx, task),
       ...(checklist
         ? { checklist: (checklist as TaskChecklistItemDto[]).map((i) => ({ id: i.id, text: i.text, done: i.done })) }

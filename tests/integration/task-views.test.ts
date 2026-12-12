@@ -243,6 +243,7 @@ describe('saved task views, one kind (real Postgres)', () => {
         priority: '',
         due: '',
         readiness: '',
+        area: '',
         epic: '',
       },
       properties: [],

@@ -361,6 +361,24 @@ last 14 days that have no priority or nobody assigned and that nobody has triage
 The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`,
 `POST /api/tasks/bulk` and `POST /api/tasks/projects/{projectId}/sort/reviewed` (the unchanged ones).
 
+### "Sort this project's work into areas and see the map"
+
+A project has areas (Hardware, Firmware, Software…; Stage 12G). An epic has an area and may sit inside one top-level
+epic (`parentEpicId`, one level); a task takes its epic's area (or the epic's parent's) unless it has its own
+(`areaId`). Every task response carries `areaId` (its own) and `area` (`{ id, name, color, inherited: epic | parent |
+null }`).
+
+1. `GET /api/tasks/projects/{projectId}/areas` lists them. Project admins add the defaults with `POST …/areas/defaults`
+   (Hardware, Firmware, Software, Mechanical, Ops), or one with `POST …/areas` `{ "name": "Optics" }`; `PATCH` /
+   `DELETE …/areas/{areaId}` rename, recolour (`orange`, `teal`, `violet`, `green`, `slate`, `pink`, `olive`, `blue`,
+   `red`, `amber`), reorder (`position`) or remove one.
+2. Put epics in areas and under a parent: `PATCH …/epics/{epicKey}` `{ "areaId": "…", "parentEpicId": "…" }`. A task
+   that belongs elsewhere: `PATCH …/{taskKey}` `{ "areaId": "…" }` (`null` takes the epic's again).
+3. `GET /api/tasks/list?project={projectId}&area={areaId}` filters by area (`none`: no area).
+4. `GET …/map` (epics with progress, the suggested order between epics, tasks without an epic per area) and
+   `GET …/epics/{epicKey}/map` (the epic's tasks, linked tasks outside it and the dependency edges) are what the Map
+   layout draws; `set_task_dependencies` adds the arrows.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
@@ -551,27 +569,27 @@ Try it in your dot with the checklist below; if it is not offered, use the email
 
 No `call_api`, no imports, no mail setup. Tools you did not allow are not offered.
 
-| Tool                            | Needs                          | Does                                                                                                      |
-| ------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                                   |
-| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"                 |
-| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                                       |
-| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                            |
-| `get_my_focus`                  | `tasks:read`                   | Today's picks and Suggested for you, only granted projects (+ Personal)                                   |
-| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments, your reminders, `needs` / `unlocks` / `ready` and `waiting` |
-| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                                    |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title; checklist add / check / uncheck / remove           |
-| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                                    |
-| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                          |
-| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why          |
-| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                                     |
-| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`                |
-| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                              |
-| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                               |
-| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                                       |
-| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                                        |
-| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                                 |
-| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                                 |
+| Tool                            | Needs                          | Does                                                                                                                       |
+| ------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                                                    |
+| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"                                  |
+| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                                                        |
+| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                                             |
+| `get_my_focus`                  | `tasks:read`                   | Today's picks and Suggested for you, only granted projects (+ Personal)                                                    |
+| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments, your reminders, `needs` / `unlocks` / `ready`, `waiting`, `area`             |
+| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you, `area` by name                                                     |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title, `area` (null: the epic's); checklist add / check / uncheck / remove |
+| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                                                     |
+| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                                           |
+| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why                           |
+| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                                                      |
+| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`                                 |
+| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                                               |
+| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                                                |
+| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                                                        |
+| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                                                         |
+| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                                                  |
+| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                                                  |
 
 Reminders: a dot is always on, so it can check `list_my_tasks` with `due: "today"` or `"next7"` on its own schedule;
 `set_task_reminder` uses Veerify's own reminders (notification and email per your settings).

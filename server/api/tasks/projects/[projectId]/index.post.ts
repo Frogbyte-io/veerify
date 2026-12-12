@@ -38,6 +38,7 @@
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Labels of this project (activity labels_changed); refused on personal tasks" }
  *               epicId: { type: string, nullable: true, description: "An epic of this project" }
+ *               areaId: { type: string, nullable: true, description: "An area of this project; without one the task takes its epic's area" }
  *               startDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or before dueDate; null clears it" }
  *               dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or after startDate; null clears it" }
  *               recurrence:

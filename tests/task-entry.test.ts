@@ -21,7 +21,9 @@ describe('project entry state and presets', () => {
   it('opens on the board until a layout is remembered', () => {
     expect(projectEntryState('p1')).toMatchObject({ project: 'p1', layout: 'board', group: 'none', status: 'open' })
     expect(projectEntryState('p1', 'timeline').layout).toBe('timeline')
-    expect(projectEntryState('p1', 'map').layout).toBe('board')
+    // Map (12G) needs one project, which a project entry always has.
+    expect(projectEntryState('p1', 'map').layout).toBe('map')
+    expect(projectEntryState('p1', 'gantt').layout).toBe('board')
   })
 
   it('tells presets from unsaved changes', () => {

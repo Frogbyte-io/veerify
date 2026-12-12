@@ -240,7 +240,7 @@ export async function transferToPersonal(
       .where(and(eq(taskReminder.taskId, taskId), ne(taskReminder.userId, actor.id), isNull(taskReminder.sentAt)))
     const [updated] = await tx
       .update(task)
-      .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: nextWriteTime() })
+      .set({ ...spaceColumns(to), number, position, epicId: null, areaId: null, updatedAt: nextWriteTime() })
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, projectId, number: existing.number })
@@ -555,6 +555,8 @@ export async function transferBetweenProjects(
         number,
         position,
         epicId: null,
+        // Areas belong to a project (Stage 12G): the task's own area is cleared like its epic.
+        areaId: null,
         ...(plan.inboxUnlinked ? { inboxConversationId: null } : {}),
         updatedAt: new Date(),
       })

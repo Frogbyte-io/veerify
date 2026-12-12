@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm'
+import type { EffectiveArea } from '~/lib/task-areas'
 import { db } from '~/server/database/drizzle'
 import { epic, task, taskProjectSettings, type EpicRow } from '~/server/database/schema/tasks'
 import { formatEpicKey, parseEpicRef, TASK_STATUSES, type EpicStatus, type TaskStatus } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateEpicInput, ListEpicsQuery, UpdateEpicInput } from '~/server/utils/task-input'
+import { areasOfEpics, assertProjectArea } from './areas'
 import { allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { ensureTaskSettings } from './settings'
 
@@ -24,6 +26,46 @@ export type EpicDto = {
   /** Live tasks of the epic per status. */
   counts: Record<TaskStatus, number>
   total: number
+  /** The area the epic chose (Stage 12G); null when it takes its parent's or has none. */
+  areaId: string | null
+  /** Its effective area: its own, else its parent epic's (`inherited: 'parent'`). */
+  area: EffectiveArea | null
+  /** The parent epic (one level of nesting). */
+  parentEpicId: string | null
+  parent: { id: string; key: string; title: string } | null
+  /** Epics whose parent this is, by number. */
+  children: { id: string; key: string; title: string; status: EpicStatus }[]
+}
+
+/** Error code for the nesting rules (one level, same project, no cycles). */
+export const EPIC_NESTING = 'EPIC_NESTING'
+
+function nestingError(message: string): never {
+  throw createError({
+    statusCode: 400,
+    statusMessage: 'Bad Request',
+    data: createErrorResponse(EPIC_NESTING, message),
+  })
+}
+
+/**
+ * Checks a parent for `epicId` (null for a new epic) under the project's task lock: one level only, so the parent is a
+ * top-level epic of the same project, the epic itself has no children, and never itself. Locks the parent row.
+ */
+async function assertParent(tx: Tx, projectId: string, epicId: string | null, parentEpicId: string | null | undefined) {
+  if (!parentEpicId) return
+  if (parentEpicId === epicId) nestingError('An epic cannot be its own parent')
+  const [parent] = await tx
+    .select({ id: epic.id, parentEpicId: epic.parentEpicId })
+    .from(epic)
+    .where(and(eq(epic.id, parentEpicId), eq(epic.projectId, projectId)))
+    .for('share')
+  if (!parent) nestingError('Parent epic not found in this project')
+  if (parent.parentEpicId) nestingError('The parent is itself inside another epic: epics nest one level only')
+  if (epicId) {
+    const [child] = await tx.select({ id: epic.id }).from(epic).where(eq(epic.parentEpicId, epicId)).limit(1)
+    if (child) nestingError('This epic has epics inside it, so it cannot go inside another one')
+  }
 }
 
 function epicNotFound(): never {
@@ -51,7 +93,28 @@ async function toDtos(key: string, rows: EpicRow[]): Promise<EpicDto[]> {
         .where(and(inArray(task.epicId, ids), isNull(task.deletedAt)))
         .groupBy(task.epicId, task.status)
     : []
+  const parentIds = [...new Set(rows.map((row) => row.parentEpicId).filter((id): id is string => Boolean(id)))]
+  const [parents, children, areas] = await Promise.all([
+    parentIds.length
+      ? db.select({ id: epic.id, number: epic.number, title: epic.title }).from(epic).where(inArray(epic.id, parentIds))
+      : Promise.resolve([]),
+    ids.length
+      ? db
+          .select({
+            id: epic.id,
+            number: epic.number,
+            title: epic.title,
+            status: epic.status,
+            parentEpicId: epic.parentEpicId,
+          })
+          .from(epic)
+          .where(inArray(epic.parentEpicId, ids))
+          .orderBy(asc(epic.number))
+      : Promise.resolve([]),
+    areasOfEpics(rows),
+  ])
   return rows.map((row) => {
+    const parent = parents.find((item) => item.id === row.parentEpicId)
     const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>
     for (const tally of tallies) {
       if (tally.epicId === row.id) counts[tally.status as TaskStatus] = Number(tally.value)
@@ -70,6 +133,18 @@ async function toDtos(key: string, rows: EpicRow[]): Promise<EpicDto[]> {
       updatedAt: row.updatedAt.toISOString(),
       counts,
       total: Object.values(counts).reduce((sum, value) => sum + value, 0),
+      areaId: row.areaId,
+      area: areas.get(row.id) ?? null,
+      parentEpicId: row.parentEpicId,
+      parent: parent ? { id: parent.id, key: formatEpicKey(key, parent.number), title: parent.title } : null,
+      children: children
+        .filter((child) => child.parentEpicId === row.id)
+        .map((child) => ({
+          id: child.id,
+          key: formatEpicKey(key, child.number),
+          title: child.title,
+          status: child.status as EpicStatus,
+        })),
     }
   })
 }
@@ -83,6 +158,8 @@ export async function createEpic(
   const settings = await ensureTaskSettings(project)
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
+    await assertProjectArea(tx, project.id, input.areaId)
+    await assertParent(tx, project.id, null, input.parentEpicId)
     const number = await allocateTaskNumber(tx, project.id)
     const [inserted] = await tx
       .insert(epic)
@@ -94,6 +171,8 @@ export async function createEpic(
         description: input.description ?? '',
         status: input.status ?? 'open',
         targetDate: input.targetDate ?? null,
+        areaId: input.areaId ?? null,
+        parentEpicId: input.parentEpicId ?? null,
         createdByUserId: actorUserId,
       })
       .returning()
@@ -142,11 +221,20 @@ export async function isProjectEpic(projectId: string, epicId: string, tx?: Tx):
 }
 
 export async function updateEpic(projectId: string, epicId: string, patch: UpdateEpicInput): Promise<EpicDto> {
-  const [row] = await db
-    .update(epic)
-    .set({ ...patch, updatedAt: new Date() })
-    .where(and(eq(epic.id, epicId), eq(epic.projectId, projectId)))
-    .returning()
+  const row = await db.transaction(async (tx) => {
+    // Area and parent are checked under the lock epic and task writes share (nesting stays one level deep).
+    if (patch.areaId !== undefined || patch.parentEpicId !== undefined) {
+      await lockProjectTasks(tx, projectId)
+      await assertProjectArea(tx, projectId, patch.areaId)
+      await assertParent(tx, projectId, epicId, patch.parentEpicId)
+    }
+    const [updated] = await tx
+      .update(epic)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(epic.id, epicId), eq(epic.projectId, projectId)))
+      .returning()
+    return updated
+  })
   if (!row) epicNotFound()
   const [dto] = await toDtos(await projectKey(projectId), [row])
   return dto!

@@ -33,6 +33,8 @@
  *               description: { type: string, maxLength: 50000, description: Markdown }
  *               status: { type: string, enum: [open, closed] }
  *               targetDate: { type: string, format: date, nullable: true }
+ *               areaId: { type: string, nullable: true, description: "An area of this project; its tasks take it unless they choose their own" }
+ *               parentEpicId: { type: string, nullable: true, description: "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)" }
  *     responses:
  *       200: { description: "The updated epic" }
  *       400: { description: "Validation failed" }

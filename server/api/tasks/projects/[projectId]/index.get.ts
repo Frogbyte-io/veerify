@@ -53,10 +53,13 @@
  *         name: today
  *         schema: { type: string, format: date, description: "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing" }
  *       - in: query
+ *         name: area
+ *         schema: { type: string, description: "An area id of the project or none, on the task's area (its own, else its epic's)" }
+ *       - in: query
  *         name: readiness
  *         schema: { type: string, enum: [ready, blocked], description: "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)" }
  *     responses:
- *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
+ *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), areaId (its own), area (effective: id, name, color, inherited epic|parent|null), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
