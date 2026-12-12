@@ -162,7 +162,18 @@
               <div class="grid max-w-2xl gap-2.5" :data-testid="`task-meeting-card-${card.key}`">
                 <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span class="font-mono">{{ card.key }}</span>
-                  <Badge v-if="card.epic" variant="muted" class="max-w-[16rem] truncate">{{ card.epic.title }}</Badge>
+                  <!-- Stage 12J: the epic opens in a sheet over the meeting. -->
+                  <button
+                    v-if="card.epic"
+                    type="button"
+                    class="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    :title="`Open ${card.epic.key}`"
+                    :data-testid="`task-meeting-epic-${card.key}`"
+                    @click="epicKey = card.epic.key"
+                  >
+                    <TaskEpicIcon :size="12" />
+                    <span class="truncate">{{ card.epic.title }}</span>
+                  </button>
                   <Badge variant="outline">{{ statusLabel(card.status) }}</Badge>
                   <Badge v-if="card.priority !== 'none'" variant="outline">{{ priorityLabel(card.priority) }}</Badge>
                 </div>
@@ -478,6 +489,16 @@
       @close="sortOpen = false"
       @finish="onSortFinish"
     />
+    <TaskEpicPanel
+      :open="Boolean(epicKey)"
+      :epic-key="epicKey"
+      :project-id="epicKey ? projectId : ''"
+      :projects="[{ id: projectId, name: projectName }]"
+      @close="epicKey = ''"
+      @open-epic="(epic) => (epicKey = epic.key)"
+      @open-full="(epic) => openEpicPage(epic.key)"
+      @open-task="openTaskPage"
+    />
   </div>
 </template>
 
@@ -524,6 +545,8 @@ export default {
   emits: ['close', 'changed'],
   data() {
     return {
+      // Stage 12J: the epic open in a sheet over the meeting.
+      epicKey: '',
       loading: true,
       error: null,
       busy: false,
@@ -737,6 +760,15 @@ export default {
     this.mediaQuery?.removeEventListener('change', this.onWide)
   },
   methods: {
+    /** From the epic sheet: pages open in a new tab, so the meeting keeps running here. */
+    openEpicPage(key) {
+      const href = this.$router.resolve({ path: `/tasks/epics/${key}`, query: { project: this.projectId } }).href
+      window.open(href, '_blank', 'noopener')
+    },
+    openTaskPage(task) {
+      const href = this.$router.resolve({ path: `/tasks/${task.key}`, query: { project: this.projectId } }).href
+      window.open(href, '_blank', 'noopener')
+    },
     onWide(event) {
       this.wide = event.matches
     },

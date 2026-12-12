@@ -14,11 +14,16 @@
     <article
       v-for="comment in loading ? [] : comments"
       :key="comment.id"
-      class="space-y-2 rounded-lg border p-3"
+      :class="['space-y-2 rounded-lg border p-3', comment.kind === 'recap' ? 'border-l-4 border-l-chart-2' : '']"
       :data-testid="`task-comment-${comment.id}`"
+      :data-kind="comment.kind || 'comment'"
     >
       <header class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span class="font-medium text-foreground">{{ authorName(comment) }}</span>
+        <!-- Stage 12J: a meeting's recap on an epic. -->
+        <span v-if="comment.kind === 'recap'" class="inline-flex items-center gap-1 font-medium text-foreground">
+          <Icon name="lucide:users" class="h-3.5 w-3.5" />Meeting recap
+        </span>
+        <span v-else class="font-medium text-foreground">{{ authorName(comment) }}</span>
         <span>{{ formatDate(comment.createdAt) }}</span>
         <span v-if="isEdited(comment)">(edited)</span>
         <Badge v-if="comment.internal" variant="secondary" data-testid="task-comment-internal-badge">Internal</Badge>
@@ -29,7 +34,12 @@
           >From before it was personal</Badge
         >
         <span class="ml-auto flex gap-2">
-          <button v-if="isOwn(comment)" type="button" class="hover:text-foreground" @click="startEdit(comment)">
+          <button
+            v-if="isOwn(comment) && comment.kind !== 'recap'"
+            type="button"
+            class="hover:text-foreground"
+            @click="startEdit(comment)"
+          >
             Edit
           </button>
           <button
@@ -53,7 +63,7 @@
           testid="task-comment-edit-input"
         />
         <div class="flex items-center gap-3">
-          <label v-if="!personalOwnerId" class="flex items-center gap-2 text-xs">
+          <label v-if="!personalOwnerId && internalToggle" class="flex items-center gap-2 text-xs">
             <Switch v-model="editing.internal" />
             Internal
           </label>
@@ -92,7 +102,7 @@
           testid="task-comment-input"
         />
         <div class="flex items-center justify-between gap-3">
-          <span v-if="personalOwnerId" />
+          <span v-if="personalOwnerId || !internalToggle" />
           <label v-else class="flex items-center gap-2 text-xs text-muted-foreground">
             <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
             Internal (never leaves Veerify)
@@ -126,6 +136,8 @@ export default {
     githubOneWay: { type: Boolean, default: false },
     /** A selector to render the new-comment form into (pinned below the thread), or empty to keep it below. */
     composerTo: { type: String, default: '' },
+    /** Stage 12J: epics have no Internal switch (they never leave Veerify); comments are sent without it. */
+    internalToggle: { type: Boolean, default: true },
   },
   data() {
     return {
@@ -194,7 +206,7 @@ export default {
     async submit() {
       if (this.posting || !this.draft.trim()) return
       this.posting = true
-      const sent = { body: this.draft, internal: this.internal }
+      const sent = this.internalToggle ? { body: this.draft, internal: this.internal } : { body: this.draft }
       try {
         await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
         // The composer is locked while sending, so what it holds is what was sent.
@@ -223,7 +235,10 @@ export default {
       this.confirmInternal = false
       this.saving = true
       try {
-        await $fetch(`${this.api}/comments/${id}`, { method: 'PATCH', body: { body, internal } })
+        await $fetch(`${this.api}/comments/${id}`, {
+          method: 'PATCH',
+          body: this.internalToggle ? { body, internal } : { body },
+        })
         const current = this.editing
         if (current?.id === id && current.body === body && current.internal === internal) this.editing = null
         await this.load()

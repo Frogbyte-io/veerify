@@ -36,6 +36,16 @@
           <Icon v-if="epicRef" name="lucide:chevron-right" class="h-3.5 w-3.5 text-muted-foreground" />
           <b class="px-1" data-testid="task-map-title">{{ epicRef ? epicTitle : projectName }}</b>
           <span v-if="!epicRef" class="text-muted-foreground">· epics by area</span>
+          <!-- Stage 12J: the epic itself (description, progress, comments) in the pane. -->
+          <button
+            v-if="epicRef && epicData?.epic?.key"
+            type="button"
+            class="rounded px-1 py-0.5 text-xs text-primary hover:underline"
+            data-testid="task-map-open-epic"
+            @click="$emit('open-epic', { key: epicData.epic.key, projectId })"
+          >
+            Open epic
+          </button>
         </nav>
         <div
           class="ml-auto flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground"
@@ -278,7 +288,7 @@ export default {
     planEnabled: { type: Boolean, default: false },
     planOpen: { type: Boolean, default: false },
   },
-  emits: ['update:epic-ref', 'select-project', 'open', 'plan'],
+  emits: ['update:epic-ref', 'select-project', 'open', 'plan', 'open-epic'],
   data() {
     return {
       loading: false,

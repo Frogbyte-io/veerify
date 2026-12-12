@@ -12,7 +12,7 @@
       >
       <!-- Previous / next first, at a fixed width: they never move, whatever the task's key or title. -->
       <header class="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-        <div class="flex shrink-0 items-center gap-1">
+        <div v-if="!isEpic" class="flex shrink-0 items-center gap-1">
           <Button
             variant="outline"
             size="icon"
@@ -41,7 +41,7 @@
             position
           }}</span>
         </div>
-        <Separator orientation="vertical" class="h-5" />
+        <Separator v-if="!isEpic" orientation="vertical" class="h-5" />
         <span class="min-w-0 truncate font-mono text-xs text-muted-foreground" data-testid="task-modal-key">{{
           taskKey
         }}</span>
@@ -71,8 +71,20 @@
         </div>
       </header>
       <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">
+        <!-- Stage 12J: an epic key opens the whole epic. -->
+        <TaskEpicFullView
+          v-if="taskKey && isEpic"
+          :key="`epic:${taskProject}:${taskKey}`"
+          embedded
+          :epic-key="taskKey"
+          :project-id="taskProject"
+          :project-name="projectName"
+          :can-manage="canManage"
+          :reload-token="reloadToken"
+          @navigate="(location, options) => $emit('navigate', location, options)"
+        />
         <TaskFullView
-          v-if="taskKey"
+          v-else-if="taskKey"
           :key="`${taskProject}:${taskKey}`"
           embedded
           :task-key="taskKey"
@@ -86,6 +98,7 @@
 </template>
 
 <script>
+import { isEpicKey } from '~/lib/task-epic'
 import { isTypingTarget } from '~/lib/task-pane'
 
 /**
@@ -108,8 +121,17 @@ export default {
     hasNext: { type: Boolean, default: false },
     /** The task's own page. */
     pageLink: { type: [String, Object], default: null },
+    /** Stage 12J, for an epic: its project's name and whether the viewer administers it. */
+    projectName: { type: String, default: '' },
+    canManage: { type: Boolean, default: false },
+    reloadToken: { type: Number, default: 0 },
   },
   emits: ['close', 'step', 'navigate'],
+  computed: {
+    isEpic() {
+      return isEpicKey(this.taskKey)
+    },
+  },
   methods: {
     onKeydown(event) {
       if (event.metaKey || event.ctrlKey || event.altKey) return
