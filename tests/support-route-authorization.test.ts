@@ -321,6 +321,7 @@ const participantDelete = (await import('~/server/api/support/conversations/[id]
 const messageList = (await import('~/server/api/support/conversations/[id]/messages/index.get')).default
 const messageCreate = (await import('~/server/api/support/conversations/[id]/messages/index.post')).default
 const messageRetry = (await import('~/server/api/support/conversations/[id]/messages/[messageId]/retry.post')).default
+const messageUndo = (await import('~/server/api/support/conversations/[id]/messages/[messageId]/undo.post')).default
 const conversationTagList = (await import('~/server/api/support/conversations/[id]/tags/index.get')).default
 const conversationTagCreate = (await import('~/server/api/support/conversations/[id]/tags/index.post')).default
 const conversationTagDelete = (await import('~/server/api/support/conversations/[id]/tags/[tagId].delete')).default
@@ -894,6 +895,12 @@ const executableBoundaryCases: BoundaryCase[] = [
     }),
   },
   {
+    name: 'conversations/[id]/messages/[messageId]/undo.post',
+    ...boundary(messageUndo, 'requireConversationAccess', ['conversation-1', 'user-1'], {
+      params: { id: 'conversation-1', messageId: 'message-1' },
+    }),
+  },
+  {
     name: 'conversations/[id]/tags/index.get',
     ...boundary(conversationTagList, 'requireConversationAccess', ['conversation-1', 'user-1'], {
       params: { id: 'conversation-1' },
@@ -964,7 +971,7 @@ function collectSupportRouteFiles(directory: string, prefix = ''): string[] {
 
 describe('executable support route authorization inventory', () => {
   it('invokes every authenticated support route at its intended access boundary', async () => {
-    expect(executableBoundaryCases).toHaveLength(62)
+    expect(executableBoundaryCases).toHaveLength(63)
 
     for (const route of executableBoundaryCases) {
       state.body = route.body ?? {}

@@ -334,6 +334,67 @@ describe('OAuth connection Inbox tools (real Postgres)', () => {
     await expectError(tasksOnly, 'inbox_changes', {}, 'INSUFFICIENT_SCOPE')
   })
 
+  it('a reply held for Undo stays out of get_conversation and inbox_changes until it is released (#38)', async () => {
+    const { commitMessageWithAttachments } = await import('../../server/utils/support-attachment-finalization')
+    const { releaseHeldReply } = await import('../../server/utils/support-reply-hold')
+    const since = new Date(Date.now() - 3600_000).toISOString()
+    // A cursor at the end of the feed now.
+    let cursor = (await call(readOnly, 'inbox_changes', { since, limit: 100 })).body.nextCursor
+    for (let i = 0; i < 20; i++) {
+      const page = await call(readOnly, 'inbox_changes', { cursor, limit: 100 })
+      cursor = page.body.nextCursor
+      if (!page.body.hasMore) break
+    }
+    const [existing] = await db.select().from(support.conversation).where(eq(support.conversation.id, ids.open))
+    const messageId = `mcp_held_${randomUUID()}`
+    await commitMessageWithAttachments({
+      reservation: [],
+      conversationId: ids.open,
+      userId: f.ownerId,
+      existingConversation: existing!,
+      outgoing: {
+        channelMessageId: `${messageId}@example.com`,
+        inReplyTo: null,
+        referencesForStorage: null,
+        deliveryPayload: { to: 'customer@example.org', subject: 'Re: Refund?' },
+      },
+      holdForUndo: { ms: 20_000, resolve: false, automation: false },
+      message: {
+        id: messageId,
+        kind: 'outgoing',
+        body: 'Held reply text',
+        bodyHtml: null,
+        isPrivate: false,
+        channelMessageId: `${messageId}@example.com`,
+        inReplyTo: null,
+        channelHeaders: null,
+        deliveryStatus: 'pending',
+      },
+    })
+    const texts = (body: { messages: Array<{ untrustedContent?: string }> }) =>
+      body.messages.map((m) => m.untrustedContent ?? '')
+    expect(texts((await call(readOnly, 'get_conversation', { id: ids.open })).body)).not.toContain('Held reply text')
+    const whileHeld = await call(readOnly, 'inbox_changes', { cursor })
+    expect(whileHeld.body.changes).toEqual([])
+    cursor = whileHeld.body.nextCursor
+
+    const [delivery] = await db
+      .select()
+      .from(support.supportOutboundDelivery)
+      .where(eq(support.supportOutboundDelivery.messageId, messageId))
+    await db
+      .update(support.supportOutboundDelivery)
+      .set({ nextAttemptAt: new Date(Date.now() - 1000) })
+      .where(eq(support.supportOutboundDelivery.id, delivery!.id))
+    expect(await releaseHeldReply(delivery!.id)).toBe(true)
+    // The cursor moved on while the reply was held; the reply still arrives, at its release.
+    const afterRelease = await call(readOnly, 'inbox_changes', { cursor })
+    expect(afterRelease.body.changes).toEqual([
+      expect.objectContaining({ type: 'reply', untrustedExcerpt: 'Held reply text', conversationId: ids.open }),
+    ])
+    expect(texts((await call(readOnly, 'get_conversation', { id: ids.open })).body)).toContain('Held reply text')
+  })
+
   it('task_changes lists activity and comments of granted spaces only', async () => {
     const since = new Date(Date.now() - 60_000).toISOString()
     const { createTask } = await import('../../server/services/tasks/tasks')

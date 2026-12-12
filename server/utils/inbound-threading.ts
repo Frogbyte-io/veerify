@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { conversation, conversationMessage } from '~/server/database/schema/support'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 
 /**
  * Threading resolution for inbound mail — deciding whether a message continues
@@ -193,7 +194,9 @@ export async function resolveThread(
             inArray(conversationMessage.channelMessageId, referenced),
             inArray(conversationMessage.providerChannelMessageId, referenced)
           ),
-          eq(conversation.inboxId, inbox.id)
+          eq(conversation.inboxId, inbox.id),
+          // A reply held for Undo (#38) was never sent: nothing can genuinely reference it.
+          notHeldForUndo()
         )
       )
       .orderBy(desc(conversationMessage.createdAt))

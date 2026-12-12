@@ -102,6 +102,7 @@ export default defineNuxtConfig({
       '* * * * *': [
         'support:outbound-delivery',
         'support:snooze-wake',
+        'support:reply-follow-ups',
         'marketing:audit-advance',
         'marketing:visibility-advance',
         'imports:advance',

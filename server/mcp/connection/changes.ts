@@ -21,6 +21,7 @@ import {
 } from './context'
 import { conversationUrl } from './inbox-tools'
 import type { ConnectionTool } from './tools'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 
 /**
  * Activity kinds whose stored data only names things of the task itself (statuses, dates, people's names, its own
@@ -205,6 +206,8 @@ const inboxChanges = defineTool({
           isNull(conversation.deletedAt),
           isNull(conversation.spamAt),
           inArray(conversationMessage.kind, ['incoming', 'outgoing', 'note']),
+          // A reply held for Undo (#38) joins the feed when it is released, which moves its `ingested_at` to then.
+          notHeldForUndo(),
           after(conversationMessage.ingestedAt, conversationMessage.id, start, settled),
           // Only those backfilled rows (`ingested_backfill`) are filtered by message time; a message stored since stays
           // in the feed whatever its own (possibly old) date says.

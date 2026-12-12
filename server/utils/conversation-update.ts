@@ -37,6 +37,9 @@ export type ConversationBehaviour = 'mail' | 'helpdesk'
 
 export type ConversationUpdatePatch = ConversationPatch & FolderPatch
 
+/** Where SLA reads run: the pool, or the caller's transaction (which must never wait for a second connection). */
+type Reader = Pick<typeof db, 'select'>
+
 const NO_SLA = { slaPolicyId: null, firstResponseDueAt: null, nextResponseDueAt: null, resolutionDueAt: null }
 
 interface NextConversationState {
@@ -51,27 +54,31 @@ async function resolveSlaColumns(
   existing: ConversationRow,
   next: NextConversationState,
   now: Date,
-  includeNextResponse?: boolean
+  includeNextResponse?: boolean,
+  reader: Reader = db
 ) {
-  const [contactRow] = await db
+  const [contactRow] = await reader
     .select({ companyId: contact.companyId })
     .from(contact)
     .where(eq(contact.id, existing.contactId))
     .limit(1)
-  const tags = await db
+  const tags = await reader
     .select({ tagId: conversationTag.tagId })
     .from(conversationTag)
     .where(eq(conversationTag.conversationId, existing.id))
-  const sla = await resolveSlaAssignment({
-    projectId: existing.projectId,
-    inboxId: existing.inboxId,
-    priority: next.priority,
-    companyId: contactRow?.companyId,
-    tagIds: tags.map((tag) => tag.tagId),
-    start: now,
-    includeNextResponse,
-    conversation: { behaviour: next.behaviour, spamAt: next.spamAt, deletedAt: next.deletedAt },
-  })
+  const sla = await resolveSlaAssignment(
+    {
+      projectId: existing.projectId,
+      inboxId: existing.inboxId,
+      priority: next.priority,
+      companyId: contactRow?.companyId,
+      tagIds: tags.map((tag) => tag.tagId),
+      start: now,
+      includeNextResponse,
+      conversation: { behaviour: next.behaviour, spamAt: next.spamAt, deletedAt: next.deletedAt },
+    },
+    reader
+  )
   return sla ?? NO_SLA
 }
 
@@ -85,10 +92,17 @@ async function behaviourSwitchColumns(
   existing: ConversationRow,
   to: ConversationBehaviour,
   next: Omit<NextConversationState, 'behaviour'> & { status: string },
-  now: Date
+  now: Date,
+  reader: Reader = db
 ) {
   if (to === 'mail') return { ...NO_SLA, slaPausedAt: null }
-  const columns = await resolveSlaColumns(existing, { ...next, behaviour: to }, now, Boolean(existing.firstResponseAt))
+  const columns = await resolveSlaColumns(
+    existing,
+    { ...next, behaviour: to },
+    now,
+    Boolean(existing.firstResponseAt),
+    reader
+  )
   // A pending conversation has its SLA clock paused until the customer replies.
   return next.status === 'pending' && !existing.slaPausedAt ? { ...columns, slaPausedAt: now } : columns
 }
@@ -100,13 +114,14 @@ export interface BehaviourSwitchPlan {
 
 /**
  * What switching the conversation's type changes, or null when it already has
- * that type. Computed before a transaction; apply it with
- * `applyBehaviourSwitch` inside one.
+ * that type. Computed before a transaction (or inside one, passing it as
+ * `reader`); apply it with `applyBehaviourSwitch` inside one.
  */
 export async function planBehaviourSwitch(
   existing: ConversationRow,
   to: ConversationBehaviour,
-  now: Date
+  now: Date,
+  reader: Reader = db
 ): Promise<BehaviourSwitchPlan | null> {
   const { changes, updates } = diffConversationPatch(existing, { behaviour: to }, now)
   if (changes.length === 0) return null
@@ -114,7 +129,8 @@ export async function planBehaviourSwitch(
     existing,
     to,
     { priority: existing.priority, status: existing.status, spamAt: existing.spamAt, deletedAt: existing.deletedAt },
-    now
+    now,
+    reader
   )
   return { updates: { ...updates, ...columns }, changes }
 }
@@ -159,6 +175,11 @@ export async function updateConversation(input: {
   existing: ConversationRow
   patch: ConversationUpdatePatch
   actor: { id: string; name?: string | null }
+  /**
+   * Checked with the conversation row locked, in the update's transaction: false changes nothing (a deferred change
+   * whose intent went stale, e.g. a held reply's "send and resolve", #38).
+   */
+  guard?: (locked: ConversationRow, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<boolean>
 }): Promise<{ conversation: ConversationRow; changed: boolean }> {
   const { existing, patch, actor } = input
   const conversationId = existing.id
@@ -220,6 +241,7 @@ export async function updateConversation(input: {
         data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
       })
     }
+    if (input.guard && !(await input.guard(locked, tx))) return { row: locked, changes: [], changed: false }
     if ('snoozedUntil' in patch && !('status' in patch) && locked.status !== 'snoozed') {
       throw snoozeEndedError()
     }
