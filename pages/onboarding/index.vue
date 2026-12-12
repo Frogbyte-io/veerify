@@ -221,10 +221,22 @@
         <div v-if="createProjectError" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {{ createProjectError }}
         </div>
-        <Button type="submit" class="w-full" data-testid="onboarding-create-project" :disabled="isCreatingProject">
-          <Icon v-if="isCreatingProject" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-          {{ projectTools.length ? 'Create project' : 'Create project without tools' }}
-        </Button>
+        <div class="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="onboarding-tools-back"
+            :disabled="isCreatingProject"
+            @click="backToProjectName"
+          >
+            <Icon name="lucide:arrow-left" class="h-4 w-4" />
+            Back
+          </Button>
+          <Button type="submit" class="flex-1" data-testid="onboarding-create-project" :disabled="isCreatingProject">
+            <Icon v-if="isCreatingProject" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ projectTools.length ? 'Create project' : 'Create project without tools' }}
+          </Button>
+        </div>
       </form>
 
       <!-- Step 3: Invite Members -->
@@ -594,6 +606,12 @@ export default {
       } finally {
         this.isCreatingOrg = false
       }
+    },
+
+    // The workspace exists by now, so going back only edits the project name (the first step's project-only form).
+    backToProjectName() {
+      this.projectOnly = true
+      this.currentStep = 0
     },
 
     async createFirstProject() {

@@ -45,7 +45,7 @@ import { db } from '~/server/database/drizzle'
 import { feedback, feedbackSubscription } from '~/server/database/schema/feedback'
 import { sendFeedbackSubscriptionConfirmationEmail } from '~/lib/email'
 import { createLogger } from '~/server/utils/logger'
-import { requirePublicFeedback } from '~/server/utils/feedback-access'
+import { requirePublicFeedback, requireFeedbackOn } from '~/server/utils/feedback-access'
 
 const logger = createLogger('feedback')
 
@@ -81,7 +81,7 @@ export default defineEventHandler(async (event) => {
   // Check access: team members can subscribe to private projects, otherwise must be public
   if (session?.user) {
     try {
-      await requireProjectAccess(fb.projectId, session.user.id)
+      requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id))
     } catch {
       await requirePublicFeedback(fb)
     }

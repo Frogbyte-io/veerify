@@ -31,6 +31,8 @@ export interface VeerifyModule {
   default: boolean
   /** Shown on the project's public site, so its visibility matters once the tool is on */
   publicSite?: boolean
+  /** Tools this one builds on: the picker suggests them, and the Tools tab says when they are off */
+  requires?: readonly ModuleKey[]
   /**
    * The tool's settings page, when it has one. Every tool with settings has exactly one, at
    * `<tool route>/settings` with `SettingsTabs`; Project settings → Tools links to it.
@@ -55,6 +57,8 @@ export const MODULES: readonly VeerifyModule[] = [
   {
     key: 'roadmapEnabled',
     publicSite: true,
+    // Roadmap cards are feedback items: only Feedback adds them and sets their status
+    requires: ['feedbackEnabled'],
     label: 'Roadmap',
     icon: 'lucide:map',
     description: 'Share planned work as a kanban-style roadmap, filterable by product',
@@ -158,4 +162,52 @@ export function moduleSettingsUrl(key: ModuleKey): string | null {
 /** Whether a single tool is on for a project's settings. */
 export function isModuleEnabled(settings: Record<string, unknown> | null | undefined, key: ModuleKey): boolean {
   return resolveProjectModules(settings)[key]
+}
+
+/**
+ * How a project's public site reads in lists: 'Public' or 'Private' once a tool has public pages, otherwise
+ * 'No public site' (the public/private flag means nothing yet). Without `modules` it falls back to the flag.
+ */
+export function publicSiteLabel(project: {
+  isPublic?: boolean | null
+  modules?: Partial<Record<ModuleKey, boolean>> | null
+}): 'Public' | 'Private' | 'No public site' {
+  if (project.modules && !hasPublicSiteTool(project.modules)) return 'No public site'
+  return project.isPublic ? 'Public' : 'Private'
+}
+
+/** Starting points for the tool picker; picking one replaces the picks, which can still be changed. */
+export const TOOL_PRESETS: readonly { id: string; label: string; description: string; tools: readonly ModuleKey[] }[] =
+  [
+    {
+      id: 'public-product',
+      label: 'Public product',
+      description: 'Collect feedback and share what is planned and shipped',
+      tools: ['feedbackEnabled', 'roadmapEnabled', 'changelogEnabled'],
+    },
+    {
+      id: 'support-desk',
+      label: 'Support desk',
+      description: 'Answer customer email and watch your services',
+      tools: ['supportEnabled', 'statusEnabled'],
+    },
+    {
+      id: 'internal-team',
+      label: 'Internal team',
+      description: "Plan and track your team's work",
+      tools: ['tasksEnabled'],
+    },
+  ]
+
+/** Tools a set of picks needs but does not have, each with the picked tool that needs it. */
+export function missingRequiredTools(picked: readonly ModuleKey[]): { tool: ModuleKey; neededBy: ModuleKey }[] {
+  const have = new Set(picked)
+  const missing: { tool: ModuleKey; neededBy: ModuleKey }[] = []
+  for (const module of MODULES) {
+    if (!have.has(module.key)) continue
+    for (const tool of module.requires ?? []) {
+      if (!have.has(tool) && !missing.some((m) => m.tool === tool)) missing.push({ tool, neededBy: module.key })
+    }
+  }
+  return missing
 }

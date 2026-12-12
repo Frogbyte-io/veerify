@@ -40,6 +40,7 @@ import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { requireFeedbackOn } from '~/server/utils/feedback-access'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
@@ -52,7 +53,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
     })
   }
-  await requireProjectAccess(post.projectId, session.user.id)
+  requireFeedbackOn(await requireProjectAccess(post.projectId, session.user.id))
   // The settings are read and checked under the repository lock; changed meanwhile, the filing runs again.
   const filed = await withRepositoryLockRetry(() =>
     db.transaction(async (tx) => {

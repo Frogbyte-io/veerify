@@ -17,6 +17,7 @@ import { project, projectMember } from '~/server/database/schema/feedback'
 import { requireProjectAccess, requireProjectRole, resolveProjectRole } from './project-access'
 import { createErrorResponse, ErrorCode } from './response'
 import { CATCH_ALL_LOCAL_PART, catchAllAddressFor, splitMailAddress } from '~/lib/mail-address'
+import { isModuleEnabled } from '~/lib/modules'
 
 export type SupportInboxRole = 'agent' | 'supervisor' | 'admin'
 
@@ -179,6 +180,14 @@ export async function requireInboxAccess(inboxId: string, userId: string, execut
     .limit(1)
 
   const [proj] = await executor.select().from(project).where(eq(project.id, inbox.projectId)).limit(1)
+  // Nothing in an inbox is reachable while the project's Inbox tool is off (its data is kept)
+  if (proj && !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'supportEnabled')) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Forbidden',
+      data: createErrorResponse('INBOX_DISABLED', 'The Inbox tool is off for this project'),
+    })
+  }
   const projectRole = proj ? await resolveProjectRole(proj, userId, executor) : null
 
   if (projectRole === 'admin') {
