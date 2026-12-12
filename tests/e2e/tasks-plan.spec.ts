@@ -67,6 +67,7 @@ async function propose(request: APIRequestContext) {
       },
       { kind: 'add_dependency', task: tasks.order!.key, needs: tasks.layout!.key, reason: 'Parts follow the layout' },
       { kind: 'risk', task: tasks.order!.key, text: 'Nobody owns it', reason: 'Long lead time' },
+      { kind: 'missing_tasks', epic: board.key, titles: ['Write the test plan'], reason: 'No test task yet' },
     ],
   })
   return proposal as { id: string; changes: { id: string; kind: string }[] }
@@ -154,6 +155,14 @@ test('the project ⋯ menu opens Plan with AI on the map, and Show opens the epi
   await panel.getByTestId(`task-plan-show-${second.id}`).click()
   await expect(page).toHaveURL(new RegExp(`mapEpic=${board.key}`))
   await expect(page.getByTestId('task-map').getByTestId('task-map-edge-proposed')).toHaveCount(1)
+  await expect(page.getByTestId('task-map-proposed-legend')).toBeVisible()
+
+  // A missing task opens New task in that epic with its title.
+  const missing = proposal.changes.find((change) => change.kind === 'missing_tasks')!
+  await panel.getByTestId(`task-plan-missing-${missing.id}`).click()
+  await expect(page.getByTestId('task-create-title')).toHaveValue('Write the test plan')
+  await expect(page.getByTestId('task-create-epic')).toHaveValue(board.id)
+  await page.keyboard.press('Escape')
   await panel.getByTestId('task-plan-dismiss').click()
 })
 
@@ -172,6 +181,11 @@ test.describe('on a phone', () => {
     await sheet.getByTestId(`task-plan-show-${second.id}`).click()
     await expect(sheet).toHaveCount(0)
     await expect(page).toHaveURL(new RegExp(`mapEpic=${board.key}`))
-    await expect(page.getByTestId('task-map').getByTestId(`task-map-node-${tasks.layout!.key}`)).toBeVisible()
+    const map = page.getByTestId('task-map')
+    await expect(map.getByTestId(`task-map-node-${tasks.layout!.key}`)).toBeVisible()
+    // The suggestion stays drawn on the map; Plan with AI opens the list again.
+    await expect(map.getByTestId('task-map-edge-proposed')).toHaveCount(1)
+    await map.getByTestId('task-map-plan').click()
+    await expect(page.getByTestId('task-plan-sheet').getByTestId(`task-plan-change-${second.id}`)).toBeVisible()
   })
 })

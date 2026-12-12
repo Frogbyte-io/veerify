@@ -8,7 +8,7 @@
           variant="ghost"
           size="sm"
           class="h-7 px-2"
-          :disabled="generating || applying"
+          :disabled="generating || busy"
           data-testid="task-plan-ask"
           @click="generate()"
         >
@@ -73,6 +73,7 @@
             class="ml-auto h-6 rounded border bg-background px-1 text-xs text-foreground"
             aria-label="Suggestion list"
             data-testid="task-plan-switch"
+            :disabled="busy"
             :value="current.id"
             @change="selectedId = $event.target.value"
           >
@@ -109,7 +110,7 @@
               v-if="actionable(change)"
               class="mt-0.5"
               :model-value="isTicked(change)"
-              :disabled="change.stale || applying"
+              :disabled="change.stale || busy"
               :aria-label="`Apply: ${plainText(change)}`"
               :data-testid="`task-plan-tick-${change.id}`"
               @update:model-value="toggle(change)"
@@ -176,6 +177,7 @@
                 type="button"
                 class="rounded p-0.5 text-muted-foreground hover:text-foreground"
                 aria-label="Dismiss"
+                :disabled="busy"
                 :data-testid="`task-plan-dismiss-${change.id}`"
                 @click="dismiss([change.id])"
               >
@@ -204,10 +206,10 @@
     >
       <span class="text-xs text-muted-foreground" data-testid="task-plan-count">{{ tickedIds.length }} selected</span>
       <span class="flex gap-1.5">
-        <Button variant="outline" size="sm" :disabled="applying" data-testid="task-plan-dismiss" @click="dismiss()">
+        <Button variant="outline" size="sm" :disabled="busy" data-testid="task-plan-dismiss" @click="dismiss()">
           Dismiss
         </Button>
-        <Button size="sm" :disabled="!tickedIds.length || applying" data-testid="task-plan-apply" @click="apply">
+        <Button size="sm" :disabled="!tickedIds.length || busy" data-testid="task-plan-apply" @click="apply">
           {{ applying ? 'Applying…' : `Apply ${tickedIds.length}` }}
         </Button>
       </span>
@@ -237,8 +239,10 @@ export default {
   props: {
     projectId: { type: String, required: true },
     projectName: { type: String, default: 'Project' },
+    /** Opened by a click on Plan with AI: with nothing open, ask the AI once (never on a reload or a resize). */
+    autoAsk: { type: Boolean, default: false },
   },
-  emits: ['close', 'edges', 'show', 'open-task', 'new-task', 'applied'],
+  emits: ['close', 'edges', 'show', 'open-task', 'new-task', 'applied', 'asked'],
   data() {
     return {
       proposals: [],
@@ -248,6 +252,9 @@ export default {
       loading: true,
       generating: false,
       applying: false,
+      dismissing: false,
+      // The AI request in flight: aborted when the panel closes or the project changes (the server then stops too).
+      generation: null,
       error: '',
       noKey: false,
       info: '',
@@ -258,6 +265,10 @@ export default {
   computed: {
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/plan-proposals`
+    },
+    /** Apply or Dismiss in flight: one write at a time, so an older answer never replaces a newer one. */
+    busy() {
+      return this.applying || this.dismissing
     },
     current() {
       return this.proposals.find((proposal) => proposal.id === this.selectedId) || this.proposals[0] || null
@@ -282,6 +293,8 @@ export default {
     },
     projectId() {
       this.proposals = []
+      this.selectedId = ''
+      this.info = ''
       this.load()
     },
   },
@@ -290,7 +303,7 @@ export default {
   },
   beforeUnmount() {
     this.request++
-    this.$emit('edges', [])
+    this.generation?.abort()
   },
   methods: {
     age(iso) {
@@ -327,7 +340,8 @@ export default {
       return `move to ${change.parent?.title || 'no epic'}`
     },
     openTask(task) {
-      if (task) this.$emit('open-task', task)
+      // Every task a proposal names is in this project.
+      if (task) this.$emit('open-task', { ...task, projectId: this.projectId })
     },
     show(change) {
       this.$emit('show', planChangeEpicKey(change) || '')
@@ -342,6 +356,9 @@ export default {
     },
     async load() {
       const request = ++this.request
+      // The newest request owns both flags: an older one in flight is dropped.
+      this.generation?.abort()
+      this.generating = false
       this.lastAction = 'load'
       this.loading = true
       this.error = ''
@@ -350,8 +367,11 @@ export default {
         if (request !== this.request) return
         this.proposals = response?.data || []
         this.loading = false
-        // Nothing to review yet: the button said Plan with AI, so ask.
-        if (!this.proposals.length) await this.generate()
+        // Nothing to review yet and Plan with AI was just clicked: ask, once.
+        if (!this.proposals.length && this.autoAsk) {
+          this.$emit('asked')
+          await this.generate()
+        }
       } catch (err) {
         if (request === this.request) this.fail(err, 'Could not load the suggestions')
       } finally {
@@ -360,12 +380,16 @@ export default {
     },
     async generate() {
       const request = ++this.request
+      this.generation?.abort()
+      const controller = new AbortController()
+      this.generation = controller
+      this.loading = false
       this.lastAction = 'generate'
       this.generating = true
       this.error = ''
       this.info = ''
       try {
-        const response = await $fetch(`${this.api}/generate`, { method: 'POST' })
+        const response = await $fetch(`${this.api}/generate`, { method: 'POST', signal: controller.signal })
         if (request !== this.request) return
         const { proposal, tasksRead } = response?.data || {}
         if (proposal) {
@@ -379,6 +403,7 @@ export default {
         if (request === this.request) this.fail(err, 'Could not get suggestions')
       } finally {
         if (request === this.request) this.generating = false
+        if (this.generation === controller) this.generation = null
       }
     },
     replace(proposal) {
@@ -392,7 +417,7 @@ export default {
     async apply() {
       const proposal = this.current
       const ids = this.tickedIds
-      if (!proposal || !ids.length) return
+      if (!proposal || !ids.length || this.busy) return
       this.applying = true
       try {
         const response = await $fetch(`${this.api}/${encodeURIComponent(proposal.id)}/apply`, {
@@ -417,7 +442,8 @@ export default {
     },
     async dismiss(changeIds) {
       const proposal = this.current
-      if (!proposal) return
+      if (!proposal || this.busy) return
+      this.dismissing = true
       try {
         const response = await $fetch(`${this.api}/${encodeURIComponent(proposal.id)}/dismiss`, {
           method: 'POST',
@@ -426,6 +452,8 @@ export default {
         this.replace(response.data)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not dismiss'))
+      } finally {
+        this.dismissing = false
       }
     },
   },

@@ -366,7 +366,7 @@
             :epic-ref="mapEpicRef"
             :refresh-token="mapRefresh"
             :can-manage="Boolean(settingsLink)"
-            :proposed-edges="planOpen ? planEdges : []"
+            :proposed-edges="planOpen || planPeek ? planEdges : noEdges"
             :plan-enabled="planAvailable"
             :plan-open="planOpen"
             @update:epic-ref="setMapEpic"
@@ -377,12 +377,14 @@
           <!-- Stage 12I: Plan suggestions docked next to the map from 1024px (a sheet below). -->
           <aside
             v-if="planOpen && paneMedia"
-            class="sticky top-0 h-[calc(100dvh-7rem)] w-[min(400px,40%)] shrink-0 overflow-hidden rounded-lg border bg-card"
+            class="sticky top-0 h-[calc(100dvh-13.5rem)] min-h-[420px] w-[clamp(300px,36%,400px)] shrink-0 overflow-hidden rounded-lg border bg-card"
             data-testid="task-plan-docked"
           >
             <TaskPlanPanel
               :project-id="singleProjectId"
               :project-name="planProjectName"
+              :auto-ask="planAsk"
+              @asked="planAsk = false"
               @close="closePlan"
               @edges="planEdges = $event"
               @show="setMapEpic"
@@ -700,6 +702,8 @@
           v-if="planOpen && paneMedia === false"
           :project-id="singleProjectId"
           :project-name="planProjectName"
+          :auto-ask="planAsk"
+          @asked="planAsk = false"
           @close="closePlan"
           @edges="planEdges = $event"
           @show="onPlanShowFromSheet"
@@ -721,6 +725,7 @@
       :defaults-loading="createDefaultsLoading"
       :lists-project-id="''"
       :initial-description="createText"
+      :initial-title="createTitle"
       @created="onCreated"
     />
     <TaskWaitingDialog
@@ -782,6 +787,8 @@ import {
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
+/** One empty list of proposed links, so the Map's layout is not recomputed on every render. */
+const NO_EDGES = Object.freeze([])
 const COUNTS_DEBOUNCE_MS = 800
 
 /**
@@ -839,8 +846,14 @@ export default {
       mapRefresh: 0,
       // Stage 12I: the ticked proposed links of the Plan suggestions panel, drawn on the epic map.
       planEdges: [],
-      // New task from a "missing tasks" suggestion starts in that epic.
+      // New task from a "missing tasks" suggestion starts in that epic, with that title.
       createEpicId: '',
+      createTitle: '',
+      // Plan with AI was just opened by a click: the panel asks the AI at once when nothing is open (never on a
+      // reload, Back or a resize, which would spend the workspace's budget unasked).
+      planAsk: false,
+      // Phones: Show closed the sheet onto the map; the ticked suggestions stay drawn until it is closed for good.
+      planPeek: false,
       searchOpen: Boolean(this.$route.query.q),
       searchText: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       // The `q` last read from or written to the URL: a different one there came from navigation, not typing.
@@ -903,7 +916,8 @@ export default {
      */
     paneCanDock() {
       if (this.paneMedia === null) return null
-      if (!this.paneMedia || this.state.layout === 'timeline') return false
+      // The timeline needs its width; Plan suggestions (12I) take the pane's place next to the map.
+      if (!this.paneMedia || this.state.layout === 'timeline' || this.planOpen) return false
       return paneFits(this.paneRoom)
     },
     /** The pane is docked next to the list (true), the task opens in a sheet (false), or not measured yet (null). */
@@ -941,6 +955,9 @@ export default {
     },
     workspaceProject() {
       return this.projects.find((project) => project.isWorkspace) || null
+    },
+    noEdges() {
+      return NO_EDGES
     },
     /** Plan with AI (Stage 12I) works on one real project (not No project). */
     planAvailable() {
@@ -1236,6 +1253,11 @@ export default {
     },
   },
   watch: {
+    // Another project: suggestions drawn for the last one go.
+    singleProjectId() {
+      this.planEdges = []
+      this.planPeek = false
+    },
     paneDocked(now, before) {
       // The pane went away (the timeline, a narrower window): its task does not jump into a sheet over the list.
       if (before === true && now === false && this.openTaskKey && !this.modalOpen) this.closeTaskPanel()
@@ -1246,6 +1268,7 @@ export default {
         this.createOverride = ''
         this.createText = ''
         this.createEpicId = ''
+        this.createTitle = ''
       }
       // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
       // open it again.
@@ -1719,16 +1742,23 @@ export default {
       const next = { ...this.state, layout: 'map' }
       const query = { ...this.viewQueryFor(next), plan: '1' }
       this.state = next
+      this.planAsk = true
+      this.planPeek = false
       this.$router.push({ query })
     },
     closePlan() {
       const query = { ...this.$route.query }
       delete query.plan
       this.planEdges = []
+      this.planPeek = false
       this.$router.replace({ query })
     },
-    /** On phones the sheet covers the map: Show closes it so the map is seen (the suggestions stay open). */
+    /**
+     * On phones the sheet covers the map: Show closes it onto the epic's map and keeps the ticked suggestions drawn
+     * there (Plan with AI in the map bar opens the list again).
+     */
     onPlanShowFromSheet(epicKey) {
+      this.planPeek = true
       const query = { ...this.$route.query }
       delete query.plan
       if (epicKey) query.mapEpic = epicKey
@@ -1737,7 +1767,8 @@ export default {
     },
     openPlanNewTask({ epicId, title }) {
       this.createEpicId = epicId || ''
-      this.openCreate(this.singleProjectId, title)
+      this.createTitle = title || ''
+      this.openCreate(this.singleProjectId)
     },
 
     async loadEpics() {

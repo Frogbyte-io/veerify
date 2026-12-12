@@ -56,7 +56,7 @@
             <span class="max-sm:hidden">Click an epic to see its tasks</span>
           </template>
           <span
-            v-if="proposedEdges.length"
+            v-if="drawnProposedEdges.length"
             class="inline-flex items-center gap-1.5"
             data-testid="task-map-proposed-legend"
           >
@@ -154,7 +154,7 @@
           v-if="epicLayout.nodes.length"
           :layout="epicLayout"
           :edges="epicEdges"
-          :proposed-edges="proposedEdges"
+          :proposed-edges="drawnProposedEdges"
           :node-class-of="taskNodeClass"
           :linkable="!linking"
           @open="(node) => $emit('open', node.item)"
@@ -285,13 +285,25 @@ export default {
     },
     epicEdges() {
       const byId = new Map(this.epicLayout.nodes.map((node) => [node.id, node.item]))
-      const real = new Set((this.epicData?.edges || []).map((edge) => `${edge.from}>${edge.to}`))
-      return this.epicLayout.edges
-        .filter((edge) => real.has(`${edge.from}>${edge.to}`))
+      // The real links only, once each (the layout's edges also hold the proposed ones, drawn separately).
+      const ids = new Set(this.epicLayout.nodes.map((node) => node.id))
+      return (this.epicData?.edges || [])
+        .filter((edge) => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to)
         .map((edge) => ({
           ...edge,
           kind: byId.get(edge.from)?.status === 'done' ? 'done' : 'open',
         }))
+    },
+    realEdgeKeys() {
+      return new Set((this.epicData?.edges || []).map((edge) => `${edge.from}>${edge.to}`))
+    },
+    /** Proposed links this map draws: on an epic map, between two of its tasks, not already a link. */
+    drawnProposedEdges() {
+      if (!this.epicRef || !this.proposedEdges.length) return []
+      const ids = new Set(this.epicLayout.nodes.map((node) => node.id))
+      return this.proposedEdges.filter(
+        (edge) => ids.has(edge.from) && ids.has(edge.to) && !this.realEdgeKeys.has(`${edge.from}>${edge.to}`)
+      )
     },
     trayText() {
       const n = this.epicLayout.tray.length

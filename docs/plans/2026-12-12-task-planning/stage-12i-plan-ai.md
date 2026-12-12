@@ -214,8 +214,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    project at most.
 5. **Generation limits:** 25 s deadline, 5 runs per 10 minutes per user, at most 25 suggestions per run, 400 tasks
    read (open first, then done in the last 14 days), descriptions cut to 160 characters.
-6. **Opening the panel with no open proposal asks the AI at once** (it is what the button says); with open ones it shows
-   them, and "Ask AI again" is a button.
+6. **Opening the panel by a click with no open proposal asks the AI at once** (it is what the button says); with open
+   ones it shows them, and "Ask AI" is a button. A reload, Back or a resize with `?plan=1` never asks by itself (it
+   would spend the workspace's budget and the 5-per-10-minutes limit unasked). Closing the panel aborts a run.
 7. **Informational kinds are not ticked or applied**: they carry an action and are dismissed one by one or with the
    proposal.
 8. **Apply writes first, then records** the outcomes under the proposal's row lock (no transaction stays open around
@@ -224,3 +225,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    applied. A crash between the two leaves the change open; applying it again changes nothing and records it.
 9. **Plan with AI checks the open-proposal cap before asking the provider**, so a full project never pays for an
    answer it cannot store.
+10. **The panel takes the docked task pane's place** next to the Map from 1024 px while it is open (tasks clicked there
+    open in the sheet), so the map keeps its room.
+11. **Phones: Show closes the sheet onto the epic map and keeps the ticked suggestions drawn**; Plan with AI in the map
+    bar opens the list again, and closing it clears them.
+12. **A missing task opens New task in that epic with the suggested title** (`initialTitle` on the dialog); the library
+    takes over with 12F.
