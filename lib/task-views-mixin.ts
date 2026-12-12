@@ -103,8 +103,8 @@ const taskViewsMixin = {
       // link (`legacyTasksLocation`); plain `/tasks` is My tasks.
       const query: Record<string, string> = { view: viewKey }
       for (const key of changedViewKeys(state, this.viewBase)) query[key] = state[key] ?? ''
-      // Keep the open task, the search and the Map's epic (Stage 12G), which are not part of a view.
-      for (const key of ['task', 'taskProject', 'q', 'mapEpic']) {
+      // Keep the open task, the search, the Map's epic (Stage 12G) and its Plan panel (12I): not part of a view.
+      for (const key of ['task', 'taskProject', 'q', 'mapEpic', 'plan']) {
         const value = this.$route.query?.[key]
         if (typeof value === 'string' && value) query[key] = value
       }

@@ -140,7 +140,7 @@ title` — the format `get_project_plan` returns and the generator sends.
 All through `requireTasksAccess` (session or personal key). Proposing is limited to 30 per minute per user. OpenAPI on
 every route (`yarn openapi:generate`). Changes publish `tasks.changed`. Storing, applying or dismissing a proposal
 publishes `plan.changed` on the project channel, and open panels read their proposals again (#289). A new proposal
-notifies the project's admins (one per unread burst, decision 10) (`task_plan_proposed`, Settings → Notifications → "Plan
+notifies the project's admins (one per unread burst, decision 13) (`task_plan_proposed`, Settings → Notifications → "Plan
 suggestions", key `taskPlanSuggestions`, push offered), linking to `/tasks?view=all&project=<id>&layout=map&plan=1`
 (`server/services/tasks/plan-notify.ts`).
 
@@ -177,7 +177,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
   - **Show** opens the map of the relevant epic (the task's epic, or the epic itself); without an epic, the project map.
   - Footer: "n selected", **Dismiss** (the whole proposal), **Apply n**: one request, a toast with what was applied and
     refused; the map reads again.
-  - No key / budget / timeout: the server's sentence, Retry, and for no key a link to Workspace settings → AI keys.
+  - No key: a calm empty state, not an error: what Plan with AI does, **Add an AI key** (Workspace settings → AI & API
+    keys) for workspace owners/admins, a plain sentence for others, no Retry (Ask AI in the header stays). Budget /
+    timeout / other failures: the server's sentence in red with Retry.
 - Playwright `tests/e2e/tasks-plan.spec.ts` (desktop 1280 + phone 390): an agent proposal (made through the API with a
   personal key) shows in the panel from the Map bar, dashed arrow on the epic map, untick hides it, Apply adds the
   dependency, Dismiss closes; the project ⋯ entry; phone sheet.
@@ -217,8 +219,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    project at most.
 5. **Generation limits:** 25 s deadline, 5 runs per 10 minutes per user, at most 25 suggestions per run, 400 tasks
    read (open first, then done in the last 14 days), descriptions cut to 160 characters.
-6. **Opening the panel with no open proposal asks the AI at once** (it is what the button says); with open ones it shows
-   them, and "Ask AI again" is a button.
+6. **Opening the panel by a click with no open proposal asks the AI at once** (it is what the button says); with open
+   ones it shows them, and "Ask AI" is a button. A reload, Back or a resize with `?plan=1` never asks by itself (it
+   would spend the workspace's budget and the 5-per-10-minutes limit unasked). Closing the panel aborts a run.
 7. **Informational kinds are not ticked or applied**: they carry an action and are dismissed one by one or with the
    proposal.
 8. **Apply writes first, then records** the outcomes under the proposal's row lock (no transaction stays open around
@@ -227,9 +230,19 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    applied. A crash between the two leaves the change open; applying it again changes nothing and records it.
 9. **Plan with AI checks the open-proposal cap before asking the provider**, so a full project never pays for an
    answer it cannot store.
-10. **Proposal notifications go to project admins** (workspace owners/admins and project admins) for agent proposals
+10. **The panel takes the docked task pane's place** next to the Map from 1024 px while it is open (tasks clicked there
+    open in the sheet), so the map keeps its room.
+11. **Phones: Show closes the sheet onto the epic map and keeps the ticked suggestions drawn**; Plan with AI in the map
+    bar opens the list again, and closing it clears them.
+12. **A missing task opens New task in that epic with the suggested title** (`initialTitle` on the dialog); the library
+    takes over with 12F.
+13. **Proposal notifications go to project admins** (workspace owners/admins and project admins) for agent proposals
     and for a teammate's Plan with AI alike (#289). Admins decide on the project's structure; plain members see
     suggestions when they open the panel. Whoever clicked Plan with AI is not told about their own run, but an admin
     whose own agent (personal key) proposed is, since the agent works on its own. An admin with an unread plan
     notification of the project from the last hour is not told again, so an agent's burst is one notification. One
     switch, on by default.
+14. **The panel header puts the project name on its own line** under "Plan suggestions" (cut with a tooltip only when
+    it is longer than the panel), and Ask AI is an icon button with a tooltip, so neither title is cut to a few letters.
+15. **The panel reads its proposals again on `plan.changed` and after a realtime reconnect**, quietly (no skeleton) and
+    debounced; Apply and Dismiss invalidate an older read in flight so it never puts their result back.

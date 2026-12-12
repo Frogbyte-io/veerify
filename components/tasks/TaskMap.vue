@@ -55,6 +55,29 @@
             </span>
             <span class="max-sm:hidden">Click an epic to see its tasks</span>
           </template>
+          <span
+            v-if="drawnProposedEdges.length"
+            class="inline-flex items-center gap-1.5"
+            data-testid="task-map-proposed-legend"
+          >
+            <svg width="26" height="8" aria-hidden="true">
+              <path d="M0 4h26" stroke="var(--primary)" stroke-dasharray="5 4" stroke-width="2" />
+            </svg>
+            suggested
+          </span>
+          <!-- Stage 12I: suggestions for the project's structure, in a panel next to the map. -->
+          <Button
+            v-if="planEnabled"
+            variant="outline"
+            size="sm"
+            class="h-7 px-2 text-xs"
+            :aria-pressed="planOpen"
+            data-testid="task-map-plan"
+            @click="$emit('plan')"
+          >
+            <Icon name="lucide:sparkles" class="mr-1 h-3.5 w-3.5 text-primary" />
+            Plan with AI
+          </Button>
         </div>
       </div>
 
@@ -140,7 +163,7 @@
           v-if="epicLayout.nodes.length"
           :layout="epicLayout"
           :edges="epicEdges"
-          :proposed-edges="proposedEdges"
+          :proposed-edges="drawnProposedEdges"
           :node-class-of="taskNodeClass"
           :linkable="!linking"
           @open="(node) => $emit('open', node.item)"
@@ -251,8 +274,11 @@ export default {
     canManage: { type: Boolean, default: false },
     /** Stage 12I hook: task-id pairs `{ from, to }` (to needs from) to draw as proposals. */
     proposedEdges: { type: Array, default: () => [] },
+    /** Stage 12I: show the Plan with AI button (it emits `plan`), and whether its panel is open. */
+    planEnabled: { type: Boolean, default: false },
+    planOpen: { type: Boolean, default: false },
   },
-  emits: ['update:epic-ref', 'select-project', 'open'],
+  emits: ['update:epic-ref', 'select-project', 'open', 'plan'],
   data() {
     return {
       loading: false,
@@ -293,17 +319,31 @@ export default {
       return (this.projectData?.edges || []).map((edge) => ({ from: edge.from, to: edge.to, kind: 'suggested' }))
     },
     epicLayout() {
-      return layoutEpicMap({
-        ...(this.epicData || { areas: [], tasks: [], external: [], edges: [] }),
-        gutter: this.gutter,
-      })
+      const data = this.epicData || { areas: [], tasks: [], external: [], edges: [] }
+      // Proposed links (12I) place their tasks too, so a suggestion between two tasks of the tray can be drawn.
+      return layoutEpicMap({ ...data, edges: [...data.edges, ...this.proposedEdges], gutter: this.gutter })
     },
     epicEdges() {
       const byId = new Map(this.epicLayout.nodes.map((node) => [node.id, node.item]))
-      return this.epicLayout.edges.map((edge) => ({
-        ...edge,
-        kind: byId.get(edge.from)?.status === 'done' ? 'done' : 'open',
-      }))
+      // The real links only, once each (the layout's edges also hold the proposed ones, drawn separately).
+      const ids = new Set(this.epicLayout.nodes.map((node) => node.id))
+      return (this.epicData?.edges || [])
+        .filter((edge) => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to)
+        .map((edge) => ({
+          ...edge,
+          kind: byId.get(edge.from)?.status === 'done' ? 'done' : 'open',
+        }))
+    },
+    realEdgeKeys() {
+      return new Set((this.epicData?.edges || []).map((edge) => `${edge.from}>${edge.to}`))
+    },
+    /** Proposed links this map draws: on an epic map, between two of its tasks, not already a link. */
+    drawnProposedEdges() {
+      if (!this.epicRef || !this.proposedEdges.length) return []
+      const ids = new Set(this.epicLayout.nodes.map((node) => node.id))
+      return this.proposedEdges.filter(
+        (edge) => ids.has(edge.from) && ids.has(edge.to) && !this.realEdgeKeys.has(`${edge.from}>${edge.to}`)
+      )
     },
     trayText() {
       const n = this.epicLayout.tray.length

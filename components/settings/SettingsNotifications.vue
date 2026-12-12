@@ -217,6 +217,25 @@
               @update:model-value="updatePreference('githubSync', $event)"
             />
           </SettingsRow>
+          <SettingsRow
+            label="Plan suggestions"
+            description="An agent or a teammate proposed plan changes in a project you administer"
+            stack
+          >
+            <SettingsNotificationChannels
+              preference="taskPlanSuggestions"
+              label="plan suggestions"
+              :preferences="preferences"
+              :disabled="!preferences.taskPlanSuggestions"
+              @update="updatePreference"
+            />
+            <Switch
+              :model-value="preferences.taskPlanSuggestions"
+              aria-label="Plan suggestion notifications"
+              data-testid="pref-task-plan-suggestions"
+              @update:model-value="updatePreference('taskPlanSuggestions', $event)"
+            />
+          </SettingsRow>
         </template>
         <template v-if="showsGroup('marketingEnabled')">
           <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
@@ -278,6 +297,7 @@ export default {
         taskFollowing: true,
         taskDueReminders: true,
         githubSync: true,
+        taskPlanSuggestions: true,
         taskReminderHour: 9,
         taskReminderTimeZone: null,
         marketingDigest: true,
