@@ -571,6 +571,14 @@ export const addChecklistItemSchema = z.object({
   afterItemId: z.string().min(1).max(200).nullable().optional(),
 })
 
+/** `POST …/checklist` with `items`: several at the end, in order (a pasted list). */
+export const addChecklistItemsSchema = z.object({
+  items: z
+    .array(z.object({ text: checklistText, done: z.boolean().optional() }))
+    .min(1)
+    .max(TASK_CHECKLIST_MAX),
+})
+
 /** `PATCH …/checklist/[itemId]`. */
 export const updateChecklistItemSchema = z
   .object({ text: checklistText, done: z.boolean() })

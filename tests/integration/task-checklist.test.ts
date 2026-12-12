@@ -6,6 +6,7 @@ import { task, taskChecklistItem } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import {
   addChecklistItem,
+  addChecklistItems,
   applyChecklistChanges,
   insertChecklistItems,
   listChecklistItems,
@@ -140,6 +141,16 @@ describe('task checklists (real Postgres)', () => {
       })
       .catch(() => undefined)
     expect(await texts(f.proj.id, t.id)).not.toContain('Never')
+  })
+
+  it('addChecklistItems adds a pasted list at the end with one activity entry', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Pasted' })
+    await addChecklistItem(f.proj.id, t.id, f.ownerId, { text: 'First' })
+    const added = await addChecklistItems(f.proj.id, t.id, f.ownerId, [{ text: 'Two' }, { text: 'Three', done: true }])
+    expect(added.map((item) => item.text)).toEqual(['Two', 'Three'])
+    expect(await texts(f.proj.id, t.id)).toEqual(['First', 'Two', 'Three'])
+    const entries = (await listTaskActivity(f.proj.id, t.id)).filter((entry) => entry.kind === 'checklist_changed')
+    expect(entries.at(-1)?.data).toEqual({ added: ['Two', 'Three'], checked: ['Three'] })
   })
 
   it('applyChecklistChanges names items by id or text and writes nothing when a name is unknown', async () => {

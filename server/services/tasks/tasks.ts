@@ -618,7 +618,13 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
+  options: {
+    expectUpdatedAt?: string
+    position?: number
+    notAfter?: number
+    /** More writes in the same transaction, after the access checks (MCP `update_task`'s checklist changes). */
+    alsoInTransaction?: (tx: Tx) => Promise<void>
+  } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -718,6 +724,7 @@ export async function updateTask(
     // After the access rows: project, then epic, the order a project deletion takes them in.
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    await options.alsoInTransaction?.(tx)
     const [updated] = await tx
       .update(task)
       .set({

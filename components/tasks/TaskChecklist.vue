@@ -1,7 +1,7 @@
 <template>
   <section class="space-y-1.5" data-testid="task-checklist">
     <h3 class="flex items-center gap-2 text-sm font-semibold">
-      <slot name="switch" />Checklist
+      Checklist
       <span
         v-if="items.length"
         class="ml-auto flex items-center gap-2 text-xs font-normal text-muted-foreground"
@@ -115,6 +115,7 @@
 import { toast } from 'vue-sonner'
 import { VueDraggable } from 'vue-draggable-plus'
 import { apiErrorMessage } from '~/lib/api-error'
+import { withSaveDeadline } from '~/lib/task-save-queue'
 import {
   checklistLinesFromPaste,
   normalizeChecklistText,
@@ -149,8 +150,8 @@ export default {
       error: null,
       request: 0,
       newText: '',
-      /** Items sent but not yet added (they count toward the cap). */
-      pendingAdds: 0,
+      /** A write failed: read the checklist again once the queue is empty. */
+      stale: false,
       editingId: null,
       editText: '',
       pending: 0,
@@ -185,6 +186,7 @@ export default {
       this.loading = true
       this.editingId = null
       this.newText = ''
+      this.stale = false
       this.load()
     },
   },
@@ -217,15 +219,21 @@ export default {
       const api = this.api
       const step = async () => {
         try {
-          await run(api)
+          // A request that never answers must not hold up every later change.
+          await withSaveDeadline(() => run(api))
           if (api === this.api) this.changed()
           return true
         } catch (err) {
           toast.error(apiErrorMessage(err, failure))
-          if (api === this.api) await this.load()
+          if (api === this.api) this.stale = true
           return false
         } finally {
           this.pending--
+          // Read again once the queue is empty, so writes still waiting keep their optimistic changes until then.
+          if (!this.pending && this.stale && api === this.api) {
+            this.stale = false
+            this.load()
+          }
         }
       }
       const result = this.queue.then(step)
@@ -275,27 +283,20 @@ export default {
         'Could not delete the item'
       )
     },
-    /** Adds items in order; stops at the first that fails or when the checklist is full. */
+    /** Adds items at the end, in order: one request (and one activity entry) for a pasted list. */
     async addTexts(entries) {
-      for (const entry of entries) {
-        if (this.items.length + this.pendingAdds >= TASK_CHECKLIST_MAX) {
-          toast.error(`A checklist holds at most ${TASK_CHECKLIST_MAX} items`)
-          return
-        }
-        this.pendingAdds++
-        const ok = await this.write(async (api) => {
-          try {
-            const response = await $fetch(`${api}/checklist`, {
-              method: 'POST',
-              body: { text: entry.text, ...(entry.done ? { done: true } : {}) },
-            })
-            if (api === this.api) this.items = [...this.items, response.data]
-          } finally {
-            this.pendingAdds--
-          }
-        }, 'Could not add the item')
-        if (!ok) return
+      if (this.items.length + entries.length > TASK_CHECKLIST_MAX) {
+        toast.error(`A checklist holds at most ${TASK_CHECKLIST_MAX} items`)
+        return
       }
+      await this.write(async (api) => {
+        const one = entries.length === 1
+        const response = await $fetch(`${api}/checklist`, {
+          method: 'POST',
+          body: one ? { text: entries[0].text, ...(entries[0].done ? { done: true } : {}) } : { items: entries },
+        })
+        if (api === this.api) this.items = [...this.items, ...(one ? [response.data] : response.data)]
+      }, 'Could not add the item')
     },
     add() {
       const text = normalizeChecklistText(this.newText)

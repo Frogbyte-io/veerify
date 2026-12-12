@@ -237,6 +237,25 @@ export async function addChecklistItem(
   })
 }
 
+/** Several items at the end of the checklist, in order, as one change (a pasted list). */
+export async function addChecklistItems(
+  space: SpaceRef,
+  taskId: string,
+  actorUserId: string,
+  items: { text: string; done?: boolean }[],
+  options: TaskWriteChecks = {}
+): Promise<TaskChecklistItemDto[]> {
+  return db.transaction(async (tx) => {
+    await lockLiveTask(tx, space, taskId)
+    await options.guard?.(tx)
+    const inserted = await insertChecklistItems(tx, taskId, items, actorUserId, { activity: false })
+    const checked = items.filter((item) => item.done).map((item) => item.text)
+    await recordChange(tx, taskId, actorUserId, { added: items.map((item) => item.text), checked })
+    options.beforeCommit?.()
+    return inserted
+  })
+}
+
 async function lockedItem(tx: Tx, taskId: string, itemId: string): Promise<TaskChecklistItemRow> {
   const [row] = await tx
     .select()
@@ -336,60 +355,71 @@ export async function applyChecklistChanges(
   return db.transaction(async (tx) => {
     await lockLiveTask(tx, space, taskId)
     await options.guard?.(tx)
-    const rows = await itemsOf(tx, taskId)
-    const resolve = (names: string[] | undefined) => {
-      const named = (names ?? []).map((name) => {
-        const found = matchChecklistItem(rows, name)
-        if (found === 'missing') badRequest(`No checklist item "${name}"`, 'CHECKLIST_ITEM_NOT_FOUND')
-        if (found === 'ambiguous') {
-          badRequest(`Several checklist items read "${name}"; use the item id`, 'CHECKLIST_ITEM_AMBIGUOUS')
-        }
-        return found
-      })
-      // Each item once, however often it was named.
-      return named.filter((row, index) => named.findIndex((other) => other.id === row.id) === index)
-    }
-    const removing = resolve(changes.remove)
-    const removedIds = new Set(removing.map((row) => row.id))
-    const checking = resolve(changes.check).filter((row) => !removedIds.has(row.id))
-    const unchecking = resolve(changes.uncheck).filter((row) => !removedIds.has(row.id))
-    const both = checking.find((row) => unchecking.some((other) => other.id === row.id))
-    if (both) badRequest(`"${both.text}" is both in check and uncheck`)
-    const remaining = rows.length - removedIds.size
-    if (remaining + (changes.add?.length ?? 0) > TASK_CHECKLIST_MAX) tooMany()
-
-    if (removedIds.size) {
-      await tx.delete(taskChecklistItem).where(inArray(taskChecklistItem.id, [...removedIds]))
-    }
-    const set = async (list: TaskChecklistItemRow[], done: boolean) => {
-      const ids = list.filter((row) => row.done !== done).map((row) => row.id)
-      if (ids.length) {
-        await tx
-          .update(taskChecklistItem)
-          .set({ ...doneFields(done, actorUserId), updatedAt: new Date() })
-          .where(inArray(taskChecklistItem.id, ids))
-      }
-      return list.filter((row) => ids.includes(row.id)).map((row) => row.text)
-    }
-    const checked = await set(checking, true)
-    const unchecked = await set(unchecking, false)
-    const added = changes.add ?? []
-    if (added.length) {
-      await insertChecklistItems(
-        tx,
-        taskId,
-        added.map((text) => ({ text })),
-        actorUserId,
-        { activity: false }
-      )
-    }
-    await recordChange(tx, taskId, actorUserId, {
-      added,
-      checked,
-      unchecked,
-      removed: removing.map((row) => row.text),
-    })
+    const items = await applyChecklistChangesInTx(tx, taskId, actorUserId, changes)
     options.beforeCommit?.()
-    return (await itemsOf(tx, taskId)).map(toDto)
+    return items
   })
+}
+
+/** `applyChecklistChanges` inside a transaction that already holds the task's space lock (MCP `update_task` with fields). */
+export async function applyChecklistChangesInTx(
+  tx: Tx,
+  taskId: string,
+  actorUserId: string,
+  changes: ChecklistChangesInput
+): Promise<TaskChecklistItemDto[]> {
+  const rows = await itemsOf(tx, taskId)
+  const resolve = (names: string[] | undefined) => {
+    const named = (names ?? []).map((name) => {
+      const found = matchChecklistItem(rows, name)
+      if (found === 'missing') badRequest(`No checklist item "${name}"`, 'CHECKLIST_ITEM_NOT_FOUND')
+      if (found === 'ambiguous') {
+        badRequest(`Several checklist items read "${name}"; use the item id`, 'CHECKLIST_ITEM_AMBIGUOUS')
+      }
+      return found
+    })
+    // Each item once, however often it was named.
+    return named.filter((row, index) => named.findIndex((other) => other.id === row.id) === index)
+  }
+  const removing = resolve(changes.remove)
+  const removedIds = new Set(removing.map((row) => row.id))
+  const checking = resolve(changes.check).filter((row) => !removedIds.has(row.id))
+  const unchecking = resolve(changes.uncheck).filter((row) => !removedIds.has(row.id))
+  const both = checking.find((row) => unchecking.some((other) => other.id === row.id))
+  if (both) badRequest(`"${both.text}" is both in check and uncheck`)
+  const remaining = rows.length - removedIds.size
+  if (remaining + (changes.add?.length ?? 0) > TASK_CHECKLIST_MAX) tooMany()
+
+  if (removedIds.size) {
+    await tx.delete(taskChecklistItem).where(inArray(taskChecklistItem.id, [...removedIds]))
+  }
+  const set = async (list: TaskChecklistItemRow[], done: boolean) => {
+    const ids = list.filter((row) => row.done !== done).map((row) => row.id)
+    if (ids.length) {
+      await tx
+        .update(taskChecklistItem)
+        .set({ ...doneFields(done, actorUserId), updatedAt: new Date() })
+        .where(inArray(taskChecklistItem.id, ids))
+    }
+    return list.filter((row) => ids.includes(row.id)).map((row) => row.text)
+  }
+  const checked = await set(checking, true)
+  const unchecked = await set(unchecking, false)
+  const added = changes.add ?? []
+  if (added.length) {
+    await insertChecklistItems(
+      tx,
+      taskId,
+      added.map((text) => ({ text })),
+      actorUserId,
+      { activity: false }
+    )
+  }
+  await recordChange(tx, taskId, actorUserId, {
+    added,
+    checked,
+    unchecked,
+    removed: removing.map((row) => row.text),
+  })
+  return (await itemsOf(tx, taskId)).map(toDto)
 }

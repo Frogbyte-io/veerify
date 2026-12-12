@@ -127,3 +127,22 @@ GitHub: nothing changes. Checklist items never go to an issue and issue task lis
 `corepack yarn harness:verify`, typecheck, lint, format:check, unit and integration tests, `openapi:check`,
 `db:check-migrations`, the Playwright specs above plus the tasks specs that touch the panel. Review with `sol-loop` (or
 `code-review` high), then ready (not merged).
+
+## Review (built)
+
+No Sol reviewer was available here (Codex CLI not installed), so the branch was reviewed with `code-review` at high
+effort. Fixed from it:
+
+- MCP `update_task` ran the checklist and the field changes in two transactions; now one (`updateTask`'s
+  `alsoInTransaction` runs `applyChecklistChangesInTx` under the same lock), so a refused call changes nothing.
+  `update_task` is now marked not idempotent and destructive (it can add and remove items).
+- The panel's write queue had no time limit: each write now runs under `withSaveDeadline`. After a failed write the
+  checklist is read again only once the queue is empty, so later queued changes keep their optimistic state.
+- A pasted list is one `POST …/checklist` with `items` (one activity entry, one realtime publish) instead of one request
+  per line.
+- `checklist_changed` is described in the MCP `task_changes` feed (only the task's own item texts).
+- `get_task` reads comments, checklist and reminders together.
+
+Left as follow-ups (narrow): rebalancing updates items one by one (only when 100 inserts land in the same gap); the
+write queue is shared when the panel switches tasks while writes are still running (later writes wait, nothing is
+lost or misdirected).

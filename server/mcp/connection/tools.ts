@@ -16,7 +16,12 @@ import { TASK_PRIORITIES, TASK_STATUSES, TASK_STATUS_LABELS, PERSONAL_SPACE } fr
 import { todayInZone } from '~/lib/task-timeline'
 import type { OAuthScope } from '~/lib/oauth-scopes'
 import { getAgentWebhook, handOffTask, HandoffError } from '~/server/services/agent-handoff'
-import { applyChecklistChanges, listChecklistItems } from '~/server/services/tasks/checklist'
+import {
+  applyChecklistChanges,
+  applyChecklistChangesInTx,
+  listChecklistItems,
+  type TaskChecklistItemDto,
+} from '~/server/services/tasks/checklist'
 import { createTaskComment, listTaskComments } from '~/server/services/tasks/comments'
 import { addTaskReminder, listMyTaskReminders } from '~/server/services/tasks/custom-reminders'
 import { reminderSettings } from '~/server/services/tasks/reminders'
@@ -353,9 +358,11 @@ const getTaskTool = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
     const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
-    const comments = await service(() => listTaskComments(space, task.id))
-    const checklist = await listChecklistItems(space, task.id)
-    const reminders = await listMyTaskReminders(task.id, ctx.user.id)
+    const [comments, checklist, reminders] = await Promise.all([
+      service(() => listTaskComments(space, task.id)),
+      listChecklistItems(space, task.id),
+      listMyTaskReminders(task.id, ctx.user.id),
+    ])
     return {
       key: task.key,
       title: task.title,
@@ -467,7 +474,7 @@ const updateTaskTool = defineTool({
       .optional()
       .describe('Checklist changes, applied together; never synced to GitHub'),
   },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     const checklistChanges = input.checklist ? parseInput(checklistChangesSchema, input.checklist) : null
@@ -487,23 +494,25 @@ const updateTaskTool = defineTool({
       : null
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
     await requireLiveGrant(ctx, ['tasks:write'], place)
-    // The checklist first: an unknown item name then fails the call before any field changed.
-    const checklist = checklistChanges
-      ? await service(() =>
-          applyChecklistChanges(
-            space,
-            existing.id,
-            ctx.user.id,
-            checklistChanges,
-            connectionTaskChecks(ctx, ['tasks:write'], place)
-          )
-        )
-      : null
-    const { task, changed } = body
-      ? await service(() =>
-          updateTask(space, existing.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
-        )
-      : { task: existing, changed: { status: false } }
+    const checks = connectionTaskChecks(ctx, ['tasks:write'], place)
+    let checklist: TaskChecklistItemDto[] | null = null
+    let result: { task: TaskDto; changed: { status: boolean } } = { task: existing, changed: { status: false } }
+    if (body) {
+      // Fields and checklist in one transaction: an unknown item name changes nothing at all.
+      result = await service(() =>
+        updateTask(space, existing.id, ctx.user.id, body, {
+          ...checks,
+          alsoInTransaction: checklistChanges
+            ? async (tx) => {
+                checklist = await applyChecklistChangesInTx(tx, existing.id, ctx.user.id, checklistChanges)
+              }
+            : undefined,
+        })
+      )
+    } else if (checklistChanges) {
+      checklist = await service(() => applyChecklistChanges(space, existing.id, ctx.user.id, checklistChanges, checks))
+    }
+    const { task, changed } = result
     await publishTasksChanged(space)
     if (proj && changed.status) {
       await notifyTaskFollowers({
@@ -521,7 +530,9 @@ const updateTaskTool = defineTool({
       priority: task.priority,
       dueDate: task.dueDate,
       url: taskUrl(ctx, task),
-      ...(checklist ? { checklist: checklist.map((item) => ({ id: item.id, text: item.text, done: item.done })) } : {}),
+      ...(checklist
+        ? { checklist: (checklist as TaskChecklistItemDto[]).map((i) => ({ id: i.id, text: i.text, done: i.done })) }
+        : {}),
     }
   },
 })
