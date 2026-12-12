@@ -105,6 +105,14 @@ export const task = pgTable(
     priority: text('priority').notNull().default('none'),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    // AI summary of a long description (Stage 12K, `tasks:summaries` job): the text, the SHA-256 (hex) of the
+    // description it was written from (shown only while that still matches) and when. `…Tried…`: the last attempt,
+    // success or not, so a failing one is retried only after a while or when the description changes.
+    descriptionSummary: text('description_summary'),
+    descriptionSummaryHash: text('description_summary_hash'),
+    descriptionSummaryAt: timestamp('description_summary_at'),
+    descriptionSummaryTriedHash: text('description_summary_tried_hash'),
+    descriptionSummaryTriedAt: timestamp('description_summary_tried_at'),
     // Order within a status column.
     position: doublePrecision('position').notNull(),
     // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.
@@ -481,6 +489,32 @@ export const taskLink = pgTable(
   })
 )
 
+/** A task's checklist (Stage 12B): short items in order, each open or done. Never synced to GitHub. */
+export const taskChecklistItem = pgTable(
+  'task_checklist_item',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    position: doublePrecision('position').notNull(),
+    text: text('text').notNull(),
+    done: boolean('done').notNull().default(false),
+    doneByUserId: text('done_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    doneAt: timestamp('done_at'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskPositionIdx: index('task_checklist_item_task_idx').on(table.taskId, table.position),
+  })
+)
+
 /**
  * The old key of a task that moved between a project and a personal space (`projectId` + `number` or
  * `ownerUserId` + `number`), so links to it keep working for whoever can still open the task.
@@ -632,6 +666,7 @@ export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
+export type TaskChecklistItemRow = typeof taskChecklistItem.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect

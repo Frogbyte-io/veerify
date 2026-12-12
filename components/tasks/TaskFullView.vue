@@ -77,6 +77,12 @@
           @keydown.enter.prevent="$event.target.blur()"
           @blur="saveTitle"
         />
+        <TaskChecklist
+          :api="taskApi"
+          :github-linked="Boolean(task.github)"
+          :remote-summary="task.checklist"
+          @changed="onChecklistChanged"
+        />
         <div class="space-y-1" @focusin="onDescriptionFocusIn" @focusout="onDescriptionFocusOut">
           <div class="flex items-center justify-between gap-2">
             <Label for="task-description">Description</Label>
@@ -92,15 +98,23 @@
               <Icon name="lucide:pencil" class="mr-1.5 h-3.5 w-3.5" />Edit
             </Button>
           </div>
-          <!-- Read as markdown; a tap (not on a link or image) edits it. -->
-          <TaskMentionText
+          <!-- Stage 12K: the AI summary of a long description, while it was written from the text shown. -->
+          <TaskDescriptionSummary v-if="!showDescriptionEditor && descriptionSummary" :summary="descriptionSummary" />
+          <!-- Read as markdown; a tap (not on a link or image) edits it. Clamped (Show more) under a summary. -->
+          <TaskDescriptionClamp
             v-if="!showDescriptionEditor"
-            class="cursor-text rounded-md border border-transparent px-3 py-2 hover:border-input"
-            :text="draft.description"
-            :members="members"
-            data-testid="task-description-preview"
-            @click="onDescriptionViewClick"
-          />
+            :lines="descriptionSummary ? 6 : 0"
+            :reset-key="task.id"
+            testid="task-description-clamp"
+          >
+            <TaskMentionText
+              class="cursor-text rounded-md border border-transparent px-3 py-2 hover:border-input"
+              :text="draft.description"
+              :members="members"
+              data-testid="task-description-preview"
+              @click="onDescriptionViewClick"
+            />
+          </TaskDescriptionClamp>
           <TaskMentionTextarea
             v-else
             id="task-description"
@@ -166,9 +180,17 @@
           :task-status="task.status"
           @changed="refreshActivity"
         />
-        <TaskLinks ref="links" :api="taskApi" />
+        <TaskLinks ref="links" :api="taskApi" @changed="$refs.agent?.refresh()" />
         <!-- Stage 12A: what a Waiting task waits on (what it needs / unlocks is in the sidebar). -->
         <TaskWaitingBox v-if="task.status === 'waiting'" :task="task" :disabled="busy" @save="save" />
+        <TaskAgentSection
+          ref="agent"
+          :key="taskApi"
+          :api="taskApi"
+          :task-key="task.key"
+          :version="task.updatedAt"
+          @handed="refreshActivity"
+        />
         <TaskComments
           ref="comments"
           :api="taskApi"
@@ -667,6 +689,11 @@ export default {
       const github = this.task?.github
       return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
     },
+    /** The stored summary, only while the description shown is the one it was written from (not mid-edit). */
+    descriptionSummary() {
+      const summary = this.task?.summary
+      return summary && this.draft.description === this.task.description ? summary : null
+    },
     showDescriptionEditor() {
       return this.editingDescription || !(this.draft.description || '').trim()
     },
@@ -1036,6 +1063,7 @@ export default {
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
+      this.$refs.agent?.refresh()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
@@ -1085,6 +1113,10 @@ export default {
       }
     },
 
+    onChecklistChanged(summary) {
+      this.task = { ...this.task, checklist: summary }
+      this.refreshActivity()
+    },
     refreshActivity() {
       this.$refs.activity?.load()
       // An assignment or a mention may have made someone (the viewer too) follow the task.
