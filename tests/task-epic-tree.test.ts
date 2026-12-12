@@ -27,6 +27,17 @@ describe('nestEpics', () => {
     ])
   })
 
+  it('lists every epic when the data breaks the one-level rule (grandchild, loop)', () => {
+    const rows = nestEpics([epic('a'), epic('b', 'a'), epic('c', 'b'), epic('x', 'y'), epic('y', 'x')])
+    expect(rows.map((row) => [row.epic.id, row.depth])).toEqual([
+      ['a', 0],
+      ['b', 1],
+      ['c', 0],
+      ['x', 0],
+      ['y', 0],
+    ])
+  })
+
   it('treats a self-parent as top-level', () => {
     expect(nestEpics([epic('a', 'a')]).map((row) => row.depth)).toEqual([0])
   })

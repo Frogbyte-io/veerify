@@ -3,7 +3,7 @@
     <!-- Scrolls both ways (wide maps, many lanes); edge shades and the arrow buttons show there is more. -->
     <div
       ref="scroller"
-      class="max-h-[max(360px,calc(100dvh-240px))] overflow-auto overscroll-contain [scrollbar-width:thin]"
+      class="max-h-[max(360px,calc(100dvh-240px))] overflow-auto overscroll-x-contain [scrollbar-width:thin]"
       data-testid="task-map-scroll"
       @scroll.passive="measure"
     >
@@ -16,11 +16,12 @@
           :style="{ top: `${lane.y}px`, height: `${lane.height}px`, width: `${layout.width}px` }"
           :data-testid="`task-map-lane-${lane.name}`"
         >
-          <!-- The lane's name stays at the left edge while the map scrolls sideways. -->
+          <!-- The lane's name stays at the left edge while the map scrolls sideways (sticky: no script per frame);
+               clicks and drags go through it to the nodes underneath. -->
           <span
-            class="absolute left-0 top-0 z-[2] grid gap-0.5 rounded-br-md px-3 pb-1.5 pt-2.5"
-            :class="scrollLeft > 0 ? 'bg-card shadow-[1px_1px_0_var(--border)]' : ''"
-            :style="{ transform: `translateX(${scrollLeft}px)`, maxWidth: `${layout.gutter - 8}px` }"
+            class="pointer-events-none sticky left-0 z-[2] grid w-fit gap-0.5 rounded-br-md px-3 pb-1.5 pt-2.5"
+            :class="more.left ? 'bg-card shadow-[1px_1px_0_var(--border)]' : ''"
+            :style="{ maxWidth: `${layout.gutter - 8}px` }"
           >
             <span class="flex min-w-0 items-center gap-1.5 text-[12.5px] font-semibold">
               <span
@@ -179,8 +180,7 @@ export default {
   data() {
     return {
       uid: `task-map-${++nextUid}`,
-      // Scroll state: the lane names follow `scrollLeft`; `more` shows the edge shades and buttons.
-      scrollLeft: 0,
+      // Whether there is more to scroll to: the edge shades, the buttons and the lane names' background.
       more: { left: false, right: false, down: false },
       resizeObserver: null,
       drag: null,
@@ -237,11 +237,14 @@ export default {
     measure() {
       const el = this.$refs.scroller
       if (!el) return
-      this.scrollLeft = el.scrollLeft
-      this.more = {
+      const more = {
         left: el.scrollLeft > 1,
         right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
         down: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+      }
+      // Only on a change: scrolling must not re-render every node and arrow per frame.
+      if (more.left !== this.more.left || more.right !== this.more.right || more.down !== this.more.down) {
+        this.more = more
       }
     },
     scrollBy(direction) {
@@ -290,11 +293,22 @@ export default {
       const at = this.point(event)
       if (!this.drag.moved && Math.hypot(at.x - this.drag.startX, at.y - this.drag.startY) < 6) return
       this.drag.moved = true
+      this.autoScroll(event)
       this.drag.x2 = at.x
       this.drag.y2 = at.y
       const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('[data-map-node]')
       const id = hit && this.$refs.canvas.contains(hit) ? hit.getAttribute('data-map-node') : null
       this.drag.target = id && id !== this.drag.source ? id : null
+    },
+    /** While linking, holding the pointer near an edge of the box scrolls it, so a node out of view can be reached. */
+    autoScroll(event) {
+      const el = this.$refs.scroller
+      if (!el) return
+      const box = el.getBoundingClientRect()
+      const step = (low, high, at) => (at < low + 32 ? -16 : at > high - 32 ? 16 : 0)
+      const left = step(box.left, box.right, event.clientX)
+      const top = step(box.top, box.bottom, event.clientY)
+      if (left || top) el.scrollBy({ left, top })
     },
     onPointerUp() {
       const drag = this.drag

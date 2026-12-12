@@ -9,13 +9,11 @@ import type { AreaColor } from '~/lib/task-areas'
 export const MAP_NODE_MIN_WIDTH = 168
 export const MAP_NODE_MAX_WIDTH = 236
 /** The default node (the smallest: one title line, no progress bar). */
-export const MAP_NODE_WIDTH = MAP_NODE_MIN_WIDTH
-export const MAP_NODE_HEIGHT = 48
+const MAP_NODE_WIDTH = MAP_NODE_MIN_WIDTH
+const MAP_NODE_HEIGHT = 48
 /** Space between columns and between rows of nodes. */
 export const MAP_COLUMN_GAP = 36
 export const MAP_ROW_GAP = 16
-export const MAP_COLUMN_WIDTH = MAP_NODE_WIDTH + MAP_COLUMN_GAP
-export const MAP_ROW_HEIGHT = MAP_NODE_HEIGHT + MAP_ROW_GAP
 /** Room on the left of each lane for its name and count. */
 export const MAP_GUTTER = 140
 /** The gutter of a narrow map (phones): lane names truncate sooner. */
@@ -27,6 +25,20 @@ export const MAP_TOP = 14
  * nodes so their content always fits: the title is clamped to `titleLines` (at most 2) with an ellipsis.
  */
 const TITLE_CHAR_PX = 6.7
+/** CJK, emoji and other wide glyphs take about a full em. */
+const WIDE_CHAR_PX = 12
+const UPPER_CHAR_PX = 8
+const WIDE_CHAR =
+  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Extended_Pictographic}/u
+
+/** About how wide `text` is in a node title (px). */
+function titleWidth(text: string): number {
+  let width = 0
+  for (const char of text.trim()) {
+    width += WIDE_CHAR.test(char) ? WIDE_CHAR_PX : /\p{Lu}/u.test(char) ? UPPER_CHAR_PX : TITLE_CHAR_PX
+  }
+  return width
+}
 const TITLE_LINE_PX = 15
 const META_LINE_PX = 15
 const BAR_PX = 4
@@ -44,10 +56,10 @@ export const DEFAULT_NODE_SIZE: MapNodeSize = { width: MAP_NODE_WIDTH, height: M
  * line and, on epic tiles, the progress bar. Keys and counts never wrap; longer titles end in an ellipsis.
  */
 export function mapNodeSize(titles: readonly string[], { bar = false }: { bar?: boolean } = {}): MapNodeSize {
-  const longest = titles.reduce((max, title) => Math.max(max, title.trim().length), 0)
-  const twoLines = Math.ceil((longest * TITLE_CHAR_PX) / 2) + PADDING_X_PX
+  const longest = titles.reduce((max, title) => Math.max(max, titleWidth(title)), 0)
+  const twoLines = Math.ceil(longest / 2) + PADDING_X_PX
   const width = Math.min(MAP_NODE_MAX_WIDTH, Math.max(MAP_NODE_MIN_WIDTH, Math.ceil(twoLines / 4) * 4))
-  const titleLines = longest * TITLE_CHAR_PX <= (width - PADDING_X_PX) * 0.85 ? 1 : 2
+  const titleLines = longest <= (width - PADDING_X_PX) * 0.85 ? 1 : 2
   const height = PADDING_Y_PX + titleLines * TITLE_LINE_PX + ROW_GAP_PX + META_LINE_PX + (bar ? ROW_GAP_PX + BAR_PX : 0)
   return { width, height, titleLines }
 }

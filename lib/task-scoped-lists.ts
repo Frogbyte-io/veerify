@@ -41,26 +41,33 @@ export function scopedListData<N extends string>(name: N) {
 /**
  * Loads `name` for `key`, unless it is already loaded for it without an error (and not `force`). Only the latest
  * request applies, and only while `current()` holds; a failure sets `<name>Error` (with `errorMessage`) or keeps the
- * items already shown.
+ * items already shown. Answers what happened: `loaded` (or already there), `stale` (dropped) or `failed`.
  */
-export async function loadScopedList<T>(host: Host, name: string, options: ScopedListOptions<T>): Promise<void> {
+export async function loadScopedList<T>(
+  host: Host,
+  name: string,
+  options: ScopedListOptions<T>
+): Promise<'loaded' | 'stale' | 'failed'> {
   const { key, read, current = () => true, force = false, errorMessage } = options
   const request = ++host[`${name}Request`]
   if (!force && host[`${name}For`] === key && !host[`${name}Error`]) {
     // A read for another key still running must not replace these.
     host[`${name}Loading`] = false
-    return
+    return 'loaded'
   }
   host[`${name}Loading`] = true
   host[`${name}Error`] = ''
   const latest = () => request === host[`${name}Request`]
   try {
     const items = await read()
-    if (!latest() || !current()) return
+    if (!latest() || !current()) return 'stale'
     host[name] = items
     host[`${name}For`] = key
+    return 'loaded'
   } catch (err) {
-    if (latest() && errorMessage) host[`${name}Error`] = errorMessage(err)
+    if (!latest() || !current()) return 'stale'
+    if (errorMessage) host[`${name}Error`] = errorMessage(err)
+    return 'failed'
   } finally {
     if (latest()) host[`${name}Loading`] = false
   }

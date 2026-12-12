@@ -297,15 +297,18 @@ const tasksPageMixin = {
       // A slower response for a project the page has since left must not replace the current list.
       const run = this.bootstrapRun
       const projectId = this.project.id
-      await loadScopedList(this, 'members', {
+      const outcome = await loadScopedList(this, 'members', {
         key: projectId,
         // People who can open the project (No project has no slug route: every Tasks page reads them here).
         read: async () => ((await $fetch(this.tasksApi('/assignees'))) as any)?.data || [],
         current: () => run === this.bootstrapRun && this.project?.id === projectId,
         force: true,
       })
-      // Assignee choices stay empty when the read fails; the board itself still works.
-      if (run === this.bootstrapRun && this.membersFor !== projectId && !this.membersLoading) this.members = []
+      // Assignee choices are emptied when the read fails (access may be gone); the board itself still works.
+      if (outcome === 'failed') {
+        this.members = []
+        this.membersFor = null
+      }
     },
 
     /** Re-reads one of the project's lists (`epics`, `areas`, `labels`); a failed refresh keeps what is shown. */

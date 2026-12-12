@@ -144,6 +144,8 @@ describe('drawing helpers', () => {
     expect(long.height).toBeGreaterThan(short.height)
     expect(mapNodeSize(['x'.repeat(500)]).width).toBe(MAP_NODE_MAX_WIDTH)
     expect(mapNodeSize(['Board'], { bar: true }).height).toBeGreaterThan(short.height)
+    // Wide glyphs count as wide: 14 of them need two lines.
+    expect(mapNodeSize(['新製品の基板設計とテスト計画']).titleLines).toBe(2)
   })
 
   it('lays nodes out with the size of the longest title', () => {
