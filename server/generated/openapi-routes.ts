@@ -19148,7 +19148,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Tasks of the Tasks page",
-      "description": "The tasks of the active workspace the caller can open (projects with Tasks on, No project included) plus their own personal tasks, filtered like a view of the Tasks page. `project`: empty for every project and personal tasks, `personal`, `none` (No project) or a project id (403 when the caller cannot open it with Tasks on). `assignee`: `mine` (assigned to the caller, plus their personal tasks), `none` (unassigned project tasks) or a user id. `status`: `open` (default, not Done), `any`, `done` or one status. `labels`: `none` or label ids (comma separated); a task matches when it has a label with the same name (ignoring case) as one of them, in any project in view. `epic` applies with one project. `q` searches titles and task keys. `sort`: `updated` (default), `created`, `due`, `priority` or `key`. `board=1` leaves out Done tasks past each project's Done retention. `people=1` adds who can be assigned (one project: the people who can open it; otherwise every member of the workspace). `workspace` lists another workspace of the caller than the active one (403 when they are not a member of it). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The tasks of the active workspace the caller can open (projects with Tasks on, No project included) plus their own personal tasks, filtered like a view of the Tasks page. `project`: empty for every project and personal tasks, `personal`, `none` (No project) or a project id (403 when the caller cannot open it with Tasks on). `assignee`: `mine` (assigned to the caller, plus their personal tasks), `none` (unassigned project tasks) or a user id. `status`: `open` (default, not Done), `any`, `done` or one status. `labels`: `none` or label ids (comma separated); a task matches when it has a label with the same name (ignoring case) as one of them, in any project in view. `epic` applies with one project. `q` searches titles and task keys. `sort`: `updated` (default), `created`, `due`, `priority` or `key`. `board=1` leaves out Done tasks past each project's Done retention. `people=1` adds who can be assigned (one project: the people who can open it; otherwise every member of the workspace). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTasksPage",
       "security": [
         {
@@ -19304,14 +19304,6 @@ export const openapiPaths = {
         },
         {
           "in": "query",
-          "name": "workspace",
-          "schema": {
-            "type": "string",
-            "description": "A workspace (organization) id; default the active workspace"
-          }
-        },
-        {
-          "in": "query",
           "name": "limit",
           "schema": {
             "type": "integer",
@@ -19353,7 +19345,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "`project` is not a project the caller can open with Tasks on, or `workspace` is not one of the caller's workspaces"
+          "description": "`project` is not a project the caller can open with Tasks on"
         },
         "409": {
           "description": "No workspace yet"
@@ -20732,6 +20724,71 @@ export const openapiPaths = {
         "404": {
           "description": "Project",
           "task or the other task not found": null
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/dependencies/candidates": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Find tasks to link as dependencies",
+      "description": "Tasks the caller could link to this one, by title or key (`q`, at least two characters), any status, most recently updated first, at most 30. A project task searches the projects of its own workspace the caller can open with Tasks on (whatever the active workspace is); a personal task searches the caller's personal tasks. Leaves out the task itself. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "findTaskDependencyCandidates",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks }`: id, key, title, status, projectId"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
         }
       }
     }

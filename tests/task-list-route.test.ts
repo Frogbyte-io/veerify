@@ -6,8 +6,6 @@ const mocks = vi.hoisted(() => ({
   listTaskPeople: vi.fn(),
   listTasksAcross: vi.fn(),
   listTaskProjectRefs: vi.fn(),
-  requireOrganizationMember: vi.fn(),
-  validateQuery: vi.fn(),
 }))
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
@@ -21,14 +19,12 @@ vi.mock('~/server/services/tasks/tasks', () => ({
   listTaskProjectRefs: mocks.listTaskProjectRefs,
 }))
 vi.mock('~/server/services/tasks/workspace-project', () => ({ WORKSPACE_PROJECT_NAME: 'No project' }))
-vi.mock('~/server/utils/validation', () => ({ validateQuery: mocks.validateQuery }))
-vi.mock('~/server/utils/project-access', () => ({ requireOrganizationMember: mocks.requireOrganizationMember }))
+vi.mock('~/server/utils/validation', () => ({ validateQuery: vi.fn(() => ({ limit: 1, offset: 0 })) }))
 
 const handler = async () => (await import('~/server/api/tasks/list.get')).default as unknown as (e: unknown) => any
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.validateQuery.mockReturnValue({ limit: 1, offset: 0 })
   mocks.requireAuthWithOrganization.mockResolvedValue({ session: { user: { id: 'u1' } }, organizationId: 'o1' })
   mocks.listTasksAcross.mockResolvedValue({ tasks: [], hasMore: false })
   mocks.resolveTaskListScope.mockResolvedValue({
@@ -59,29 +55,5 @@ describe('GET /api/tasks/list projects', () => {
       name: 'No project',
       isWorkspace: true,
     })
-  })
-})
-
-describe('GET /api/tasks/list workspace', () => {
-  it('lists the active workspace by default without another membership check', async () => {
-    const result = await (await handler())({})
-    expect(mocks.requireOrganizationMember).not.toHaveBeenCalled()
-    expect(mocks.resolveTaskListScope).toHaveBeenCalledWith('o1', 'u1', undefined)
-    expect(result.data.organizationId).toBe('o1')
-  })
-
-  it('lists another workspace of the caller when asked, after checking membership', async () => {
-    mocks.validateQuery.mockReturnValue({ limit: 1, offset: 0, workspace: 'o2' })
-    const result = await (await handler())({})
-    expect(mocks.requireOrganizationMember).toHaveBeenCalledWith('o2', 'u1')
-    expect(mocks.resolveTaskListScope).toHaveBeenCalledWith('o2', 'u1', undefined)
-    expect(result.data.organizationId).toBe('o2')
-  })
-
-  it('refuses a workspace the caller is not in', async () => {
-    mocks.validateQuery.mockReturnValue({ limit: 1, offset: 0, workspace: 'o3' })
-    mocks.requireOrganizationMember.mockRejectedValue(Object.assign(new Error('Forbidden'), { statusCode: 403 }))
-    await expect((await handler())({})).rejects.toMatchObject({ statusCode: 403 })
-    expect(mocks.listTasksAcross).not.toHaveBeenCalled()
   })
 })

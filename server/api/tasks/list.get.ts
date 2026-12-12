@@ -14,8 +14,7 @@
  *       any project in view. `epic` applies with one project. `q` searches titles and task keys. `sort`: `updated`
  *       (default), `created`, `due`, `priority` or `key`. `board=1` leaves out Done tasks past each project's Done
  *       retention. `people=1` adds who can be assigned (one project: the people who can open it; otherwise every
- *       member of the workspace). `workspace` lists another workspace of the caller than the active one (403 when they
- *       are not a member of it). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a
+ *       member of the workspace). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a
  *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listTasksPage
  *     security:
@@ -62,9 +61,6 @@
  *         name: people
  *         schema: { type: string, enum: ['1'] }
  *       - in: query
- *         name: workspace
- *         schema: { type: string, description: "A workspace (organization) id; default the active workspace" }
- *       - in: query
  *         name: limit
  *         schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
  *       - in: query
@@ -77,14 +73,13 @@
  *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
- *       403: { description: "`project` is not a project the caller can open with Tasks on, or `workspace` is not one of the caller's workspaces" }
+ *       403: { description: "`project` is not a project the caller can open with Tasks on" }
  *       409: { description: No workspace yet }
  */
 import { isSingleProjectFilter } from '~/lib/task-view-config'
 import { PERSONAL_SPACE, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { listTaskProjectRefs, listTasksAcross } from '~/server/services/tasks/tasks'
 import { WORKSPACE_PROJECT_NAME } from '~/server/services/tasks/workspace-project'
-import { requireOrganizationMember } from '~/server/utils/project-access'
 import { requireAuthWithOrganization } from '~/server/utils/project-context'
 import { createSuccessResponse } from '~/server/utils/response'
 import { taskListQuerySchema } from '~/server/utils/task-input'
@@ -92,11 +87,9 @@ import { listTaskPeople, resolveTaskListScope } from '~/server/utils/task-list-s
 import { validateQuery } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, organizationId: activeOrganizationId } = await requireAuthWithOrganization(event)
+  const { session, organizationId } = await requireAuthWithOrganization(event)
   const userId = session.user.id
   const query = validateQuery(event, taskListQuerySchema)
-  const organizationId = query.workspace ?? activeOrganizationId
-  if (organizationId !== activeOrganizationId) await requireOrganizationMember(organizationId, userId)
   const scope = await resolveTaskListScope(organizationId, userId, query.project)
 
   const status = query.status

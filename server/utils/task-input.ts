@@ -396,13 +396,6 @@ export const taskListQuerySchema = z
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
-    // Another workspace of the caller than the active one (a task opened through a link, Stage 12A picker).
-    workspace: z
-      .string()
-      .trim()
-      .max(200)
-      .optional()
-      .transform((value) => value || undefined),
   })
   .extend(paging)
 
@@ -624,5 +617,8 @@ export const addTaskDependencySchema = z
   })
   .strict()
   .refine((value) => Boolean(value.needs) !== Boolean(value.unlocks), 'Send needs or unlocks (one task)')
+
+/** `GET …/[taskRef]/dependencies/candidates`: tasks to link, by title or key. */
+export const taskDependencyCandidatesQuerySchema = z.object({ q: z.string().trim().min(2).max(100) })
 
 export const removeTaskDependencyQuerySchema = z.object({ direction: z.enum(['needs', 'unlocks']) })
