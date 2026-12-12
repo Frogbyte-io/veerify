@@ -31,11 +31,12 @@
  *       404: { description: Project not found }
  */
 import { getQuery } from 'h3'
-import { meetingSummary } from '~/server/services/tasks/meetings'
+import { meetingAgendaPreview, meetingSummary } from '~/server/services/tasks/meetings'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 
 export default defineEventHandler(async (event) => {
   const { project } = await requireTasksAccess(event)
-  return createSuccessResponse(await meetingSummary(project, { agenda: getQuery(event).agenda === '1' }))
+  const preview = getQuery(event).agenda === '1'
+  return createSuccessResponse(preview ? await meetingAgendaPreview(project) : await meetingSummary(project))
 })

@@ -9,6 +9,7 @@ import {
   endMeeting,
   getMeetingSettings,
   listMeetings,
+  meetingAgendaPreview,
   meetingSummary,
   recordMeetingDecision,
   saveMeetingSettings,
@@ -72,7 +73,7 @@ describe('meeting mode (real Postgres)', () => {
     const fresh = await createTask(proj, f.ownerId, { title: 'Brand new', status: 'backlog' })
     const other = await createTask(f.other, f.ownerId, { title: 'Other project', status: 'todo' })
 
-    const summary = await meetingSummary(proj, { agenda: true })
+    const summary = await meetingAgendaPreview(proj)
     expect(summary.counts).toMatchObject({ wins: 1, stuck: 2, unowned: 1 })
     expect(summary.agenda.new).toContain(fresh.id)
     expect(summary.agenda.new).not.toContain(unowned.id)

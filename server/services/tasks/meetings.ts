@@ -124,10 +124,20 @@ function meetingRef(row: TaskMeetingRow): MeetingRef {
 
 /**
  * What the meeting card shows: the settings, the next time, the last and the open meeting, and how many items the
- * agenda has now. With `agenda`, also the live agenda with its tasks (a preview; starting freezes it).
+ * agenda has now.
  */
-export async function meetingSummary(proj: ProjectRow, options: { now?: Date; agenda?: boolean } = {}) {
-  const now = options.now ?? new Date()
+export async function meetingSummary(proj: ProjectRow, options: { now?: Date } = {}) {
+  return (await summaryWithAgenda(proj, options.now ?? new Date())).summary
+}
+
+/** The summary plus the live agenda with its tasks and people: a preview (starting a meeting freezes its own). */
+export async function meetingAgendaPreview(proj: ProjectRow, options: { now?: Date } = {}) {
+  const { summary, agenda } = await summaryWithAgenda(proj, options.now ?? new Date())
+  const [tasks, people] = await Promise.all([listProjectTaskDtos(proj.id, agendaTaskIds(agenda)), listSortPeople(proj)])
+  return { ...summary, agenda, tasks, people }
+}
+
+async function summaryWithAgenda(proj: ProjectRow, now: Date) {
   const settings = await getMeetingSettings(proj)
   const [since, [last], [open]] = await Promise.all([
     meetingSince(proj.id, now),
@@ -152,9 +162,7 @@ export async function meetingSummary(proj: ProjectRow, options: { now?: Date; ag
     open: open ? meetingRef(open) : null,
     counts: agendaCounts(agenda),
   }
-  if (!options.agenda) return summary
-  const [tasks, people] = await Promise.all([listProjectTaskDtos(proj.id, agendaTaskIds(agenda)), listSortPeople(proj)])
-  return { ...summary, agenda, tasks, people }
+  return { summary, agenda }
 }
 
 export type MeetingDto = {
