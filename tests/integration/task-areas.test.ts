@@ -217,9 +217,15 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
   })
 
   it('reads the epic map: its and its children’s tasks, linked tasks outside, edges, hidden projects', async () => {
-    const parent = await createEpic(f.proj, f.ownerId, { title: 'Product' })
+    const [hw] = await addDefaultAreas(f.proj.id, f.ownerId)
+    const parent = await createEpic(f.proj, f.ownerId, { title: 'Product', areaId: hw!.id })
     const child = await createEpic(f.proj, f.ownerId, { title: 'Part', parentEpicId: parent.id })
-    const a = await createTask(f.proj, f.ownerId, { title: 'A', epicId: parent.id, status: 'todo' })
+    const a = await createTask(f.proj, f.ownerId, {
+      title: 'A',
+      epicId: parent.id,
+      status: 'todo',
+      assigneeIds: [f.memberId],
+    })
     const b = await createTask(f.proj, f.ownerId, { title: 'B', epicId: child.id, status: 'todo' })
     const outside = await createTask(f.proj, f.ownerId, { title: 'Outside', status: 'todo' })
     const loose = await createTask(f.proj, f.ownerId, { title: 'Loose', epicId: parent.id })
@@ -236,6 +242,11 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
         { from: outside.id, to: a.id },
       ].sort((x, y) => x.from.localeCompare(y.from))
     )
+    const nodeA = map.tasks.find((t) => t.id === a.id)!
+    expect(nodeA.key).toBe(a.key)
+    expect(nodeA.assignees.map((p) => p.id)).toEqual([f.memberId])
+    expect(nodeA.area).toMatchObject({ id: hw!.id, inherited: 'epic' })
+    expect(map.tasks.find((t) => t.id === b.id)!.area).toMatchObject({ id: hw!.id, inherited: 'parent' })
     expect(map.tasks.find((t) => t.id === b.id)!.readiness).toBe('blocked')
     expect(map.truncated).toBe(false)
   })
