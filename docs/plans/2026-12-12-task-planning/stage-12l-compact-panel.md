@@ -33,14 +33,14 @@ unchanged.
 
 ### Pickers
 
-| Part      | Picker                                                              | Test ids kept                                         |
-| --------- | ------------------------------------------------------------------- | ----------------------------------------------------- |
-| Status    | `TaskFilterOptions` with status icons; Waiting asks why first (12A) | `task-detail-status`, `task-detail-status-<status>`   |
-| Assignees | `TaskFilterOptions`, multiple, searchable; stays open               | `task-detail-assignees`, `task-detail-assignee-<id>`  |
-| Due       | date input + Today / Tomorrow / Next Monday + Clear                 | `task-detail-due` (chip), `-due-input`, `-due-clear`  |
-| Priority  | `TaskFilterOptions` with priority icons                             | `task-detail-priority`, `task-detail-priority-<p>`    |
-| Epic      | `TaskFilterOptions`, searchable, "No epic" first                    | `task-detail-epic`, `task-detail-epic-<id>` / `-none` |
-| Labels    | `TaskLabelPicker` (search, create, toggle)                          | `task-detail-labels`, `task-detail-labels-option-<n>` |
+| Part      | Picker                                                                                  | Test ids kept                                                    |
+| --------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Status    | `TaskFilterOptions` with status icons; Waiting asks why first (12A)                     | `task-detail-status`, `task-detail-status-<status>`              |
+| Assignees | `TaskFilterOptions`, multiple, searchable; stays open                                   | `task-detail-assignees`, `task-detail-assignee-<id>`             |
+| Due       | date input with Set (or Enter) + Today / Tomorrow / Next week (`dueQuickPicks`) + Clear | `task-detail-due` (chip), `-due-input`, `-due-set`, `-due-clear` |
+| Priority  | `TaskFilterOptions` with priority icons                                                 | `task-detail-priority`, `task-detail-priority-<p>`               |
+| Epic      | `TaskFilterOptions`, searchable, "No epic" first                                        | `task-detail-epic`, `task-detail-epic-<id>` / `-none`            |
+| Labels    | `TaskLabelPicker` (search, create, toggle)                                              | `task-detail-labels`, `task-detail-labels-option-<n>`            |
 
 `TaskFilterOptions` gains two additive options: `optionTestid` (a prefix, so the panel's pickers keep their test
 ids) and a `lead` slot (icons before an option's label).
@@ -84,8 +84,13 @@ section; 12C's Agent section stays full-view only with "Copy agent prompt" in th
   label picker cannot be opened from another menu without changing it.
 - Choose fields… lists all switches in one box and the pane updates live, instead of a switch next to each chip:
   chips have no label column to hold a switch.
-- Due picker quick choices are Today, Tomorrow and Next Monday; a date before the start date is refused by the server
-  as before (toast).
+- A typed due date is saved with Set or Enter, not on every `change`: Chrome reports each typed date segment as a
+  change, so saving on change wrote half-typed dates. Quick choices reuse `dueQuickPicks` (the bulk bar's Today /
+  Tomorrow / Next week). A date before the start date is refused by the server as before (toast).
 - The chips are 28px from `sm` up and 32px on phones; the filter chips' 32px everywhere made the panel's two lines
   look heavy next to the 18px title.
+- Epic and labels each have one picker in a fixed place (epic first, labels last, `·` only between set parts), so
+  adding the first label or removing the last does not swap the open picker for another one.
+- Assignee picks made while a save is in flight wait in a small queue and are applied one by one (the picker stays
+  open for several picks; the panel refuses a second save of the same field meanwhile).
 - `TaskDetailFields` keeps its name (only the panel uses it) so 12B / 12G / 12C merges touch one known file.

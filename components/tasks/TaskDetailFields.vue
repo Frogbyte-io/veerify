@@ -12,18 +12,7 @@
       >
         <TaskStatusIcon :status="task.status" :size="14" class="shrink-0" />
         <span class="truncate">{{ statusLabel(task.status) }}</span>
-        <span
-          v-if="task.readiness === 'blocked'"
-          class="rounded-full border border-dashed px-1.5 text-[11px] leading-4 text-muted-foreground"
-          data-testid="task-readiness-blocked"
-          >Blocked</span
-        >
-        <span
-          v-else-if="task.readiness === 'ready'"
-          class="rounded-full bg-primary/12 px-1.5 text-[11px] leading-4 text-primary dark:text-info"
-          data-testid="task-readiness-ready"
-          >Ready</span
-        >
+        <TaskReadinessChip :task="task" class="h-4 px-1.5 text-[11px]" />
         <template #picker="{ close, phone }">
           <TaskFilterOptions
             :options="statusOptions"
@@ -77,7 +66,7 @@
         <template #picker="{ phone }">
           <TaskFilterOptions
             :options="memberOptions"
-            :value="assignedValue"
+            :value="shownAssignedValue"
             multiple
             searchable
             :fill="phone"
@@ -98,38 +87,42 @@
         :disabled="disabled || busy.due"
         width="w-64"
         testid="task-detail-due"
+        @open="openDue"
       >
-        <template v-if="task.dueDate">
-          <Icon
-            :name="dueTone === 'overdue' ? 'lucide:clock-alert' : 'lucide:calendar'"
-            :class="['h-3.5 w-3.5 shrink-0', dueToneClass]"
-            aria-hidden="true"
-          />
-          <span :class="['truncate', dueToneClass]" :data-tone="dueTone || 'none'">{{ dueLabel }}</span>
-        </template>
+        <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" class="text-[13px]" />
         <template v-else>
           <Icon name="lucide:plus" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Due date
         </template>
         <template #picker="{ close }">
           <div class="space-y-3 p-3">
-            <input
-              type="date"
-              :value="task.dueDate || ''"
-              :min="task.startDate || undefined"
-              aria-label="Due date"
-              class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
-              data-testid="task-detail-due-input"
-              @change="pickDue($event.target.value) && close()"
-            />
+            <!-- Typed dates are saved with Set or Enter: the input reports every segment typed as a change. -->
+            <form class="flex gap-1.5" @submit.prevent="pickDue(dueDraft) && close()">
+              <input
+                v-model="dueDraft"
+                type="date"
+                :min="task.startDate || undefined"
+                aria-label="Due date"
+                class="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+                data-testid="task-detail-due-input"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                class="h-9 sm:h-8"
+                :disabled="!validDraft || dueDraft === task.dueDate"
+                data-testid="task-detail-due-set"
+                >Set</Button
+              >
+            </form>
             <div class="flex flex-wrap gap-1.5">
               <Button
-                v-for="choice in dueChoices"
-                :key="choice.key"
+                v-for="(choice, index) in dueChoices"
+                :key="choice.value"
                 variant="outline"
                 size="sm"
-                :data-testid="`task-detail-due-${choice.key}`"
-                @click="pickDue(choice.date) && close()"
+                :data-testid="`task-detail-due-pick-${index}`"
+                @click="pickDue(choice.value) && close()"
               >
                 {{ choice.label }}
               </Button>
@@ -189,93 +182,31 @@
 
     <!-- Epic · area · labels: one muted line of what is set, each part opens its picker; "+" adds what is missing. -->
     <div
-      v-if="contextShown"
+      v-if="epicShown || labelsShown || hasArea()"
       class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
       data-testid="task-detail-context"
     >
-      <template v-for="(part, index) in contextParts" :key="part">
-        <span v-if="index" aria-hidden="true">·</span>
-        <TaskPropertyChip
-          v-if="part === 'epic'"
-          variant="link"
-          title="Epic"
-          hint="Change epic"
-          :aria-label="`Epic: ${task.epic.title}. Change epic`"
-          :disabled="disabled || busy.epic"
-          width="w-72"
-          testid="task-detail-epic"
-        >
-          <Icon name="lucide:layers" class="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span class="truncate">{{ task.epic.title }}</span>
-          <template #picker="{ close, phone }">
-            <TaskFilterOptions
-              :options="epicOptions"
-              :value="task.epicId || 'none'"
-              searchable
-              :fill="phone"
-              testid="task-detail-epic"
-              option-testid="task-detail-epic-"
-              @choose="
-                (id) => {
-                  close()
-                  pickEpic(id)
-                }
-              "
-            />
-          </template>
-        </TaskPropertyChip>
-        <!-- Stage 12G adds the task's area here (#287): the host passes it in the `area` slot. -->
-        <slot v-else-if="part === 'area'" name="area" />
-        <TaskLabelPicker
-          v-else-if="part === 'labels'"
-          :labels="labels"
-          :selected="labelIds"
-          :api="api"
-          :disabled="disabled || busy.labels"
-          testid="task-detail-labels"
-          @change="(_ids, delta) => saveLabels(delta)"
-          @created="$emit('label-created', $event)"
-        >
-          <template #trigger>
-            <button
-              type="button"
-              :class="linkClass"
-              :disabled="disabled || busy.labels"
-              title="Change labels"
-              :aria-label="`Labels: ${task.labels.map((label) => label.name).join(', ')}. Change labels`"
-              data-testid="task-detail-labels"
-            >
-              <span
-                v-for="label in task.labels"
-                :key="label.id"
-                class="inline-flex min-w-0 items-center gap-1"
-                :data-testid="`task-detail-label-${label.name}`"
-              >
-                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: label.color }" />
-                <span class="max-w-32 truncate">{{ label.name }}</span>
-              </span>
-            </button>
-          </template>
-        </TaskLabelPicker>
-      </template>
-
-      <!-- What is missing, added from the end of the line. -->
+      <!-- Fixed order, one picker each (a picker swapped for another would close while in use). -->
       <TaskPropertyChip
-        v-if="epicAddable"
+        v-if="epicShown"
         variant="link"
         title="Epic"
-        hint="Add to an epic"
-        aria-label="No epic. Add to an epic"
-        empty
+        :hint="task.epic ? 'Change epic' : 'Add to an epic'"
+        :aria-label="task.epic ? `Epic: ${task.epic.title}. Change epic` : 'No epic. Add to an epic'"
+        :empty="!task.epic"
         :disabled="disabled || busy.epic"
         width="w-72"
         testid="task-detail-epic"
       >
-        <Icon name="lucide:plus" class="h-3 w-3 shrink-0" aria-hidden="true" />Epic
+        <template v-if="task.epic">
+          <Icon name="lucide:layers" class="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span class="truncate">{{ task.epic.title }}</span>
+        </template>
+        <template v-else><Icon name="lucide:plus" class="h-3 w-3 shrink-0" aria-hidden="true" />Epic</template>
         <template #picker="{ close, phone }">
           <TaskFilterOptions
             :options="epicOptions"
-            value="none"
+            :value="task.epicId || 'none'"
             searchable
             :fill="phone"
             testid="task-detail-epic"
@@ -289,10 +220,14 @@
           />
         </template>
       </TaskPropertyChip>
+      <span v-if="task.epic && epicShown && (hasArea() || hasLabels)" aria-hidden="true">·</span>
+      <!-- Stage 12G adds the task's area here (#287): the host passes it in the `area` slot. -->
+      <slot name="area" />
+      <span v-if="hasArea() && hasLabels" aria-hidden="true">·</span>
       <TaskLabelPicker
-        v-if="labelsAddable"
+        v-if="labelsShown"
         :labels="labels"
-        :selected="[]"
+        :selected="labelIds"
         :api="api"
         :disabled="disabled || busy.labels"
         testid="task-detail-labels"
@@ -302,13 +237,28 @@
         <template #trigger>
           <button
             type="button"
-            :class="[linkClass, 'border border-dashed px-1.5']"
+            :class="[linkClass, hasLabels ? '' : 'border border-dashed px-1.5']"
             :disabled="disabled || busy.labels"
-            title="Add labels"
-            aria-label="No labels. Add labels"
+            :title="hasLabels ? 'Change labels' : 'Add labels'"
+            :aria-label="
+              hasLabels
+                ? `Labels: ${task.labels.map((label) => label.name).join(', ')}. Change labels`
+                : 'No labels. Add labels'
+            "
             data-testid="task-detail-labels"
           >
-            <Icon name="lucide:plus" class="h-3 w-3 shrink-0" aria-hidden="true" />Label
+            <template v-if="hasLabels">
+              <span
+                v-for="label in task.labels"
+                :key="label.id"
+                class="inline-flex min-w-0 items-center gap-1"
+                :data-testid="`task-detail-label-${label.name}`"
+              >
+                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: label.color }" />
+                <span class="max-w-32 truncate">{{ label.name }}</span>
+              </span>
+            </template>
+            <template v-else><Icon name="lucide:plus" class="h-3 w-3 shrink-0" aria-hidden="true" />Label</template>
           </button>
         </template>
       </TaskLabelPicker>
@@ -319,8 +269,8 @@
 </template>
 
 <script>
-import { dueTone, formatDueDate } from '~/lib/task-due'
-import { addDays, mondayOf, todayInZone } from '~/lib/task-timeline'
+import { dueQuickPicks } from '~/lib/task-quick-actions'
+import { todayInZone } from '~/lib/task-timeline'
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_STATUSES, TASK_STATUS_LABELS } from '~/lib/tasks'
 
 /** The chips under the title, in the order shown. */
@@ -355,7 +305,15 @@ export default {
   },
   emits: ['save', 'label-created'],
   data() {
-    return { waitingOpen: false }
+    return {
+      waitingOpen: false,
+      /** The due picker's typed date, saved with Set or Enter. */
+      dueDraft: '',
+      /** The viewer's date, read again whenever the due picker opens (a pane can stay open overnight). */
+      today: todayInZone(),
+      /** Assignee picks made while one is saving: applied one by one (each against the saved task). */
+      pendingAssignees: [],
+    }
   },
   computed: {
     assignees() {
@@ -366,6 +324,15 @@ export default {
     },
     assignedValue() {
       return this.assignees.map((person) => person.id).join(',')
+    },
+    /** What the assignee picker shows as chosen: the saved set with the waiting picks applied. */
+    shownAssignedValue() {
+      const ids = new Set(this.assignees.map((person) => person.id))
+      for (const id of this.pendingAssignees) {
+        if (ids.has(id)) ids.delete(id)
+        else ids.add(id)
+      }
+      return [...ids].join(',')
     },
     readinessText() {
       if (this.task.readiness === 'blocked') return ', blocked'
@@ -395,48 +362,35 @@ export default {
     labelIds() {
       return (this.task.labels || []).map((label) => label.id)
     },
-    /** The context line's set parts, in order (the area comes from the host's slot, Stage 12G). */
-    contextParts() {
-      if (this.personal) return []
-      const parts = []
-      if (this.shows('epic') && this.task.epic) parts.push('epic')
-      if (this.$slots.area) parts.push('area')
-      if (this.shows('labels') && this.task.labels?.length) parts.push('labels')
-      return parts
+    epicShown() {
+      return !this.personal && this.shows('epic')
     },
-    epicAddable() {
-      return !this.personal && this.shows('epic') && !this.task.epic
+    labelsShown() {
+      return !this.personal && this.shows('labels')
     },
-    labelsAddable() {
-      return !this.personal && this.shows('labels') && !this.task.labels?.length
-    },
-    contextShown() {
-      return this.contextParts.length > 0 || this.epicAddable || this.labelsAddable
+    hasLabels() {
+      return Boolean(this.task.labels?.length)
     },
     linkClass() {
       return 'inline-flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 sm:h-6'
     },
-    today() {
-      return todayInZone()
-    },
-    dueTone() {
-      return dueTone({ dueDate: this.task.dueDate, status: this.task.status }, this.today)
-    },
-    dueToneClass() {
-      if (this.dueTone === 'overdue') return 'font-medium text-red-600 dark:text-red-400'
-      if (this.dueTone === 'today') return 'font-medium text-amber-600 dark:text-amber-400'
-      return ''
-    },
-    dueLabel() {
-      return formatDueDate(this.task.dueDate, this.today)
+    validDraft() {
+      return /^\d{4}-\d{2}-\d{2}$/.test(this.dueDraft) && this.dueDraft >= '1900-01-01'
     },
     dueChoices() {
-      const today = this.today
-      return [
-        { key: 'today', label: 'Today', date: today },
-        { key: 'tomorrow', label: 'Tomorrow', date: addDays(today, 1) },
-        { key: 'next-week', label: 'Next Monday', date: addDays(mondayOf(today), 7) },
-      ]
+      return dueQuickPicks(this.today)
+    },
+  },
+  watch: {
+    'busy.assignees'(busy) {
+      if (!busy && this.pendingAssignees.length) {
+        const [next, ...rest] = this.pendingAssignees
+        this.pendingAssignees = rest
+        this.emitAssignee(next)
+      }
+    },
+    'task.id'() {
+      this.pendingAssignees = []
     },
   },
   methods: {
@@ -450,13 +404,20 @@ export default {
     priorityLabel(priority) {
       return TASK_PRIORITY_LABELS[priority] || 'None'
     },
+    /** Like `TaskAssignees`: first and last word. */
     initials(name) {
-      return (name || '?')
+      const parts = String(name || '?')
+        .trim()
         .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((word) => word[0].toUpperCase())
-        .join('')
+      return ((parts[0]?.[0] || '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase()
+    },
+    /** Whether the host passed an area (Stage 12G); a method, since `$slots` is not reactive for computeds. */
+    hasArea() {
+      return Boolean(this.$slots.area)
+    },
+    openDue() {
+      this.today = todayInZone()
+      this.dueDraft = this.task.dueDate || ''
     },
     firstName(name) {
       return (name || '').split(/\s+/)[0] || name
@@ -486,7 +447,13 @@ export default {
     isAssigned(userId) {
       return this.assignees.some((person) => person.id === userId)
     },
+    /** The picker stays open for several picks; one made while a save is in flight waits for it. */
     toggleAssignee(userId) {
+      if (this.busy.assignees || this.pendingAssignees.length)
+        this.pendingAssignees = [...this.pendingAssignees, userId]
+      else this.emitAssignee(userId)
+    },
+    emitAssignee(userId) {
       this.$emit('save', this.isAssigned(userId) ? { removeAssigneeIds: [userId] } : { addAssigneeIds: [userId] })
     },
     saveLabels(delta) {

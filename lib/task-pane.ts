@@ -59,15 +59,19 @@ export function panePartsFor(personal: boolean) {
  */
 const PREFS_VERSION = 2
 
-/** Parts a stored version had that the pane no longer shows; dropped when read. */
-const RETIRED_PARTS = new Set<string>(['github'])
+/** Parts each stored version had that later versions retired: dropped when an older value is read. */
+const RETIRED_PARTS: Record<number, string[]> = { 1: ['github'] }
 
-/** A stored `off` list in today's keys: known parts kept (each once), retired ones dropped. */
-export function migratePaneOff(off: unknown): PanePart[] {
+/**
+ * A stored `off` list (written by prefs version `version`; no `v` is 1) in today's keys: retired parts dropped,
+ * unknown values ignored, each part once.
+ */
+export function migratePaneOff(off: unknown, version: number = PREFS_VERSION): PanePart[] {
   if (!Array.isArray(off)) return []
-  const keys = off.filter(
-    (key): key is PanePart => typeof key === 'string' && !RETIRED_PARTS.has(key) && PART_KEYS.has(key)
+  const retired = new Set(
+    Object.entries(RETIRED_PARTS).flatMap(([since, parts]) => (version <= Number(since) ? parts : []))
   )
+  const keys = off.filter((key): key is PanePart => typeof key === 'string' && !retired.has(key) && PART_KEYS.has(key))
   return [...new Set(keys)]
 }
 
@@ -107,7 +111,8 @@ export function parsePanePrefs(raw: string | null | undefined): PanePrefs {
   const stored = value as Record<string, unknown>
   prefs.width = clampPaneWidth(stored.width)
   prefs.hidden = stored.hidden === true
-  prefs.off = migratePaneOff(stored.off)
+  const version = typeof stored.v === 'number' && Number.isInteger(stored.v) ? stored.v : 1
+  prefs.off = migratePaneOff(stored.off, version)
   return prefs
 }
 
