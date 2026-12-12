@@ -25,6 +25,18 @@ vi.mock('../../server/services/discord', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   queueDiscordEvent: discord.queueDiscordEvent,
 }))
+// A test can hold task writes (`bulkGate.hold`) to race a decision with End.
+const bulkGate = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }))
+vi.mock('../../server/services/tasks/bulk', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../server/services/tasks/bulk')>()
+  return {
+    ...actual,
+    runTaskBulk: async (...args: Parameters<typeof actual.runTaskBulk>) => {
+      if (bulkGate.hold) await bulkGate.hold()
+      return actual.runTaskBulk(...args)
+    },
+  }
+})
 vi.mock('../../server/utils/notifications', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   notifyProjectMembers: vi.fn(async () => [] as string[]),
@@ -244,6 +256,98 @@ describe('meeting mode (real Postgres)', () => {
     const next = await meetingSummary(proj)
     expect(next.last?.id).toBe(meetingId)
     expect(next.counts.wins).toBe(0)
+  })
+
+  it('a decision still writing when the meeting ends is in the recap, which waits for it (#281)', async () => {
+    const t = await createTask(proj, f.ownerId, { title: 'Decided at the end', status: 'todo' })
+    const { view } = await startMeeting(proj, actor)
+    const meetingId = view.meeting.id
+    let entered!: () => void
+    const writing = new Promise<void>((resolve) => (entered = resolve))
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    bulkGate.hold = async () => {
+      entered()
+      await released
+    }
+    try {
+      const deciding = recordMeetingDecision(proj, meetingId, actor, {
+        step: 'unowned',
+        action: 'change',
+        taskId: t.id,
+        patch: { assigneeIds: [f.memberId] },
+      })
+      await writing
+      // End while the decision writes its task: the meeting ends, the recap waits (and so does End's answer).
+      const ending = endMeeting(proj, meetingId)
+      await vi.waitFor(async () => {
+        const [current] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+        expect(current.endedAt).not.toBeNull()
+      })
+      expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
+      release()
+      const decided = await deciding
+      expect(decided.decision.who).toBe(f.memberId)
+      const endedView = await ending
+      expect(endedView.ended).toBe(true)
+      // End's screen shows the same recap that went to Discord.
+      expect(endedView.view.meeting.decisions).toHaveLength(1)
+    } finally {
+      bulkGate.hold = null
+    }
+    expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
+    const [, event] = discord.queueDiscordEvent.mock.calls[0]
+    expect(event).toMatchObject({ type: 'meeting_recap', meeting: { id: meetingId } })
+    const lines = (event.recap.groups as { lines: string[] }[]).flatMap((group) => group.lines)
+    expect(lines.join('\n')).toContain(`${t.key}:`)
+    const [row] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+    expect(row.inFlight).toEqual([])
+    expect(row.decisions).toHaveLength(1)
+  })
+
+  it('a decision that fails releases its slot; an entry left by a crash does not hold the recap', async () => {
+    const { view } = await startMeeting(proj, actor)
+    const meetingId = view.meeting.id
+    await expect(
+      recordMeetingDecision(proj, meetingId, actor, {
+        step: 'unowned',
+        action: 'change',
+        taskId: 'no-such-task',
+        patch: { assigneeIds: [f.memberId] },
+      })
+    ).rejects.toMatchObject({ statusCode: 404 })
+    const [afterFailure] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+    expect(afterFailure.inFlight).toEqual([])
+    // A crash left an entry behind long ago: End does not wait for it.
+    await db
+      .update(taskMeeting)
+      .set({ inFlight: [{ id: 'lost', at: new Date(Date.now() - 10 * 60_000).toISOString() }] })
+      .where(eq(taskMeeting.id, meetingId))
+    expect((await endMeeting(proj, meetingId)).ended).toBe(true)
+    expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a recap held back for a decision that never finished goes out with the next summary, once', async () => {
+    const { view } = await startMeeting(proj, actor)
+    const meetingId = view.meeting.id
+    await db
+      .update(taskMeeting)
+      .set({ inFlight: [{ id: 'crashed', at: new Date().toISOString() }] })
+      .where(eq(taskMeeting.id, meetingId))
+    expect((await endMeeting(proj, meetingId)).ended).toBe(true)
+    expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
+    // Not yet stale: still waiting.
+    await meetingSummary(proj)
+    expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
+    await db
+      .update(taskMeeting)
+      .set({ inFlight: [{ id: 'crashed', at: new Date(Date.now() - 1000).toISOString() }] })
+      .where(eq(taskMeeting.id, meetingId))
+    await meetingSummary(proj, { now: new Date(Date.now() + 5 * 60_000) })
+    await meetingSummary(proj, { now: new Date(Date.now() + 5 * 60_000) })
+    expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
+    const [row] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+    expect(row.inFlight).toEqual([])
   })
 
   it('closes a stale open meeting quietly when the next one starts', async () => {

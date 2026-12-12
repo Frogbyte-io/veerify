@@ -25,18 +25,23 @@
  *         schema: { type: string, enum: ['1'] }
  *         description: "1: include the live agenda with its tasks"
  *     responses:
- *       200: { description: The meeting summary }
+ *       200: { description: "The meeting summary; `enabled` is false when the workspace hid the meeting (Workspace settings)" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project not found }
  */
 import { getQuery } from 'h3'
 import { meetingAgendaPreview, meetingSummary } from '~/server/services/tasks/meetings'
+import { loadTaskPlanningTools } from '~/server/services/tasks/planning-tools'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 
 export default defineEventHandler(async (event) => {
   const { project } = await requireTasksAccess(event)
   const preview = getQuery(event).agenda === '1'
-  return createSuccessResponse(preview ? await meetingAgendaPreview(project) : await meetingSummary(project))
+  const [summary, tools] = await Promise.all([
+    preview ? meetingAgendaPreview(project) : meetingSummary(project),
+    loadTaskPlanningTools(project.organizationId),
+  ])
+  return createSuccessResponse({ ...summary, enabled: tools.meeting })
 })

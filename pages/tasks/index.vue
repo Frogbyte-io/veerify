@@ -1570,8 +1570,10 @@ export default {
       if (this.singleProjectId) this.sortOpen = true
     },
 
-    onSortApplied({ succeeded, failed }) {
-      if (succeeded) toast.success(succeeded === 1 ? 'Applied 1 change' : `Applied ${succeeded} changes`)
+    onSortApplied({ succeeded, failed, reviewed }) {
+      const changed = succeeded ? `Applied ${succeeded} ${succeeded === 1 ? 'change' : 'changes'}` : ''
+      const marked = reviewed ? `${reviewed} ${reviewed === 1 ? 'task' : 'tasks'} marked as sorted` : ''
+      if (changed || marked) toast.success([changed, marked].filter(Boolean).join(', '))
       if (!failed) this.sortOpen = false
       // The refresh re-reads the counts, the Sort count included.
       this.refresh()

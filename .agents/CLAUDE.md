@@ -305,10 +305,12 @@ project is a filter (`lib/task-view-config.ts`).
 ### Sort in rounds (Stage 12D)
 
 New tasks of a project (open, last 14 days, no priority or nobody assigned, and nobody changed status, priority or
-assignees since creation) are sorted in `TaskSortRounds` (board banner, header Sort button; 12H opens it from a
-meeting through its props/events). Round logic and the changes list live only in `lib/task-sort-rounds.ts` (the view,
-`POST /api/tasks/sort-suggestions` rules and the MCP `sort_tasks` share it); Apply always goes through
-`POST /api/tasks/bulk`. Suggest uses the workspace AI key (`callOrgLlm`), never logs descriptions, rules otherwise.
+assignees since creation, nor placed it in a sort that changed nothing: `sort_reviewed` activity) are sorted in
+`TaskSortRounds` (board banner, header Sort button; 12H opens it from a meeting through its props/events). Round logic
+and the changes list live only in `lib/task-sort-rounds.ts` (the view, `POST /api/tasks/sort-suggestions` rules and
+the MCP `sort_tasks` share it); Apply always goes through `POST /api/tasks/bulk`, plus `POST …/sort/reviewed` for placed
+tasks it does not change (`sortReviewedIds`). Suggest uses the workspace AI key (`callOrgLlm`), never logs
+descriptions, rules otherwise.
 
 ### Tasks meeting (Stage 12H)
 
@@ -321,6 +323,11 @@ Plan: `docs/plans/2026-12-12-task-planning/stage-12h-meeting.md`. A project's we
 - New reasons for the Stuck step go in `STUCK_PROVIDERS`, filters for "Ready, nobody on it" in `READY_FILTERS`
   (`meeting-agenda.ts`); 12A plugs waiting / blocked in there.
 - Epics have no comments: the recap lives on `/tasks/meetings` and goes to Discord (`meeting_recap`).
+- Anything that writes tasks for an open meeting holds a `task_meeting.in_flight` entry (`claimSlot` / `releaseSlot`)
+  while it writes, so End can hold the recap back until it is recorded (#281). Never hold the meeting row lock across
+  task writes.
+- Workspace switches (`lib/task-planning-tools.ts`, `organization.settings.tasksSortEnabled` / `tasksMeetingEnabled`)
+  only hide Sort and the meeting in the app; the API and MCP keep working.
 
 ### Notification channels and emails
 

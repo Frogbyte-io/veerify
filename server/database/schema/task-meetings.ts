@@ -56,6 +56,9 @@ export const taskMeeting = pgTable(
     // The step lists, frozen when the meeting starts.
     agenda: jsonb('agenda').$type<MeetingAgenda>().notNull(),
     decisions: jsonb('decisions').$type<MeetingDecision[]>().notNull().default([]),
+    // Decisions and undos still writing their tasks (#281): End posts the recap only once none is left, else the last
+    // one to finish posts it. `at` lets End skip an entry left behind by a crash.
+    inFlight: jsonb('in_flight').$type<{ id: string; at: string }[]>().notNull().default([]),
   },
   (table) => ({
     // One open meeting per project: starting again resumes it.

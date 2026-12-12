@@ -169,3 +169,18 @@ be in the project; `sort` takes up to 100 `{ taskId, patch }` (the sort view's `
     log; Undo works per decision), so a mistake can be corrected without Undo.
 14. **Time zone** of the meeting is set in its settings (the saving admin's browser zone by default); "today" for
     overdue is measured in it.
+15. **A decision racing with End is in the recap (#281).** No lock is held while tasks are written (the bulk service
+    uses its own transactions, and a held row lock plus a bulk connection per decision could drain a small pool).
+    Instead a decision or undo first adds itself to `task_meeting.in_flight` (only while the meeting is open, in one
+    `UPDATE … WHERE ended_at IS NULL`), writes its tasks, then removes itself and appends the decision under the row
+    lock. End ends the meeting under the same lock; while entries are in flight it does not post the recap, and the
+    last of them to finish posts it, with its change in it. Entries older than 2 minutes at End are treated as left
+    behind by a crash and not waited for; if End held the recap for an entry that never finishes, the next meeting
+    summary read (the card) posts it once the entry is 2 minutes old. End's own answer waits up to 3 s for the
+    entries, so the end screen shows the recap Discord gets. A stale meeting closed by the next Start clears its
+    entries (no recap, as before). New migration (0123, one column).
+16. **Workspace switch for Sort and Meeting (#273).** Owners and admins can hide each tool in Workspace settings →
+    General → Tasks planning (`organization.settings.tasksSortEnabled` / `tasksMeetingEnabled`, on by default, no
+    migration). Off hides the buttons, the Sort banner and the meeting card; `GET …/sort` and `GET …/meeting` say
+    `enabled: false`. The API and the MCP tools keep working: it is a way to keep the board quiet while the tools are
+    tried, not a permission.

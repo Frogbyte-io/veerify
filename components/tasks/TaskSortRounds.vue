@@ -104,7 +104,10 @@
     >
       <div class="max-w-3xl">
         <h2 class="text-lg font-semibold">{{ changesTitle }}</h2>
-        <p class="text-sm text-muted-foreground">Nothing is saved until you apply.</p>
+        <p class="text-sm text-muted-foreground">
+          Nothing is saved until you apply.
+          <span v-if="reviewed.length" data-testid="task-sort-reviewed">{{ reviewedText }}</span>
+        </p>
       </div>
       <div v-if="changes.length" class="max-w-3xl divide-y rounded-lg border bg-card">
         <div
@@ -124,7 +127,11 @@
         </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <Button :disabled="!changes.length || applying" data-testid="task-sort-apply" @click="apply">
+        <Button
+          :disabled="(!changes.length && !reviewed.length) || applying"
+          data-testid="task-sort-apply"
+          @click="apply"
+        >
           <Icon v-if="applying" name="lucide:loader-circle" class="mr-2 h-4 w-4 animate-spin" />
           {{ applyLabel }}
         </Button>
@@ -265,6 +272,7 @@ import {
   SORT_UP_FOR_GRABS,
   sortBulkBody,
   sortChanges,
+  sortReviewedIds,
   START_COLUMNS,
   stepSelection,
   undoLast,
@@ -280,7 +288,8 @@ const DRAG_THRESHOLD_PX = 6
  * Sort in rounds (Stage 12D): a full-screen view that sorts a project's new tasks by priority, when to start and who,
  * by drag, keys or tap-then-column, with Suggest. Nothing is saved until Apply, which sends one bulk update. Used from
  * the Tasks board and (12H) from a meeting: `taskIds` limits the cards, `closeLabel` names the way back, and with
- * `applyChanges: false` the host applies the `finish` payload itself.
+ * `applyChanges: false` the host applies the `finish` payload itself: `items` through bulk and `reviewed` (placed,
+ * unchanged) through `POST …/sort/reviewed`, so they stop counting as new.
  */
 export default {
   name: 'TaskSortRounds',
@@ -307,6 +316,8 @@ export default {
       suggesting: false,
       suggestRequest: 0,
       applying: false,
+      /** Unchanged tasks already marked as sorted by an earlier Apply (a retry after failures does not mark again). */
+      marked: [],
       applyError: null,
       /** Task id → error message of the last Apply. */
       failures: {},
@@ -387,7 +398,19 @@ export default {
     },
     applyLabel() {
       const n = this.changes.length
+      if (!n && this.reviewed.length) return 'Mark as sorted'
       return n === 1 ? 'Apply 1 change' : `Apply ${n} changes`
+    },
+    /** Placed but unchanged: applying marks them as sorted, so they do not come back. */
+    reviewed() {
+      if (!this.session) return []
+      return sortReviewedIds(this.session, this.tasks, this.changes).filter((id) => !this.marked.includes(id))
+    },
+    reviewedText() {
+      const n = this.reviewed.length
+      return n === 1
+        ? '1 task stays as it is and is marked as sorted.'
+        : `${n} tasks stay as they are and are marked as sorted.`
     },
   },
   watch: {
@@ -425,6 +448,7 @@ export default {
         this.tasks = (data.tasks || []).filter((task) => !only || only.has(task.id))
         this.people = (data.people || []).map(({ userId, name, image }) => ({ userId, name, image }))
         this.session = createSortSession(this.tasks.map((task) => task.id))
+        this.marked = []
         this.suggestions = {}
         this.suggestSource = null
         this.failures = {}
@@ -568,15 +592,32 @@ export default {
 
     async apply() {
       const changes = this.changes
-      if (!changes.length || this.applying) return
+      const reviewed = this.reviewed
+      if ((!changes.length && !reviewed.length) || this.applying) return
       const body = sortBulkBody(this.projectId, changes)
-      this.$emit('finish', { changes, items: body.items })
+      this.$emit('finish', { changes, items: body.items, reviewed })
       if (!this.applyChanges) return
       this.applying = true
       this.applyError = null
+      // Unchanged tasks are marked beside the changes: if the changes fail, they are still sorted.
+      const marking = reviewed.length
+        ? $fetch(`/api/tasks/projects/${this.projectId}/sort/reviewed`, {
+            method: 'POST',
+            body: { taskIds: reviewed },
+          }).then((response) => {
+            this.marked = [...this.marked, ...reviewed]
+            return response?.data?.marked?.length ?? 0
+          })
+        : Promise.resolve(0)
+      const changing = changes.length
+        ? $fetch('/api/tasks/bulk', { method: 'POST', body })
+        : Promise.resolve({ data: {} })
+      const [markedResult, changedResult] = await Promise.allSettled([marking, changing])
+      const markedCount = markedResult.status === 'fulfilled' ? markedResult.value : 0
       try {
-        const response = await $fetch('/api/tasks/bulk', { method: 'POST', body })
-        const data = response?.data || {}
+        if (markedResult.status === 'rejected') throw markedResult.reason
+        if (changedResult.status === 'rejected') throw changedResult.reason
+        const data = changedResult.value?.data || {}
         const failures = {}
         for (const result of data.results || []) {
           if (!result.ok) failures[result.taskId] = result.error?.message || 'Could not be changed'
@@ -587,15 +628,22 @@ export default {
           results: data.results || [],
           succeeded: data.succeeded || 0,
           failed: data.failed || 0,
+          reviewed: markedCount,
         })
         if (data.failed) {
           // The changed tasks are done; the failed ones stay listed to try again.
           const ok = new Set((data.results || []).filter((r) => r.ok).map((r) => r.taskId))
+          // Changed ones are not "kept as they were" on a retry.
+          this.marked = [...this.marked, ...ok]
           this.tasks = this.tasks.map((task) => (ok.has(task.id) ? { ...task, ...this.patched(task, changes) } : task))
           this.applyError = `${data.failed} of ${changes.length} could not be changed.`
         }
       } catch (err) {
         this.applyError = apiErrorMessage(err, 'Could not apply the changes')
+        // Something was written (tasks marked as sorted): the host refreshes its counts.
+        if (markedCount) {
+          this.$emit('applied', { changes, results: [], succeeded: 0, failed: changes.length, reviewed: markedCount })
+        }
       } finally {
         this.applying = false
       }

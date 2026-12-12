@@ -8175,6 +8175,14 @@ export const openapiPaths = {
                         "format": "email"
                       },
                       "description": "Lower-cased and de-duplicated on save"
+                    },
+                    "tasksSortEnabled": {
+                      "type": "boolean",
+                      "description": "Tasks: show Sort in rounds (default true). Off hides it in the app; the API keeps working"
+                    },
+                    "tasksMeetingEnabled": {
+                      "type": "boolean",
+                      "description": "Tasks: show the weekly meeting (default true). Off hides it in the app; the API keeps working"
                     }
                   }
                 }
@@ -23194,7 +23202,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "The meeting summary"
+          "description": "The meeting summary; `enabled` is false when the workspace hid the meeting (Workspace settings)"
         },
         "401": {
           "description": "Not authenticated"
@@ -23847,7 +23855,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "New tasks to sort in rounds",
-      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. `enabled` is false when the workspace hid Sort (Workspace settings; the app then shows no Sort button). Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskSortCandidates",
       "security": [
         {
@@ -23881,7 +23889,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ total, tasks, people }` (or `{ total }` with count=1)"
+          "description": "`{ total, tasks, people, enabled }` (or `{ total, enabled }` with count=1)"
         },
         "401": {
           "description": "Not authenticated"
@@ -23891,6 +23899,77 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/sort/reviewed": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Mark sorted tasks that did not change",
+      "description": "Marks tasks that a sort placed without changing them (None, no move, Up for grabs while nobody is assigned) as sorted, so they no longer count as new in `GET /api/tasks/projects/{projectId}/sort`. Each gets a `sort_reviewed` activity entry; nothing else changes. Send the tasks the sort placed but `POST /api/tasks/bulk` did not change; cards left unsorted stay new. Ids that are not live tasks of the project are left out, and so are tasks that are no longer new (marking twice records nothing). Any project member, with the Tasks tool on; 30 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "markTaskSortReviewed",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "taskIds"
+              ],
+              "properties": {
+                "taskIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ marked }`: the ids of the tasks marked as sorted"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     }

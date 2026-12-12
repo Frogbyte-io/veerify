@@ -14,6 +14,7 @@ import {
   SORT_UP_FOR_GRABS,
   sortBulkBody,
   sortChanges,
+  sortReviewedIds,
   START_COLUMNS,
   stepSelection,
   undoLast,
@@ -205,6 +206,26 @@ describe('sortChanges', () => {
       taskId: '3',
       patch: { priority: 'urgent', status: 'todo', assigneeIds: [] },
     })
+  })
+
+  it('lists placed tasks that change nothing as reviewed, never unsorted or changed ones', () => {
+    const cols = (round: 'priority' | 'start' | 'who') => ids(roundColumns(round, PEOPLE))
+    const tasks = [task('1'), task('2'), task('3'), task('4')]
+    let s = createSortSession(tasks.map((t) => t.id))
+    s = placeCards(
+      s,
+      [
+        { taskId: '1', columnId: 'none' },
+        { taskId: '2', columnId: 'high' },
+      ],
+      cols('priority')
+    )
+    s = advance(s)
+    s = placeCards(s, [{ taskId: '3', columnId: 'later' }], cols('start'))
+    const changes = sortChanges(s, tasks, PEOPLE)
+    expect(changes.map((c) => c.taskId)).toEqual(['2'])
+    // 1: None on a task without a priority; 3: Later keeps Backlog; 4: never placed, stays new.
+    expect(sortReviewedIds(s, tasks, changes)).toEqual(['1', '3'])
   })
 
   it('closes Won’t do as done and ignores Who for it', () => {
