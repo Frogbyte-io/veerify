@@ -8,7 +8,7 @@
       :title="chip.title"
       :data-testid="`task-chip-${chip.kind}`"
     >
-      <Icon v-if="chip.icon" :name="chip.icon" />
+      <Icon v-if="chip.icon" :name="chip.icon" class="shrink-0" />
       <span class="min-w-0 truncate">{{ chip.text }}</span>
     </Badge>
   </span>
@@ -65,9 +65,9 @@ export default {
   methods: {
     chipClass(kind) {
       // As tall as the line it sits on. Badges never shrink by default; these do (and truncate their text), so a chip
-      // never paints over its neighbours when the meta line is short of room. Start-aligned with a shrinking text span:
-      // a centred badge clipped a long Waiting reason on both sides ("…firmed by the…").
-      const base = 'h-4 min-w-0 shrink justify-start py-0 leading-4 [&>svg]:shrink-0'
+      // never paints over its neighbours when the meta line is short of room. Only the text span shrinks (start-aligned,
+      // ellipsis at the end); the icon keeps its size.
+      const base = 'h-4 min-w-0 shrink justify-start py-0 leading-4'
       if (kind === 'blocked') return `${base} max-w-40 border-dashed font-normal text-muted-foreground`
       if (kind === 'waiting') return `${base} max-w-52 border-transparent bg-task-waiting-soft text-task-waiting`
       return `${base} max-w-40`
