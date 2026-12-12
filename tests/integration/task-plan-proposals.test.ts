@@ -366,7 +366,7 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
     expect(refusal?.code).toBe('NO_VALID_CHANGES')
   })
 
-  it('notifies the project admins (not the proposer) of a proposal, honouring taskPlanSuggestions (#289)', async () => {
+  it('notifies the project admins of a proposal, once per unread burst, honouring taskPlanSuggestions (#289)', async () => {
     const plans = () =>
       db
         .select()
@@ -381,12 +381,17 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
     expect(sent[0]).toMatchObject({ actorUserId: f.memberId, link: planPanelLink(f.proj.id) })
     expect(sent[0]!.body).toMatch(/proposed 1 change/)
 
-    // An admin proposing does not notify themselves.
-    await db.delete(notification).where(eq(notification.projectId, f.proj.id))
-    await propose([{ kind: 'risk', task: a.key, reason: 'Late', text: 'Late parts' }], f.ownerId)
-    expect(await plans()).toHaveLength(0)
+    // A burst: the owner still has it unread, so the next proposal adds nothing.
+    await propose([{ kind: 'risk', task: a.key, reason: 'Late', text: 'Late parts' }])
+    expect(await plans()).toHaveLength(1)
+
+    // Read: the next one is told again, also when the admin's own agent (their key) proposed it.
+    await db.update(notification).set({ isRead: true }).where(eq(notification.projectId, f.proj.id))
+    await propose([{ kind: 'risk', task: a.key, reason: 'Own agent', text: 'Own agent' }], f.ownerId)
+    expect(await plans()).toHaveLength(2)
 
     // The switch off: nothing.
+    await db.delete(notification).where(eq(notification.projectId, f.proj.id))
     await db
       .update(user)
       .set({ settings: { notificationPreferences: { taskPlanSuggestions: false } } })

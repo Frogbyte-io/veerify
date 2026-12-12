@@ -140,7 +140,7 @@ title` — the format `get_project_plan` returns and the generator sends.
 All through `requireTasksAccess` (session or personal key). Proposing is limited to 30 per minute per user. OpenAPI on
 every route (`yarn openapi:generate`). Changes publish `tasks.changed`. Storing, applying or dismissing a proposal
 publishes `plan.changed` on the project channel, and open panels read their proposals again (#289). A new proposal
-notifies the project's admins except the proposer (`task_plan_proposed`, Settings → Notifications → "Plan
+notifies the project's admins (one per unread burst, decision 10) (`task_plan_proposed`, Settings → Notifications → "Plan
 suggestions", key `taskPlanSuggestions`, push offered), linking to `/tasks?view=all&project=<id>&layout=map&plan=1`
 (`server/services/tasks/plan-notify.ts`).
 
@@ -227,6 +227,9 @@ A resolved change (`PlanChangeDto`) adds `task`, `needs`, `other` (`{ id, key, t
    applied. A crash between the two leaves the change open; applying it again changes nothing and records it.
 9. **Plan with AI checks the open-proposal cap before asking the provider**, so a full project never pays for an
    answer it cannot store.
-10. **Proposal notifications go to project admins** (workspace owners/admins and project admins), never the proposer,
-    for agent proposals and for a teammate's Plan with AI alike (#289). Admins are the people who decide on the
-    project's structure; plain members see suggestions when they open the panel. One switch, on by default.
+10. **Proposal notifications go to project admins** (workspace owners/admins and project admins) for agent proposals
+    and for a teammate's Plan with AI alike (#289). Admins decide on the project's structure; plain members see
+    suggestions when they open the panel. Whoever clicked Plan with AI is not told about their own run, but an admin
+    whose own agent (personal key) proposed is, since the agent works on its own. An admin with an unread plan
+    notification of the project from the last hour is not told again, so an agent's burst is one notification. One
+    switch, on by default.
