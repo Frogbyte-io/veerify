@@ -36,6 +36,7 @@ import { db } from '~/server/database/drizzle'
 import { feedback, feedbackComment } from '~/server/database/schema/feedback'
 import { requireProjectAccess } from '~/server/utils/project-access'
 import { commentTombstoneId, recordImportTombstone } from '~/server/services/imports/tombstones'
+import { requireFeedbackOn } from '~/server/utils/feedback-access'
 
 export default defineEventHandler(async (event) => {
   const session = await optionalAuth(event)
@@ -82,7 +83,7 @@ export default defineEventHandler(async (event) => {
   let isTeamMember = false
   if (session?.user) {
     try {
-      await requireProjectAccess(fb.projectId, session.user.id)
+      requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id))
       isTeamMember = true
     } catch {
       isTeamMember = false

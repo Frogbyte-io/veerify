@@ -25,7 +25,7 @@
       <template #default="{ active }">
         <div class="grid gap-6" data-testid="support-settings-sections">
           <SettingsSection
-            v-if="canManageProjectSupport"
+            v-if="canManageProjectSupport && feedbackEnabled"
             v-show="active === 'project-policy'"
             id="project-policy"
             class="scroll-mt-16"
@@ -1264,6 +1264,7 @@ export default {
       activeProjectId: '',
       activeProject: null,
       supportDisabled: false,
+      feedbackEnabled: true,
       inboxes: [],
       selectedInboxId: '',
       members: [],
@@ -1414,7 +1415,10 @@ export default {
     sectionLinks() {
       if (!this.hasInboxes || !this.selectedInboxId) return []
       const links = INBOX_SECTIONS.slice()
-      if (this.canManageProjectSupport) links.push(...PROJECT_SECTIONS)
+      // The policy links feedback to contacts, so it only shows while Feedback is on.
+      if (this.canManageProjectSupport) {
+        links.push(...PROJECT_SECTIONS.filter((section) => section.id !== 'project-policy' || this.feedbackEnabled))
+      }
       return links
     },
 
@@ -1591,6 +1595,7 @@ export default {
         this.activeProjectId = activeProjectData.id
         this.activeProject = activeProjectData
         this.supportDisabled = activeContext.modules?.supportEnabled === false
+        this.feedbackEnabled = activeContext.modules?.feedbackEnabled !== false
         if (this.supportDisabled) {
           this.isLoading = false
           return

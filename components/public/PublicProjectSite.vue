@@ -19,6 +19,12 @@
         @title="pageTitle = $event"
       />
       <PublicTestimonials v-else-if="activeTab === 'testimonials'" :org-slug="orgSlug" :project-slug="projectSlug" />
+      <!-- `/` with Feedback off: open the first tool that is on, or say there is nothing to see -->
+      <PublicFirstTool
+        v-else-if="projectData?.modules && !projectData.modules.feedbackEnabled"
+        :project-data="projectData"
+        :paths="paths"
+      />
       <PublicFeedbackBoard
         v-else
         :key="productSlug || ''"

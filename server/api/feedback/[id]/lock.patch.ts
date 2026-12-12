@@ -28,6 +28,7 @@ import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireProjectAccess } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
+import { requireFeedbackOn } from '~/server/utils/feedback-access'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
@@ -50,7 +51,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  await requireProjectAccess(fb.projectId, session.user.id)
+  requireFeedbackOn(await requireProjectAccess(fb.projectId, session.user.id))
 
   const [updated] = await db
     .update(feedback)

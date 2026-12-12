@@ -78,7 +78,9 @@ test.beforeAll(async ({ browser }) => {
   const page = await browser.newPage()
   try {
     await loginViaProgrammaticPage(page, owner)
-    const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks Repeat ${RUN}`, slug: SLUG } })
+    const created = await page.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: `E2E Tasks Repeat ${RUN}`, slug: SLUG },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
@@ -295,7 +297,7 @@ test("a personal task's link to its conversation opens it while another project 
   const task = (await created.json()).data as { id: string; key: string }
   // Another project of this workspace, whose Inbox is off: the Inbox page would boot from it.
   const made = await page.request.post('/api/projects', {
-    data: { name: `E2E No Inbox ${RUN}`, slug: `e2e-tasks-no-inbox-${RUN}` },
+    data: { tools: ['feedbackEnabled'], name: `E2E No Inbox ${RUN}`, slug: `e2e-tasks-no-inbox-${RUN}` },
   })
   expect(made.status(), await made.text()).toBe(201)
   const other = (await made.json()).data.project as { id: string }
