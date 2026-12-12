@@ -32,6 +32,8 @@ export const TASK_ACTIVITY_KINDS = [
   'unlock_added',
   'unlock_removed',
   'dependencies_dropped',
+  // Stage 12G: the task's own area changed (`to` null: it takes its epic's again).
+  'area_changed',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -43,6 +45,8 @@ export type TaskSnapshot = {
   priority: string
   title: string
   epicId: string | null
+  /** The task's own area (Stage 12G); absent counts as none. */
+  areaId?: string | null
   assigneeIds: string[]
   /** Calendar dates `YYYY-MM-DD`; absent counts as no date. */
   startDate?: string | null
@@ -52,7 +56,7 @@ export type TaskSnapshot = {
 }
 
 const FIELD_KINDS: [
-  keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate' | 'recurrence'>,
+  keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate' | 'recurrence' | 'areaId'>,
   TaskActivityKind,
 ][] = [
   ['title', 'title_changed'],
@@ -67,6 +71,9 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   const entries: TaskActivityEntry[] = []
   for (const [field, kind] of FIELD_KINDS) {
     if (before[field] !== after[field]) entries.push({ kind, data: { from: before[field], to: after[field] } })
+  }
+  if ((before.areaId ?? null) !== (after.areaId ?? null)) {
+    entries.push({ kind: 'area_changed', data: { from: before.areaId ?? null, to: after.areaId ?? null } })
   }
   const added = after.assigneeIds.filter((id) => !before.assigneeIds.includes(id))
   const removed = before.assigneeIds.filter((id) => !after.assigneeIds.includes(id))
@@ -154,6 +161,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `renamed it to "${String(to)}"`
     case 'epic_changed':
       return to ? 'changed the epic' : 'removed the epic'
+    case 'area_changed':
+      return to ? 'changed the area' : 'set the area to follow the epic'
     case 'dates_changed':
       return describeDates(from, to)
     case 'recurrence_changed': {

@@ -18772,6 +18772,11 @@ export const openapiPaths = {
                       "nullable": true,
                       "description": "Date it comes back to todo by itself (only with status waiting)"
                     },
+                    "areaId": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "An area of the task's project, or null to take its epic's area"
+                    },
                     "priority": {
                       "type": "string",
                       "enum": [
@@ -18867,6 +18872,10 @@ export const openapiPaths = {
                             "format": "date",
                             "nullable": true,
                             "description": "Date it comes back to todo by itself (only with status waiting)"
+                          },
+                          "areaId": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "priority": {
                             "type": "string",
@@ -19323,6 +19332,14 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "area",
+          "schema": {
+            "type": "string",
+            "description": "An area id (tasks whose area, own or from their epic, has that area's name in any project in view) or none"
+          }
+        },
+        {
+          "in": "query",
           "name": "readiness",
           "schema": {
             "type": "string",
@@ -19610,6 +19627,14 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "area",
+          "schema": {
+            "type": "string",
+            "description": "An area id of the project or none, on the task's area (its own, else its epic's)"
+          }
+        },
+        {
+          "in": "query",
           "name": "readiness",
           "schema": {
             "type": "string",
@@ -19623,7 +19648,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt"
+          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), areaId (its own), area (effective: id, name, color, inherited epic|parent|null), createdByUserId, createdAt, updatedAt, completedAt"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -19750,6 +19775,11 @@ export const openapiPaths = {
                   "type": "string",
                   "nullable": true,
                   "description": "An epic of this project"
+                },
+                "areaId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An area of this project; without one the task takes its epic's area"
                 },
                 "startDate": {
                   "type": "string",
@@ -20113,6 +20143,11 @@ export const openapiPaths = {
                   "type": "string",
                   "nullable": true,
                   "description": "An epic of this project, or null"
+                },
+                "areaId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An area of this project, or null to take the epic's area again"
                 },
                 "startDate": {
                   "type": "string",
@@ -22087,6 +22122,314 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/areas": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List task areas",
+      "description": "The project's areas (Hardware, Firmware, Software…) in lane order, each with how many epics chose it and how many live tasks it covers (their own area, else their epic's, else the epic's parent's). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskAreas",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of areas. Area: id, projectId, name, color (orange, teal, violet, green, slate, pink, olive, blue, red, amber), position, epicCount, taskCount, createdAt, updatedAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create a task area",
+      "description": "Adds an area at the end of the lanes. Names are unique in the project ignoring case; up to 30 areas. Without a colour the first one not used yet. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskArea",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "color": {
+                  "type": "string",
+                  "enum": [
+                    "orange",
+                    "teal",
+                    "violet",
+                    "green",
+                    "slate",
+                    "pink",
+                    "olive",
+                    "blue",
+                    "red",
+                    "amber"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The area. Area: id, projectId, name, color, position, epicCount, taskCount, createdAt, updatedAt"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "AREA_NAME_TAKEN: another area has this name; AREA_LIMIT: the project has 30 areas"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/areas/{areaId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a task area",
+      "description": "Deletes an area. Epics and tasks that chose it lose it; tasks then take their epic's area again. Saved views filtering by it show nothing for that filter until it is changed. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskArea",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "areaId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted. Data: epics and tasks (how many epics and live tasks had chosen it)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or area not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Change a task area",
+      "description": "Renames, recolours or moves an area (`position`: lanes and groups are ordered by it, lowest first). Epics and tasks keep it. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskArea",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "areaId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "color": {
+                  "type": "string",
+                  "enum": [
+                    "orange",
+                    "teal",
+                    "violet",
+                    "green",
+                    "slate",
+                    "pink",
+                    "olive",
+                    "blue",
+                    "red",
+                    "amber"
+                  ]
+                },
+                "position": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The area"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or area not found"
+        },
+        "409": {
+          "description": "AREA_NAME_TAKEN: another area has this name"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/areas/defaults": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add the default task areas",
+      "description": "Adds the default areas the project does not have yet (by name, ignoring case): Hardware, Firmware, Software, Mechanical and Ops. Nothing is added on its own: areas exist only once someone adds them. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addDefaultTaskAreas",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Every area of the project afterwards, in lane order"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "AREA_LIMIT: the defaults would take the project over 30 areas"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/assignees": {
     "get": {
       "tags": [
@@ -22240,6 +22583,16 @@ export const openapiPaths = {
                   "type": "string",
                   "format": "date",
                   "nullable": true
+                },
+                "areaId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An area of this project; its tasks take it unless they choose their own"
+                },
+                "parentEpicId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)"
                 }
               }
             }
@@ -22248,7 +22601,7 @@ export const openapiPaths = {
       },
       "responses": {
         "201": {
-          "description": "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+          "description": "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)"
         },
         "400": {
           "description": "Validation failed"
@@ -22351,7 +22704,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+          "description": "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)"
         },
         "401": {
           "description": "Not authenticated"
@@ -22427,6 +22780,16 @@ export const openapiPaths = {
                   "type": "string",
                   "format": "date",
                   "nullable": true
+                },
+                "areaId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An area of this project; its tasks take it unless they choose their own"
+                },
+                "parentEpicId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)"
                 }
               }
             }
@@ -22439,6 +22802,57 @@ export const openapiPaths = {
         },
         "400": {
           "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}/map": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Epic map",
+      "description": "What the Map layout draws for an epic: the live tasks of the epic and of its child epics (every status, up to 300; `truncated` when there are more), the linked tasks outside it that the caller can open (`external`), and the dependencies between them (`edges`: `to` needs `from`). Each task: id, key, title, status, readiness, projectId, epicId, area (effective), assignees. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskEpicMap",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ epic, areas, tasks, external, edges: [{ from, to }], truncated }` (task ids in edges)"
         },
         "401": {
           "description": "Not authenticated"
@@ -23531,6 +23945,48 @@ export const openapiPaths = {
         },
         "409": {
           "description": "LABEL_NAME_TAKEN: another label has this name"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/map": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Project map",
+      "description": "What the Map layout draws for a project: its areas (lanes), its open epics (with task counts per status, area, parent and children), the suggested order between epics (`edges`: some task of epic `to` needs a task of epic `from`) and how many open tasks have no epic per area (`loose`). The whole project: no other filters apply. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskProjectMap",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ areas, epics, edges: [{ from, to, count }], loose: [{ areaId, open }] }` (epic ids in edges; areaId null for no area)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
         }
       }
     }

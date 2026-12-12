@@ -43,6 +43,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import type { TaskLabelRef } from '~/lib/task-labels'
+import type { EffectiveArea } from '~/lib/task-areas'
 import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
@@ -78,6 +79,7 @@ import {
   type Tx,
 } from './counter'
 import { isProjectEpic } from './epics'
+import { areaFilterCondition, areasOfTasks, assertProjectArea } from './areas'
 import { dependencyInfoOfTasks, publishLinkedTaskSpaces, readinessCondition } from './dependencies'
 import type { TaskDependencyRef, TaskReadiness, TaskReadinessFilter } from '~/lib/task-dependencies'
 import { WORKSPACE_PROJECT_NAME } from './workspace-project'
@@ -127,6 +129,10 @@ export type TaskDto = {
   labels: TaskLabelRef[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
+  /** The area chosen on the task itself (Stage 12G); null when it takes its epic's. */
+  areaId: string | null
+  /** The effective area: its own, else its epic's, else the epic's parent's (`inherited` says which); null for none. */
+  area: EffectiveArea | null
   createdByUserId: string | null
   createdAt: string
   updatedAt: string
@@ -230,6 +236,7 @@ function assertPersonalFields(input: {
   addLabelIds?: string[]
   removeLabelIds?: string[]
   epicId?: string | null
+  areaId?: string | null
   feedbackId?: string
 }) {
   if (
@@ -241,6 +248,7 @@ function assertPersonalFields(input: {
   ) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
+  if (input.areaId) badRequest('Personal tasks have no area')
   if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
     badRequest('Personal tasks have no labels')
   }
@@ -293,6 +301,7 @@ export function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
     priority: row.priority,
     title: row.title,
     epicId: row.epicId,
+    areaId: row.areaId,
     assigneeIds,
     startDate: row.startDate,
     dueDate: row.dueDate,
@@ -338,10 +347,11 @@ async function toDtos(
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const [github, pullRequests, dependencies] = await Promise.all([
+  const [github, pullRequests, dependencies, areas] = await Promise.all([
     githubStateOfTasks(rows),
     pullRequestsOfTasks(rows),
     dependencyInfoOfTasks(rows, viewerUserId),
+    areasOfTasks(rows),
   ])
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
@@ -380,6 +390,8 @@ async function toDtos(
       const found = epics.find((item) => item.id === row.epicId)
       return found ? { id: found.id, key: formatEpicKey(keyOf(row), found.number), title: found.title } : null
     })(),
+    areaId: row.projectId ? row.areaId : null,
+    area: areas.get(row.id) ?? null,
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -430,6 +442,28 @@ export async function taskToDto(space: TaskSpace, row: TaskRow, viewerUserId?: s
   const key = (await spaceInfo(space))?.key ?? ''
   const [dto] = await toDtos([row], () => key, viewerUserId)
   return dto!
+}
+
+/**
+ * Live tasks of one project matching `where`, as DTOs for `viewerUserId`, ordered by number (Stage 12G's epic map).
+ * At most `limit`.
+ */
+export async function projectTaskDtos(
+  projectId: string,
+  where: SQL,
+  viewerUserId: string,
+  limit: number
+): Promise<TaskDto[]> {
+  const space: TaskSpace = { kind: 'project', projectId }
+  const settings = await spaceInfo(space)
+  if (!settings) return []
+  const rows = await db
+    .select()
+    .from(task)
+    .where(and(spaceWhere(space), isNull(task.deletedAt), where))
+    .orderBy(asc(task.number))
+    .limit(limit)
+  return toDtos(rows, () => settings.key, viewerUserId)
 }
 
 /** The last position in a status column of the space, or null when the column is empty. */
@@ -484,6 +518,7 @@ export async function createTaskDetailed(
     await options.guard?.(tx)
     settings ??= await ensureTaskSettings(project, tx)
     await assertProjectEpic(tx, project.id, input.epicId)
+    await assertProjectArea(tx, project.id, input.areaId)
     await assertLiveConversation(tx, input.inboxConversationId, project.id)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
@@ -497,6 +532,7 @@ export async function createTaskDetailed(
         status,
         priority: input.priority ?? 'none',
         epicId: input.epicId ?? null,
+        areaId: input.areaId ?? null,
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
         recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
@@ -631,6 +667,7 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
     )
   }
   if (query.readiness) conditions.push(readinessCondition(query.readiness))
+  if (query.area) conditions.push(areaFilterCondition(query.area, space.kind === 'project' ? [space.projectId] : []))
   if (query.board === '1') {
     const cutoff = new Date(Date.now() - settings.doneRetentionDays * DAY_MS)
     conditions.push(or(ne(task.status, 'done'), isNull(task.completedAt), gte(task.completedAt, cutoff))!)
@@ -785,8 +822,10 @@ export async function updateTask(
     }
     await options.guard?.(tx)
     // After the access rows: project, then epic, the order a project deletion takes them in.
-    if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
-    else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    if (projectId) {
+      await assertProjectEpic(tx, projectId, patch.epicId)
+      await assertProjectArea(tx, projectId, patch.areaId)
+    } else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const [updated] = await tx
       .update(task)
       .set({
@@ -1101,6 +1140,8 @@ export type AcrossFilters = {
   q?: string
   /** Computed Ready / Blocked (Stage 12A). */
   readiness?: TaskReadinessFilter
+  /** An area id (tasks whose effective area has that area's name, in any project in view) or `none` (Stage 12G). */
+  area?: string
 }
 
 /** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
@@ -1162,6 +1203,7 @@ function acrossConditions(params: AcrossScope): SQL | null {
     )
   }
   if (filters.readiness) conditions.push(readinessCondition(filters.readiness))
+  if (filters.area) conditions.push(areaFilterCondition(filters.area, projectIds))
   if (filters.q) {
     const text = filters.q.trim()
     const pattern = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
