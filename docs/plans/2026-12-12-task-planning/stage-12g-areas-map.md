@@ -250,10 +250,17 @@ New routes documented, changed bodies and the `area` query parameter; `yarn open
 4. **One level of nesting is enforced** (a parent is top-level; an epic with children cannot get a parent), which also
    makes cycles impossible. Deleting a parent leaves the children top-level.
 5. **An epic's own area wins over its parent's**; the task's own area wins over both.
-6. **The `area` filter matches by name across projects** (like labels), so default areas line up across projects.
+6. **The `area` filter matches by name across projects** (like labels), so default areas line up across projects. The
+   chosen area may belong to a project no longer in view (the filter is kept when the project filter changes): only
+   its name is used, and only tasks in view match.
 7. **Moving a task to another project clears its own area** (as it clears the epic); no matching by name.
 8. **The map shows the whole project** (other filters do not apply) and **open epics only**.
 9. **Drag A onto B means "B needs A"** (arrows run from what comes first to what it unlocks); Undo removes it.
 10. **The epic map includes child epics' tasks** and the linked tasks outside the epic the viewer can open.
 11. **The selected epic of the map is `?mapEpic=` in the URL**, not part of saved views.
 12. **Areas are not synced to GitHub** (no label mapping in this stage).
+13. **Area counts are opt-in** (`GET …/areas?counts=1`, used by the settings tab): every panel open and map read lists
+    areas, and counting scans the project's tasks.
+14. **A recurring task's next occurrence keeps the task's own area**, like its epic and labels.
+15. **The Map is not inside the list's loading and error states**: it loads its own data, so a list error never hides
+    it. Follow-ups (lighter epic map read, one shared loader for per-project lists): #283.
