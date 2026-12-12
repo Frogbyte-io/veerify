@@ -40,7 +40,7 @@ test.beforeAll(async ({ browser }) => {
   try {
     await loginViaProgrammaticPage(page, owner)
     const plain = await page.request.post('/api/projects', {
-      data: { name: PLAIN_NAME, slug: `e2e-tasks-plain-${RUN}` },
+      data: { tools: ['feedbackEnabled'], name: PLAIN_NAME, slug: `e2e-tasks-plain-${RUN}` },
     })
     expect(plain.status(), await plain.text()).toBe(201)
   } finally {
@@ -98,7 +98,9 @@ test('tasks is gated by the project tool switch', async ({ page }) => {
   // Often the first test on a cold dev server: it compiles the Tasks pages on first visit.
   test.slow()
   await login(page)
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks ${RUN}`, slug: PROJECT_SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Tasks ${RUN}`, slug: PROJECT_SLUG },
+  })
   expect(created.status()).toBe(201)
   projectId = (await created.json()).data.project.id as string
   const activate = await page.request.post('/api/projects/active', { data: { projectId } })
@@ -334,7 +336,9 @@ test('notification settings offer a task assigned toggle', async ({ page }) => {
 test('moves still pending when the project filter changes never show on the new board', async ({ page }) => {
   await login(page)
   // Project B, with Tasks on and one task of its own.
-  const created = await page.request.post('/api/projects', { data: { name: OTHER_NAME, slug: OTHER_SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: OTHER_NAME, slug: OTHER_SLUG },
+  })
   expect(created.status()).toBe(201)
   const otherId = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${OTHER_SLUG}`, { data: { settings: { tasksEnabled: true } } })

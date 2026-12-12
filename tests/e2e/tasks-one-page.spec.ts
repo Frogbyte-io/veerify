@@ -34,7 +34,9 @@ test.afterAll(async () => {
 async function login(page: Page) {
   await loginViaProgrammaticPage(page, owner)
   if (!projectId) {
-    const created = await page.request.post('/api/projects', { data: { name: `E2E One Page ${RUN}`, slug: SLUG } })
+    const created = await page.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: `E2E One Page ${RUN}`, slug: SLUG },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })

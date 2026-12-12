@@ -11,7 +11,7 @@ import {
 import { project } from '~/server/database/schema/feedback'
 import { createLogger } from '~/server/utils/logger'
 import { isMonitorType, NETWORK_MONITOR_TYPES } from './config'
-import { runMonitorCheck } from './checks'
+import { heartbeatResumeTime, runMonitorCheck } from './checks'
 import type { CheckResult } from './evaluate'
 import { localNetworkLooksDown } from './net'
 import { applyCheckResult, suspectLocalNetwork, type StateUpdate } from './state'
@@ -121,7 +121,10 @@ export async function recordCheckResult(
       fresh.type === 'heartbeat' && fresh.lastHeartbeatAt?.getTime() !== monitor.lastHeartbeatAt?.getTime()
     const result = heartbeatMoved ? await runMonitorCheck(fresh, checkedAt) : checked
 
-    const update = applyCheckResult(fresh, result, checkedAt, options)
+    // A heartbeat that fell due while Veerify was down is not judged yet (see `evaluateHeartbeat`).
+    const countFailure = options.countFailure !== false && !result.inconclusive
+    const update = applyCheckResult(fresh, result, checkedAt, { countFailure })
+    const resumedAt = fresh.type === 'heartbeat' ? heartbeatResumeTime(fresh, checkedAt) : null
     const lastResult = {
       ok: result.ok,
       message: clip(result.message),
@@ -137,6 +140,9 @@ export async function recordCheckResult(
         lastCheckedAt: checkedAt,
         lastResult,
         claimedUntil: null,
+        ...(resumedAt && resumedAt.getTime() !== fresh.heartbeatResumedAt?.getTime()
+          ? { heartbeatResumedAt: resumedAt }
+          : {}),
         ...(update.transition ? { statusChangedAt: checkedAt } : {}),
         ...(fresh.status === 'pending' && update.status === 'up' ? { statusChangedAt: checkedAt } : {}),
       })
@@ -144,7 +150,7 @@ export async function recordCheckResult(
       .returning()
 
     // A failure the network guard did not count is not a real data point for uptime either.
-    const counted = result.ok || options.countFailure !== false
+    const counted = result.ok || countFailure
     if (counted) {
       await tx.insert(statusCheck).values({
         id: crypto.randomUUID(),

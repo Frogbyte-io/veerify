@@ -25,6 +25,7 @@
  *       201: { description: Feedback created }
  *       400: { description: Validation failed }
  *       401: { description: "Missing, unknown, or revoked app key" }
+ *       403: { description: "The project's Feedback tool is off (FEEDBACK_DISABLED)" }
  *       429: { description: Rate limit exceeded }
  */
 import { autoFileNewFeedback, lockForAutoFiling } from '~/server/services/github/feedback-issues'
@@ -40,6 +41,7 @@ import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
+import { requireFeedbackOnForProject } from '~/server/utils/feedback-access'
 
 const logger = createLogger('app-feedback')
 
@@ -57,6 +59,7 @@ export default defineEventHandler(async (event) => {
   await requireRateLimit(event, { ...rateLimits.strict, identifier: 'app-feedback-ip' })
 
   const key = await requireAppKey(event)
+  await requireFeedbackOnForProject(key.projectId)
   await requireRateLimit(event, {
     maxRequests: 200,
     windowSeconds: 3600,

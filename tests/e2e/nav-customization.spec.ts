@@ -16,7 +16,9 @@ test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext()
   try {
     await loginViaProgrammatic(context.request, owner)
-    const created = await context.request.post('/api/projects', { data: { name: 'Nav prefs' } })
+    const created = await context.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: 'Nav prefs' },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id
   } finally {
