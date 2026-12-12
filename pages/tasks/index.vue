@@ -1,11 +1,37 @@
 <template>
-  <PageContainer width="full" data-testid="tasks-page">
+  <!-- data-hydrated: end-to-end tests wait for it before clicking server-rendered controls. -->
+  <!-- max-sm:pb-16: room under the last row for the phone's floating New task button, so nothing sits under it. -->
+  <PageContainer
+    width="full"
+    class="max-sm:pb-16"
+    data-testid="tasks-page"
+    :data-hydrated="hydrated ? 'true' : 'false'"
+  >
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
         <div class="sticky top-0 space-y-3">
+          <TaskProjectNav
+            v-if="taskEntry === 'project'"
+            :project-id="singleProjectId || entryProjectId"
+            :project-name="entryProjectName"
+            :preset="projectPreset"
+            :views="taskViews"
+            :counts="counts"
+            :epics="epics"
+            :epics-loading="epicsLoading"
+            :epics-error="epicsError"
+            testid="tasks-project-nav"
+            @preset="selectProjectPreset"
+            @select-view="selectTaskView"
+            @new-view="showSave = true"
+            @retry-epics="loadEpics"
+          />
           <TaskViewsNav
-            heading="Tasks"
+            v-else
+            heading="My tasks"
+            subheading="Every project and Personal"
+            project-links
             :builtin-views="builtinViews"
             :views="taskViews"
             :projects="projects"
@@ -22,58 +48,92 @@
       </aside>
 
       <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
-        <!-- Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. -->
-        <header class="flex items-center gap-2" data-testid="tasks-header">
-          <button
-            type="button"
-            class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
-            data-testid="tasks-view-title"
-            @click="showViews = true"
-          >
-            <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
-            <span
-              v-if="changedKeys.length"
-              class="h-2 w-2 shrink-0 rounded-full bg-primary"
-              title="Filters changed"
-              data-testid="tasks-view-changed-dot"
-            />
-            <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
-          </button>
-          <DropdownMenu v-if="singleProjectId">
-            <DropdownMenuTrigger as-child>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-8 w-8 shrink-0"
-                aria-label="Project menu"
-                data-testid="tasks-project-menu"
+        <!--
+          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with its
+          crumb and the project menu) keeps its full text: when it and the toolbar do not fit on one line, the toolbar
+          moves under it and wraps among itself, so New task and search never leave the screen. The title truncates
+          only when it alone is wider than the row (the full text is its tooltip); the crumb gives way first.
+        -->
+        <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
+          <div class="flex min-w-0 max-w-full shrink-0 items-center gap-2" data-testid="tasks-title-group">
+            <button
+              type="button"
+              class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
+              :title="headerCrumb ? `${headerCrumb} › ${headerTitle}` : headerTitle"
+              data-testid="tasks-view-title"
+              @click="showViews = true"
+            >
+              <span
+                v-if="headerCrumb"
+                class="hidden min-w-0 shrink-[4] truncate text-xl font-normal tracking-tight text-muted-foreground sm:inline"
+                data-testid="tasks-crumb"
+                >{{ headerCrumb }} ›</span
               >
-                <Icon name="lucide:ellipsis" class="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-settings"
+              <h1 class="min-w-0 truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+              <span
+                v-if="unsavedKeys.length"
+                class="h-2 w-2 shrink-0 rounded-full bg-primary"
+                title="Filters changed"
+                data-testid="tasks-view-changed-dot"
+              />
+              <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
+            </button>
+            <DropdownMenu v-if="singleProjectId">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8 shrink-0"
+                  aria-label="Project menu"
+                  data-testid="tasks-project-menu"
                 >
-                  <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
-                  Tasks settings
-                </NuxtLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem as-child>
-                <NuxtLink
-                  :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
-                  data-testid="tasks-project-epics"
-                >
-                  <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
-                  Epics
-                </NuxtLink>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <div class="ml-auto flex shrink-0 items-center gap-1">
-            <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
+                  <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/settings', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-settings"
+                  >
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    Tasks settings
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/epics', query: { project: singleProjectId } }"
+                    data-testid="tasks-project-epics"
+                  >
+                    <Icon name="lucide:layers" class="mr-2 h-4 w-4" />
+                    Epics
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="planAvailable" data-testid="tasks-project-plan" @select="openPlan">
+                  <Icon name="lucide:sparkles" class="mr-2 h-4 w-4" />
+                  Plan with AI
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="tasks-toolbar">
+            <!-- Sort in rounds (Stage 12D): the project's new tasks without priority or owner. -->
+            <Button
+              v-if="sortCount"
+              variant="outline"
+              size="sm"
+              class="mr-1 h-8 shrink-0 px-2.5"
+              :title="`Sort ${sortCount} new tasks in rounds`"
+              data-testid="tasks-sort"
+              @click="openSort"
+            >
+              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 sm:mr-1.5" />
+              <span class="max-sm:hidden">Sort</span>
+              <Badge variant="info" class="ml-1.5 h-4 px-1.5 tabular-nums" data-testid="tasks-sort-count">{{
+                sortCount
+              }}</Badge>
+            </Button>
+            <div class="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
               <button
                 v-for="option in layouts"
                 :key="option.value"
@@ -161,7 +221,7 @@
             >
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
-            <div class="ml-1 flex items-center max-sm:hidden">
+            <div class="ml-1 flex shrink-0 items-center max-sm:hidden">
               <Button class="rounded-r-none" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
                 <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
                 New task
@@ -275,6 +335,14 @@
             @update="setFilter('due', $event)"
           />
           <TaskFilterChip
+            label="Ready"
+            testid="readiness"
+            :value="state.readiness"
+            :options="readinessOptions"
+            :changed="changedKeys.includes('readiness')"
+            @update="setFilter('readiness', $event)"
+          />
+          <TaskFilterChip
             v-if="singleProjectId"
             label="Epic"
             show-label
@@ -287,6 +355,19 @@
             :error="epicsError"
             @load="loadEpics"
             @update="setFilter('epic', $event)"
+          />
+          <TaskFilterChip
+            label="Area"
+            show-label
+            testid="area"
+            searchable
+            :value="state.area"
+            :options="areaOptions"
+            :changed="changedKeys.includes('area')"
+            :loading="areasLoading"
+            :error="areasError"
+            @load="loadAreas"
+            @update="setFilter('area', $event)"
           />
           <TaskFilterChip
             v-if="state.layout === 'list'"
@@ -313,7 +394,7 @@
             @update="setFilter('sort', $event)"
           />
           <Button
-            v-if="state.layout !== 'timeline'"
+            v-if="state.layout !== 'timeline' && state.layout !== 'map'"
             size="sm"
             class="h-8 shrink-0 rounded-full"
             :variant="selectMode ? 'secondary' : 'ghost'"
@@ -327,7 +408,7 @@
         </div>
 
         <div
-          v-if="changedKeys.length"
+          v-if="unsavedKeys.length"
           class="flex items-center gap-3 text-xs text-muted-foreground"
           data-testid="tasks-changed"
         >
@@ -353,7 +434,44 @@
           {{ refreshError || moreError }}
         </p>
 
-        <TaskPullRefresh :refresh="pullRefresh" :disabled="loading">
+        <!-- Stage 12G: the Map reads the whole project itself (the list's other filters, loading and errors do not apply). -->
+        <div v-if="state.layout === 'map'" class="flex min-w-0 items-start gap-3">
+          <TaskMap
+            class="min-w-0 flex-1"
+            :project-id="singleProjectId"
+            :projects="realProjects"
+            :epic-ref="mapEpicRef"
+            :refresh-token="mapRefresh"
+            :can-manage="Boolean(settingsLink)"
+            :proposed-edges="planOpen || planPeek ? planEdges : noEdges"
+            :plan-enabled="planAvailable"
+            :plan-open="planOpen"
+            @update:epic-ref="setMapEpic"
+            @select-project="setFilter('project', $event)"
+            @open="openTaskFromMap"
+            @plan="planOpen ? closePlan() : openPlan()"
+          />
+          <!-- Stage 12I: Plan suggestions docked next to the map from 1024px (a sheet below). -->
+          <aside
+            v-if="planOpen && paneMedia"
+            class="sticky top-0 h-[calc(100dvh-13.5rem)] min-h-[420px] w-[clamp(300px,36%,400px)] shrink-0 overflow-hidden rounded-lg border bg-card"
+            data-testid="task-plan-docked"
+          >
+            <TaskPlanPanel
+              :project-id="singleProjectId"
+              :project-name="planProjectName"
+              :auto-ask="planAsk"
+              @asked="planAsk = false"
+              @close="closePlan"
+              @edges="planEdges = $event"
+              @show="setMapEpic"
+              @open-task="openTaskFromMap"
+              @new-task="openPlanNewTask"
+              @applied="mapRefresh++"
+            />
+          </aside>
+        </div>
+        <TaskPullRefresh v-else :refresh="pullRefresh" :disabled="loading">
           <div v-if="loading" class="space-y-2" data-testid="tasks-loading">
             <Skeleton v-for="n in 6" :key="n" class="h-12 w-full rounded-lg" />
           </div>
@@ -363,12 +481,46 @@
               <Button variant="outline" size="sm" data-testid="tasks-retry" @click="load()">Retry</Button>
             </CardContent>
           </Card>
+          <TaskFocusView
+            v-else-if="showFocus"
+            :tasks="tasks"
+            :projects="realProjects"
+            :project-filter="state.project"
+            :user-id="userId || ''"
+            :task-link="taskLink"
+            :select-mode="selectMode"
+            :selected-ids="selectedTaskIds"
+            :current-key="openTaskKey"
+            :current-space="openTaskProject"
+            :row-actions="paneDocked ? 'hover' : 'always'"
+            @open="openTaskFromRow"
+            @open-full="openTaskFull"
+            @toggle-done="toggleTaskDone"
+            @select="toggleTaskSelected"
+            @actions="openTaskActions"
+            @assign="openTaskAssign"
+            @done="markTasksDone([$event])"
+            @changed="refresh"
+            @order="focusOrder = $event"
+          />
           <Card v-else-if="!tasks.length && state.layout === 'list'">
             <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="tasks-empty">
               {{ emptyText }}
             </CardContent>
           </Card>
           <div v-else>
+            <div
+              v-if="state.layout === 'board' && sortCount"
+              class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-primary/5 px-3 py-2 text-sm"
+              data-testid="tasks-sort-banner"
+            >
+              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 shrink-0 text-primary" />
+              <span class="min-w-0 flex-1">
+                <b>{{ sortCount === 1 ? '1 new task' : `${sortCount} new tasks` }}</b>
+                {{ sortCount === 1 ? 'has' : 'have' }} no priority or owner yet.
+              </span>
+              <Button size="sm" data-testid="tasks-sort-banner-open" @click="openSort">Sort them in rounds</Button>
+            </div>
             <p
               v-if="state.layout === 'list'"
               class="px-0.5 pb-2 text-xs tabular-nums text-muted-foreground"
@@ -521,7 +673,7 @@
       <Icon name="lucide:plus" class="size-6 text-2xl" />
     </Button>
     <TaskBulkBar
-      v-if="selectMode && state.layout !== 'timeline' && !loading && !error"
+      v-if="selectMode && state.layout !== 'timeline' && state.layout !== 'map' && !loading && !error"
       :tasks="selectedTasks"
       @update="bulkUpdateSelected"
       @delete="bulkDeleteSelected"
@@ -547,10 +699,28 @@
         data-testid="tasks-views-sheet"
       >
         <SheetHeader class="p-0 text-left">
-          <SheetTitle>Views</SheetTitle>
+          <SheetTitle>{{ taskEntry === 'project' ? entryProjectName || 'Tasks' : 'My tasks' }}</SheetTitle>
           <SheetDescription class="sr-only">Pick a view or a project</SheetDescription>
         </SheetHeader>
+        <TaskProjectNav
+          v-if="taskEntry === 'project'"
+          :project-id="singleProjectId || entryProjectId"
+          :project-name="entryProjectName"
+          :preset="projectPreset"
+          :views="taskViews"
+          :counts="counts"
+          :epics="epics"
+          :epics-loading="epicsLoading"
+          :epics-error="epicsError"
+          testid="tasks-project-sheet-nav"
+          @preset="pickFromSheet(selectProjectPreset, $event)"
+          @select-view="pickFromSheet((key) => selectTaskView(key), $event)"
+          @new-view="pickFromSheet(() => (showSave = true))"
+          @retry-epics="loadEpics"
+        />
         <TaskViewsNav
+          v-else
+          project-links
           testid="tasks-views-sheet-nav"
           :builtin-views="builtinViews"
           :views="taskViews"
@@ -650,6 +820,29 @@
       @close="closeMoveDialog"
       @moved="onTasksMoved"
     />
+    <Sheet :open="planOpen && paneMedia === false" @update:open="(value) => !value && closePlan()">
+      <SheetContent
+        side="right"
+        class="flex h-full w-full flex-col gap-0 p-0 sm:max-w-md [&>button.absolute]:hidden"
+        data-testid="task-plan-sheet"
+      >
+        <SheetTitle class="sr-only">Plan suggestions</SheetTitle>
+        <SheetDescription class="sr-only">Suggestions for this project's plan</SheetDescription>
+        <TaskPlanPanel
+          v-if="planOpen && paneMedia === false"
+          :project-id="singleProjectId"
+          :project-name="planProjectName"
+          :auto-ask="planAsk"
+          @asked="planAsk = false"
+          @close="closePlan"
+          @edges="planEdges = $event"
+          @show="onPlanShowFromSheet"
+          @open-task="openTaskFromMap"
+          @new-task="openPlanNewTask"
+          @applied="mapRefresh++"
+        />
+      </SheetContent>
+    </Sheet>
     <TaskQuickCreateDialog
       v-model:open="showCreate"
       :project-id="createOverride || createProjectId"
@@ -662,7 +855,21 @@
       :defaults-loading="createDefaultsLoading"
       :lists-project-id="''"
       :initial-description="createText"
+      :initial-title="createTitle"
       @created="onCreated"
+    />
+    <TaskWaitingDialog
+      :open="waitingAsk.open"
+      :count="waitingAsk.count"
+      @update:open="onWaitingAskOpen"
+      @confirm="onWaitingAskConfirm"
+    />
+    <LazyTaskSortRounds
+      v-if="sortOpen && singleProjectId"
+      :project-id="singleProjectId"
+      :project-name="sortProjectName"
+      @close="sortOpen = false"
+      @applied="onSortApplied"
     />
     <TaskLibraryDialog
       v-model:open="showLibrary"
@@ -681,7 +888,9 @@ import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
+import { areaColorVar } from '~/lib/task-areas'
 import taskActionsMixin from '~/lib/task-actions-mixin'
+import taskWaitingAskMixin from '~/lib/task-waiting-ask-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import {
   groupTasksForView,
@@ -692,9 +901,18 @@ import {
   TASK_PAGE_SIZE,
 } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { loadScopedList, resetScopedLists, scopedListData } from '~/lib/task-scoped-lists'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
-import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
+import {
+  defaultViewState,
+  isProjectIdFilter,
+  PROJECT_FILTER_NONE,
+  STATUS_FILTERS,
+  unsavedViewKeys,
+} from '~/lib/task-view-config'
+import { ACTIVE_PROJECT_PARAM } from '~/lib/sidebar-nav'
+import { isViewLayout, projectPresetOf, projectPresetQuery } from '~/lib/task-entry'
 import {
   PERSONAL_SPACE,
   TASK_PRIORITIES,
@@ -723,6 +941,10 @@ import {
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
+/** One empty list of proposed links, so the Map's layout is not recomputed on every render. */
+const NO_EDGES = Object.freeze([])
+/** The per-project choice lists of the filter chips (`lib/task-scoped-lists.ts`). */
+const SCOPED_LISTS = ['people', 'labels', 'epics', 'areas']
 const COUNTS_DEBOUNCE_MS = 800
 
 /**
@@ -733,7 +955,7 @@ const COUNTS_DEBOUNCE_MS = 800
  */
 export default {
   name: 'TasksPage',
-  mixins: [taskViewsMixin, taskActionsMixin],
+  mixins: [taskViewsMixin, taskActionsMixin, taskWaitingAskMixin],
   data() {
     return {
       state: defaultViewState(),
@@ -754,22 +976,28 @@ export default {
       counts: {},
       countsTimer: null,
       countsRequest: 0,
-      // Bumped per load: an answer for other filters or another workspace is dropped.
-      peopleRequest: 0,
-      labelsRequest: 0,
-      epicsRequest: 0,
-      people: [],
-      peopleFor: null,
-      peopleLoading: false,
-      peopleError: '',
-      labels: [],
-      labelsFor: null,
-      labelsLoading: false,
-      labelsError: '',
-      epics: [],
-      epicsFor: null,
-      epicsLoading: false,
-      epicsError: '',
+      // Sort in rounds: how many new tasks the filtered project has (0: no button, no banner), and the open view.
+      sortCount: 0,
+      sortCountRequest: 0,
+      sortOpen: false,
+      // Choices of the filter chips for the projects in view (`lib/task-scoped-lists.ts`); areas (Stage 12G) also
+      // order Group by area.
+      ...scopedListData('people'),
+      ...scopedListData('labels'),
+      ...scopedListData('epics'),
+      ...scopedListData('areas'),
+      // Bumped on realtime changes: the Map reads again.
+      mapRefresh: 0,
+      // Stage 12I: the ticked proposed links of the Plan suggestions panel, drawn on the epic map.
+      planEdges: [],
+      // New task from a "missing tasks" suggestion starts in that epic, with that title.
+      createEpicId: '',
+      createTitle: '',
+      // Plan with AI was just opened by a click: the panel asks the AI at once when nothing is open (never on a
+      // reload, Back or a resize, which would spend the workspace's budget unasked).
+      planAsk: false,
+      // Phones: Show closed the sheet onto the map; the ticked suggestions stay drawn until it is closed for good.
+      planPeek: false,
       searchOpen: Boolean(this.$route.query.q),
       searchText: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       // The `q` last read from or written to the URL: a different one there came from navigation, not typing.
@@ -815,6 +1043,8 @@ export default {
       paneRoom: 0,
       paneHeight: 0,
       paneDrag: null,
+      // My focus's rows in display order (Stage 12E), for the arrow keys and the task modal.
+      focusOrder: [],
       paneMinWidth: PANE_MIN_WIDTH,
       paneMaxWidth: PANE_MAX_WIDTH,
       layouts: [
@@ -822,6 +1052,7 @@ export default {
         { value: 'board', label: 'Board', icon: 'lucide:kanban' },
         { value: 'people', label: 'People', icon: 'lucide:users' },
         { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
+        { value: 'map', label: 'Map', icon: 'lucide:map' },
       ],
     }
   },
@@ -832,7 +1063,8 @@ export default {
      */
     paneCanDock() {
       if (this.paneMedia === null) return null
-      if (!this.paneMedia || this.state.layout === 'timeline') return false
+      // The timeline needs its width; Plan suggestions (12I) take the pane's place next to the map.
+      if (!this.paneMedia || this.state.layout === 'timeline' || this.planOpen) return false
       return paneFits(this.paneRoom)
     },
     /** The pane is docked next to the list (true), the task opens in a sheet (false), or not measured yet (null). */
@@ -862,14 +1094,63 @@ export default {
     changedKeys() {
       return this.changedViewKeys(this.state)
     },
+    /**
+     * A project's Tasks (Stage 12E): which of its views column's presets shows (All tasks, Assigned to me, an epic),
+     * or null for other changes.
+     */
+    projectPreset() {
+      if (this.taskEntry !== 'project') return null
+      return projectPresetOf(this.state, unsavedViewKeys(this.changedKeys))
+    },
+    /**
+     * Changes that are not saved in a view: the project entry's presets are not, and neither are display choices
+     * (layout, timeline scale and lanes), which are not filters.
+     */
+    unsavedKeys() {
+      return this.projectPreset ? [] : unsavedViewKeys(this.changedKeys)
+    },
+    /** My focus shows as its own sections (Stage 12E), in the list layout. */
+    showFocus() {
+      return this.state.layout === 'list' && this.state.group === 'focus'
+    },
+    entryProjectName() {
+      const id = this.singleProjectId || this.entryProjectId
+      return this.projects.find((project) => project.id === id)?.name || ''
+    },
+    /** What the title stands under: the project of its Tasks, or My tasks. */
+    headerCrumb() {
+      if (this.taskEntry === 'project') return this.entryProjectName
+      return 'My tasks'
+    },
+    pageTitle() {
+      if (this.taskEntry === 'project') return this.entryProjectName ? `Tasks · ${this.entryProjectName}` : 'Tasks'
+      return 'My tasks'
+    },
     /** The filter's project when it names one project (No project included): epics, settings and its ⋯ menu. */
     singleProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
       if (this.state.project === PROJECT_FILTER_NONE) return this.workspaceProject?.id || ''
       return ''
     },
+    sortProjectName() {
+      return this.projects.find((project) => project.id === this.singleProjectId)?.name || ''
+    },
     workspaceProject() {
       return this.projects.find((project) => project.isWorkspace) || null
+    },
+    noEdges() {
+      return NO_EDGES
+    },
+    /** Plan with AI (Stage 12I) works on one real project (not No project). */
+    planAvailable() {
+      return Boolean(this.singleProjectId) && isProjectIdFilter(this.state.project)
+    },
+    /** The panel is open (`?plan=1`, kept across the map's epics) on the Map of one project. */
+    planOpen() {
+      return this.$route.query.plan === '1' && this.planAvailable && this.state.layout === 'map'
+    },
+    planProjectName() {
+      return this.projects.find((project) => project.id === this.singleProjectId)?.name || 'Project'
     },
     realProjects() {
       return this.projects.filter((project) => !project.isPersonal)
@@ -901,9 +1182,18 @@ export default {
     /** A project shortcut is open: All tasks with only a project filter on top. */
     projectShortcut() {
       if (this.activeViewKey !== 'all') return ''
-      return this.changedKeys.length === 1 && this.changedKeys[0] === 'project' ? this.state.project : ''
+      const keys = this.unsavedKeys
+      return keys.length === 1 && keys[0] === 'project' ? this.state.project : ''
     },
     headerTitle() {
+      if (this.taskEntry === 'project') {
+        if (this.projectPreset?.kind === 'mine') return 'Assigned to me'
+        if (this.projectPreset?.kind === 'epic') {
+          const epic = this.epics.find((item) => item.id === this.projectPreset.epicId)
+          if (epic) return epic.title
+        }
+        return 'Tasks'
+      }
       if (this.projectShortcut) return projectFilterLabel(this.projectShortcut, this.projects)
       return this.activeViewName
     },
@@ -948,6 +1238,14 @@ export default {
         ...TASK_PRIORITIES.map((v) => ({ value: v, label: TASK_PRIORITY_LABELS[v] })),
       ]
     },
+    /** Computed Ready / Blocked (Stage 12A). */
+    readinessOptions() {
+      return [
+        { value: '', label: 'Ready or not' },
+        { value: 'ready', label: 'Ready to start' },
+        { value: 'blocked', label: 'Blocked' },
+      ]
+    },
     dueOptions() {
       return [{ value: '', label: 'Any due date' }, ...DUE_FILTER_OPTIONS]
     },
@@ -976,15 +1274,38 @@ export default {
         ...this.epics.map((epic) => ({ value: epic.id, label: `${epic.key} ${epic.title}` })),
       ]
     },
+    /** Areas match by name across projects (Stage 12G): one option per name. */
+    areaOptions() {
+      const byName = new Map()
+      for (const area of this.areas) {
+        const key = area.name.toLowerCase()
+        if (!byName.has(key)) byName.set(key, area)
+      }
+      const options = [
+        { value: '', label: 'Any area' },
+        { value: 'none', label: 'No area' },
+        ...[...byName.values()].map((area) => ({ value: area.id, label: area.name, color: areaColorVar(area.color) })),
+      ]
+      const value = this.state.area
+      if (value && !options.some((option) => option.value === value)) options.push({ value, label: 'Area' })
+      return options
+    },
+    /** The epic the Map shows (`?mapEpic=`, not part of views). */
+    mapEpicRef() {
+      const value = this.$route.query.mapEpic
+      return typeof value === 'string' ? value : ''
+    },
     groupOptions() {
       return [
         { value: 'none', label: 'None' },
+        { value: 'focus', label: 'My focus' },
         { value: 'mine', label: 'Assigned / Personal' },
         { value: 'project', label: 'Project' },
         { value: 'status', label: 'Status' },
         { value: 'assignee', label: 'Assignee' },
         { value: 'due', label: 'Due date' },
         { value: 'label', label: 'Label' },
+        { value: 'area', label: 'Area' },
       ]
     },
     sortOptions() {
@@ -1014,17 +1335,25 @@ export default {
       return this.state.lanes === 'epic' ? 'project' : this.state.lanes
     },
     groups() {
+      // My focus: its rows in the order it shows them (Today first, suggestions, Done this week).
+      if (this.showFocus) return [{ id: 'focus', label: '', tasks: this.focusOrder }]
       const assignee = this.state.assignee || ''
       const assigneeName = this.people.find((person) => person.id === assignee)?.name || ''
-      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), { assignee, assigneeName })
+      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), {
+        assignee,
+        assigneeName,
+        areaOrder: this.areas.map((area) => area.name),
+      })
     },
     countText() {
       const n = this.tasks.length
       return `${n}${this.hasMore ? '+' : ''} ${n === 1 && !this.hasMore ? 'task' : 'tasks'}`
     },
     emptyText() {
-      if (this.changedKeys.length || this.currentSearch()) return 'No tasks match these filters.'
-      if (this.activeViewKey === 'my') return 'Nothing assigned to you and no personal tasks. Press N to add one.'
+      if (unsavedViewKeys(this.changedKeys).length || this.currentSearch()) return 'No tasks match these filters.'
+      if (this.activeViewKey === 'my' || this.activeViewKey === 'focus') {
+        return 'Nothing assigned to you and no personal tasks. Press N to add one.'
+      }
       return 'No tasks here yet. Press N to add one.'
     },
     /** The task open in the detail panel (`?task=<key>`), and its row when the list has it. */
@@ -1075,6 +1404,7 @@ export default {
     },
     /** New task in the filtered project starts in the filtered epic, so the task stays in view. */
     createDefaultEpicId() {
+      if (this.createEpicId) return this.createEpicId
       const epic = this.state.epic
       return this.singleProjectId && epic && epic !== 'none' && !this.createOverride ? epic : ''
     },
@@ -1127,6 +1457,11 @@ export default {
     },
   },
   watch: {
+    // Another project: suggestions drawn for the last one go.
+    singleProjectId() {
+      this.planEdges = []
+      this.planPeek = false
+    },
     paneDocked(now, before) {
       // The pane went away (the timeline, a narrower window): its task does not jump into a sheet over the list.
       if (before === true && now === false && this.openTaskKey && !this.modalOpen) this.closeTaskPanel()
@@ -1136,6 +1471,8 @@ export default {
       if (!open) {
         this.createOverride = ''
         this.createText = ''
+        this.createEpicId = ''
+        this.createTitle = ''
       }
       // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
       // open it again.
@@ -1147,6 +1484,11 @@ export default {
       }
       // A label filter's names are needed for the new task's default labels.
       else if (this.createDefaultsLoading && !this.labelsLoading) this.loadLabels()
+    },
+    // Another entry (the views sheet's links): the sheet closes; a project's Tasks reads its remembered layout.
+    taskEntry(entry) {
+      this.showViews = false
+      if (entry === 'project' && this.projectLayout === null && this.started) this.loadProjectLayout()
     },
     '$route.query'(next, previous) {
       // Another view picked (or navigation to one): a search still being typed for the old one is dropped.
@@ -1164,13 +1506,18 @@ export default {
     taskViews() {
       if (this.started) this.scheduleCounts()
     },
+    singleProjectId(id) {
+      this.sortCount = 0
+      if (!id) this.sortOpen = false
+      if (this.hydrated) this.loadSortCount()
+    },
     searchText() {
       clearTimeout(this.searchTimer)
       this.searchTimer = setTimeout(() => this.applySearch(), 300)
     },
   },
   created() {
-    useHead({ title: 'Tasks' })
+    useHead({ title: () => this.pageTitle })
     this.state = this.viewStateFromRoute()
   },
   async mounted() {
@@ -1201,6 +1548,9 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    // The menu's project Tasks before the active project was known (`project=active`), and the layout it opens with.
+    await Promise.all([this.resolveActiveProjectParam(), this.loadProjectLayout()])
+    if (this.left) return
     // A saved view of another workspace: switch there first, then load that workspace's views.
     if (!this.isBuiltinKey(this.activeViewKey)) await this.followViewWorkspace()
     if (this.left) return
@@ -1238,18 +1588,29 @@ export default {
 
     /** Applies a filter now and records it in the URL; reloads only when the request changes. */
     setFilter(name, value) {
+      // A project's Tasks remembers its layout for the person (Stage 12E): the base follows, so the URL stays short.
+      if (name === 'layout' && this.taskEntry === 'project' && isViewLayout(value) && value !== this.projectLayout) {
+        this.projectLayout = value
+        $fetch('/api/tasks/preferences', { method: 'PUT', body: { projectLayout: value } }).catch(() => {})
+      }
       const next = { ...this.state, [name]: value }
       if (name === 'project') next.epic = ''
       if (JSON.stringify(next) === JSON.stringify(this.state)) return
       const before = listQueryKey(this.state, this.currentSearch())
       this.state = next
       this.writeViewState(next)
+      // Group by area orders its groups by the areas' lanes (Stage 12G); grouping alone does not reload the list.
+      if (name === 'group' && value === 'area') this.loadAreas()
       if (listQueryKey(next, this.currentSearch()) !== before) this.load()
     },
 
     /** The URL's view or filters changed (a view picked, back/forward, a link). */
     syncViewState() {
       if (this.$route.path !== '/tasks' || !this.started) return
+      if (this.$route.query.project === ACTIVE_PROJECT_PARAM) {
+        this.resolveActiveProjectParam()
+        return
+      }
       // A saved view this workspace does not list (a link followed inside the app): find its workspace first,
       // instead of loading the fallback filters.
       if (this.taskViewsLoaded && !this.isBuiltinKey(this.activeViewKey) && !this.activeTaskView) {
@@ -1268,8 +1629,44 @@ export default {
       if (reload) this.load()
     },
 
+    /** My tasks' project links (Stage 12E): that project's Tasks; Personal stays a filter of All tasks. */
     selectProject(projectId) {
-      this.selectTaskView('all', { project: projectId })
+      if (projectId === PERSONAL_SPACE) {
+        this.selectTaskView('all', { project: projectId })
+        return
+      }
+      const id = projectId === PROJECT_FILTER_NONE ? this.workspaceProject?.id || PROJECT_FILTER_NONE : projectId
+      this.$router.push({ path: '/tasks', query: { project: id } })
+    },
+
+    /** A project's Tasks: All tasks, Assigned to me or an epic from its views column. */
+    selectProjectPreset(preset) {
+      const id = this.singleProjectId || this.entryProjectId
+      if (!id) return
+      this.$router.replace({ query: projectPresetQuery(id, preset) })
+    },
+
+    /** `project=active` (the menu's link before the active project was known): the active project's id. */
+    async resolveActiveProjectParam() {
+      if (this.$route.query.project !== ACTIVE_PROJECT_PARAM) return
+      const context = await loadActiveProject().catch(() => null)
+      if (this.left || this.$route.query.project !== ACTIVE_PROJECT_PARAM) return
+      const id = context?.scope === 'all' ? '' : context?.project?.id || ''
+      const query = { ...this.$route.query }
+      if (id) query.project = id
+      else delete query.project
+      await this.$router.replace({ query })
+    },
+
+    /** The layout a project's Tasks opens with (the person's last one; the board until then). */
+    async loadProjectLayout() {
+      // Read whatever the entry: a later move to a project's Tasks then opens in that layout at once.
+      try {
+        const response = await $fetch('/api/tasks/preferences')
+        if (!this.left) this.projectLayout = response?.data?.projectLayout || null
+      } catch {
+        // The board.
+      }
     },
 
     pickFromSheet(action, value) {
@@ -1318,6 +1715,11 @@ export default {
     async onWorkspaceChanged(event) {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
+      // A project's Tasks follows the project switcher (Stage 12E); My tasks stays as it is.
+      const switchedTo = event?.detail?.projectId
+      if (this.taskEntry === 'project' && switchedTo && switchedTo !== this.state.project) {
+        await this.$router.replace({ query: { project: switchedTo } })
+      }
       const generation = ++this.workspaceGeneration
       const stale = () => generation !== this.workspaceGeneration || this.left
       // Announced at once, before the new context is known, unless the event says it stays in this workspace (a project
@@ -1339,13 +1741,7 @@ export default {
         if (this.loading) this.load()
         return
       }
-      this.peopleFor = null
-      this.labelsFor = null
-      this.epicsFor = null
-      this.peopleRequest++
-      this.labelsRequest++
-      this.epicsRequest++
-      this.peopleLoading = this.labelsLoading = this.epicsLoading = false
+      resetScopedLists(this, SCOPED_LISTS, { cancel: true })
       this.request++
       this.loading = true
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
@@ -1388,7 +1784,7 @@ export default {
               ...(offset === 0 ? { onResponse: noteServerClock } : {}),
             }).then((r) => r.data),
           0,
-          taskLoadMinimum(this.state.layout)
+          taskLoadMinimum(this.state.layout, this.state.group)
         )
         if (request !== this.request) return
         this.apply(data)
@@ -1444,7 +1840,7 @@ export default {
         const data = await rereadTaskPages(
           (offset, limit) => $fetch('/api/tasks/list', { query: this.listQuery(offset, limit) }).then((r) => r.data),
           this.tasks.length,
-          taskLoadMinimum(this.state.layout)
+          taskLoadMinimum(this.state.layout, this.state.group)
         )
         if (request !== this.request) return
         if (this.taskWritesInFlight) {
@@ -1479,6 +1875,8 @@ export default {
       this.pruneTaskSelection()
       this.startRealtime()
       this.loadNamedChoices()
+      // A project's Tasks lists its open epics in the views column.
+      if (this.taskEntry === 'project' && this.singleProjectId) this.loadEpics()
     },
 
     /** A filter naming a label, person or epic (a view, a link) shows its name, so its choices load now. */
@@ -1487,6 +1885,7 @@ export default {
       if (labels && labels !== 'none') this.loadLabels()
       if (assignee && assignee !== 'mine' && assignee !== 'none') this.loadPeople()
       if (epic && epic !== 'none' && this.singleProjectId) this.loadEpics()
+      if ((this.state.area && this.state.area !== 'none') || this.state.group === 'area') this.loadAreas()
     },
 
     scheduleCounts() {
@@ -1494,8 +1893,38 @@ export default {
       this.countsTimer = setTimeout(() => this.loadCounts(), COUNTS_DEBOUNCE_MS)
     },
 
+    /** New tasks of the filtered project for Sort in rounds. Extra: a failure just hides the button. */
+    async loadSortCount() {
+      const request = ++this.sortCountRequest
+      const id = this.singleProjectId
+      if (!id) {
+        this.sortCount = 0
+        return
+      }
+      try {
+        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/sort`, { query: { count: '1' } })
+        if (request === this.sortCountRequest && !this.left) this.sortCount = response?.data?.total || 0
+      } catch {
+        if (request === this.sortCountRequest) this.sortCount = 0
+      }
+    },
+
+    openSort() {
+      if (this.singleProjectId) this.sortOpen = true
+    },
+
+    onSortApplied({ succeeded, failed, reviewed }) {
+      const changed = succeeded ? `Applied ${succeeded} ${succeeded === 1 ? 'change' : 'changes'}` : ''
+      const marked = reviewed ? `${reviewed} ${reviewed === 1 ? 'task' : 'tasks'} marked as sorted` : ''
+      if (changed || marked) toast.success([changed, marked].filter(Boolean).join(', '))
+      if (!failed) this.sortOpen = false
+      // The refresh re-reads the counts, the Sort count included.
+      this.refresh()
+    },
+
     /** Sidebar counts: built-in views, saved views and projects. Extra: failures keep the last ones. */
     async loadCounts() {
+      this.loadSortCount()
       const request = ++this.countsRequest
       try {
         const ids = this.taskViews.slice(0, 25).map((view) => view.id)
@@ -1508,28 +1937,19 @@ export default {
       }
     },
 
-    async loadPeople() {
-      const key = this.state.project
-      const request = ++this.peopleRequest
-      if (this.peopleFor === key && !this.peopleError) {
-        // A lookup for another scope still running must not replace these.
-        this.peopleLoading = false
-        return
-      }
-      this.peopleLoading = true
-      this.peopleError = ''
-      try {
-        const response = await $fetch('/api/tasks/list', {
-          query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
-        })
-        if (request !== this.peopleRequest || this.left || this.state.project !== key) return
-        this.people = response?.data?.people || []
-        this.peopleFor = key
-      } catch (err) {
-        if (request === this.peopleRequest) this.peopleError = apiErrorMessage(err, 'Could not load people')
-      } finally {
-        if (request === this.peopleRequest) this.peopleLoading = false
-      }
+    loadPeople() {
+      const key = this.state.project || ''
+      return loadScopedList(this, 'people', {
+        key,
+        read: async () => {
+          const response = await $fetch('/api/tasks/list', {
+            query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
+          })
+          return response?.data?.people || []
+        },
+        current: () => !this.left && (this.state.project || '') === key,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load people'),
+      })
     },
 
     labelProjectIds() {
@@ -1537,49 +1957,93 @@ export default {
     },
 
     /** Labels of the projects in view (one request per project; labels match by name across them). */
-    async loadLabels() {
-      const ids = this.labelProjectIds()
-      const key = ids.join(',')
-      const request = ++this.labelsRequest
-      if (this.labelsFor === key && !this.labelsError) {
-        this.labelsLoading = false
-        return
-      }
-      this.labelsLoading = true
-      this.labelsError = ''
-      try {
-        const lists = await Promise.all(
-          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/labels`))
-        )
-        if (request !== this.labelsRequest || this.left || this.labelProjectIds().join(',') !== key) return
-        this.labels = lists.flatMap((response) => response?.data || [])
-        this.labelsFor = key
-      } catch (err) {
-        if (request === this.labelsRequest) this.labelsError = apiErrorMessage(err, 'Could not load labels')
-      } finally {
-        if (request === this.labelsRequest) this.labelsLoading = false
-      }
+    loadLabels() {
+      return this.loadProjectsList('labels', 'Could not load labels')
     },
 
-    async loadEpics() {
+    /** Areas of the projects in view, in lane order per project (one request per project, like labels). */
+    loadAreas() {
+      return this.loadProjectsList('areas', 'Could not load areas')
+    },
+
+    /** A per-project list (`/api/tasks/projects/<id>/<name>`) of every project in view, as one list. */
+    loadProjectsList(name, message) {
+      const ids = this.labelProjectIds()
+      const key = ids.join(',')
+      return loadScopedList(this, name, {
+        key,
+        read: async () => {
+          const lists = await Promise.all(
+            ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/${name}`))
+          )
+          return lists.flatMap((response) => response?.data || [])
+        },
+        current: () => !this.left && this.labelProjectIds().join(',') === key,
+        errorMessage: (err) => apiErrorMessage(err, message),
+      })
+    },
+
+    /** The Map's epic (Stage 12G): in the URL so Back returns to the project map; never part of a view. */
+    setMapEpic(ref) {
+      const query = { ...this.$route.query }
+      if (ref) query.mapEpic = ref
+      else delete query.mapEpic
+      this.$router.push({ query })
+    },
+
+    openTaskFromMap(node) {
+      this.$router.push(this.taskLink(node))
+    },
+
+    /** Plan with AI (Stage 12I): the Map of this project with the suggestions panel (`?plan=1`). */
+    openPlan() {
+      if (!this.planAvailable) return
+      const next = { ...this.state, layout: 'map' }
+      const query = { ...this.viewQueryFor(next), plan: '1' }
+      this.state = next
+      this.planAsk = true
+      this.planPeek = false
+      this.$router.push({ query })
+    },
+    closePlan() {
+      const query = { ...this.$route.query }
+      delete query.plan
+      this.planEdges = []
+      this.planPeek = false
+      this.$router.replace({ query })
+    },
+    /**
+     * On phones the sheet covers the map: Show closes it onto the epic's map and keeps the ticked suggestions drawn
+     * there (Plan with AI in the map bar opens the list again).
+     */
+    onPlanShowFromSheet(epicKey) {
+      this.planPeek = true
+      const query = { ...this.$route.query }
+      delete query.plan
+      if (epicKey) query.mapEpic = epicKey
+      else delete query.mapEpic
+      this.$router.push({ query })
+    },
+    openPlanNewTask({ epicId, title }) {
+      this.createEpicId = epicId || ''
+      this.createTitle = title || ''
+      this.openCreate(this.singleProjectId)
+    },
+
+    loadEpics() {
       const id = this.singleProjectId
-      const request = ++this.epicsRequest
-      if (!id || (this.epicsFor === id && !this.epicsError)) {
+      if (!id) {
+        // Bumped so an answer for the project shown before is dropped.
+        this.epicsRequest++
         this.epicsLoading = false
         return
       }
-      this.epicsLoading = true
-      this.epicsError = ''
-      try {
-        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`)
-        if (request !== this.epicsRequest || this.left || this.singleProjectId !== id) return
-        this.epics = response?.data || []
-        this.epicsFor = id
-      } catch (err) {
-        if (request === this.epicsRequest) this.epicsError = apiErrorMessage(err, 'Could not load epics')
-      } finally {
-        if (request === this.epicsRequest) this.epicsLoading = false
-      }
+      return loadScopedList(this, 'epics', {
+        key: id,
+        read: async () => (await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`))?.data || [],
+        current: () => !this.left && this.singleProjectId === id,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load epics'),
+      })
     },
 
     // Quick actions (lib/task-actions-mixin.ts).
@@ -1645,6 +2109,7 @@ export default {
         this.refresh()
         // The selected task may have changed too (a pull request linked or merged).
         this.paneReload++
+        this.mapRefresh++
       })
     },
 

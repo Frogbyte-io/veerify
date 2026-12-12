@@ -32,6 +32,7 @@ export const PREFERENCE_CHANNELS: Record<string, Partial<Record<NotificationChan
   taskFollowing: { push: true },
   taskDueReminders: { push: true, email: true },
   githubSync: { push: true },
+  taskPlanSuggestions: { push: true },
 }
 
 /** `taskAssigned` + `email` → `taskAssignedEmail`. */

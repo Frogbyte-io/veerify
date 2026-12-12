@@ -3,7 +3,7 @@ import { taskDueRemindersTask } from '~/server/services/scheduler/tasks/task-due
 export default defineTask({
   meta: {
     name: 'tasks:due-reminders',
-    description: 'Send due-date reminders and the reminders people set on tasks.',
+    description: 'Send due-date and custom task reminders; bring Waiting tasks back on their date.',
   },
   async run() {
     const result = await taskDueRemindersTask.handler()

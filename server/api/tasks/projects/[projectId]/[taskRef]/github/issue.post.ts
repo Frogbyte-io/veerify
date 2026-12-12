@@ -74,5 +74,5 @@ export default defineEventHandler(async (event) => {
     actorUserId: session.user.id,
   })
   await publishTasksChanged(project.id)
-  return createSuccessResponse(await getTask(project.id, existing.id))
+  return createSuccessResponse(await getTask(project.id, existing.id, session.user.id))
 })

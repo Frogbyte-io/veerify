@@ -110,6 +110,7 @@ export default defineNuxtConfig({
         'tasks:github-sync',
         'notifications:email-digest',
         'mcp:events',
+        'tasks:summaries',
       ],
       '*/5 * * * *': [
         'marketing:mentions-poll',
