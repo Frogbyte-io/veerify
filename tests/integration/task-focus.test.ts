@@ -150,6 +150,11 @@ describe('My focus: day picks, suggestions, preferences (real Postgres)', () => 
       ['Up for grabs', 'grab', 'Nobody on it · ready · Veerify'],
     ])
 
+    // Others only (My focus lists your own tasks in its groups): just the task nobody is on.
+    expect(
+      (await listSuggestions(f.orgId, f.memberId, TODAY, { othersOnly: true })).map((x) => [x.task.title, x.kind])
+    ).toEqual([['Up for grabs', 'grab']])
+
     // Picked for today: not suggested. Not now: hidden until the reason changes.
     await addDayPick(f.orgId, f.memberId, TODAY, mine.id)
     const [due] = (await listSuggestions(f.orgId, f.memberId, TODAY)).filter((s) => s.kind === 'due')

@@ -81,20 +81,34 @@ async function otherAssignees(taskIds: string[], userId: string): Promise<Map<st
   return byTask
 }
 
-/** Where suggestions come from: these projects (opened with Tasks on), personal tasks or not, minus the day's picks. */
-export type SuggestionScope = { projectIds: string[]; includePersonal: boolean; picked: ReadonlySet<string> }
+/**
+ * Where suggestions come from: these projects (opened with Tasks on), personal tasks or not, minus the day's picks.
+ * `othersOnly` leaves out your own tasks (waited on, due): My focus already lists them in its groups.
+ */
+export type SuggestionScope = {
+  projectIds: string[]
+  includePersonal: boolean
+  picked: ReadonlySet<string>
+  othersOnly?: boolean
+}
 
 /** Suggested for you in the active workspace (its projects the user can open with Tasks on, plus personal tasks). */
 export async function listSuggestions(
   organizationId: string,
   userId: string,
-  today: string
+  today: string,
+  options: { othersOnly?: boolean } = {}
 ): Promise<Suggestion<TaskDto>[]> {
   const [scope, picked] = await Promise.all([
     resolveTaskListScope(organizationId, userId, undefined),
     dayPickIds(userId, organizationId, today),
   ])
-  return suggestionsIn(userId, today, { projectIds: scope.projectIds, includePersonal: true, picked: new Set(picked) })
+  return suggestionsIn(userId, today, {
+    projectIds: scope.projectIds,
+    includePersonal: true,
+    picked: new Set(picked),
+    othersOnly: options.othersOnly,
+  })
 }
 
 /**
@@ -127,7 +141,7 @@ export async function suggestionsIn(
   // 1. Someone else's open task needs one of yours.
   const unlockIds = [...new Set(mine.flatMap((t) => openUnlocks(t).map((r) => r.id)))]
   const others = await otherAssignees(unlockIds, userId)
-  for (const t of mine) {
+  for (const t of scope.othersOnly ? [] : mine) {
     const waiting = openUnlocks(t).filter((ref) => others.has(ref.id))
     if (!waiting.length) continue
     const people = [...new Set(waiting.flatMap((ref) => others.get(ref.id) ?? []))]
@@ -139,7 +153,7 @@ export async function suggestionsIn(
     })
   }
   // 2. Due within 5 days and not started.
-  for (const t of mine) if (isDueNotStarted(t, today)) candidates.push({ kind: 'due', task: t })
+  for (const t of scope.othersOnly ? [] : mine) if (isDueNotStarted(t, today)) candidates.push({ kind: 'due', task: t })
 
   // 3. Ready tasks nobody is on, in projects you work in.
   const worked = await suggestionProjectsFor(userId, scope, mine)

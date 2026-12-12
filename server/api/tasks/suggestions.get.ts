@@ -21,6 +21,10 @@
  *         name: today
  *         required: true
  *         schema: { type: string, format: date, description: "The caller's calendar date (within a day of UTC)" }
+ *       - in: query
+ *         name: exclude
+ *         required: false
+ *         schema: { type: string, enum: [mine], description: "`mine` leaves out your own tasks (waited_on, due): only tasks nobody is on" }
  *     responses:
  *       200: { description: "`{ suggestions: [{ task, kind: waited_on|due|grab, reason, reasonKey, action: today|take }] }`" }
  *       400: { description: Invalid date }
@@ -37,7 +41,11 @@ import { validateQuery } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
   const { session, organizationId } = await requireAuthWithOrganization(event)
-  const { today } = validateQuery(event, z.object({ today: taskDaySchema }))
+  const { today, exclude } = validateQuery(
+    event,
+    z.object({ today: taskDaySchema, exclude: z.enum(['mine']).optional() })
+  )
   assertPlausibleDay(today)
-  return createSuccessResponse({ suggestions: await listSuggestions(organizationId, session.user.id, today) })
+  const suggestions = await listSuggestions(organizationId, session.user.id, today, { othersOnly: exclude === 'mine' })
+  return createSuccessResponse({ suggestions })
 })
