@@ -302,6 +302,14 @@ project is a filter (`lib/task-view-config.ts`).
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
   now.
 
+### Sort in rounds (Stage 12D)
+
+New tasks of a project (open, last 14 days, no priority or nobody assigned, and nobody changed status, priority or
+assignees since creation) are sorted in `TaskSortRounds` (board banner, header Sort button; 12H opens it from a
+meeting through its props/events). Round logic and the changes list live only in `lib/task-sort-rounds.ts` (the view,
+`POST /api/tasks/sort-suggestions` rules and the MCP `sort_tasks` share it); Apply always goes through
+`POST /api/tasks/bulk`. Suggest uses the workspace AI key (`callOrgLlm`), never logs descriptions, rules otherwise.
+
 ### Notification channels and emails
 
 Each notification-type row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row
