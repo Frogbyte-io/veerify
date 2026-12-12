@@ -210,10 +210,35 @@
             <Button size="sm" data-testid="task-detail-customize-done" @click="customize = false">Done</Button>
           </div>
 
-          <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
-            <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
-            <span>{{ task.title }}</span>
-          </h2>
+          <div class="space-y-2">
+            <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
+              <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
+              <span>{{ task.title }}</span>
+            </h2>
+
+            <!-- The description right under the title, clamped (Show more), so it is never below the fold. -->
+            <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
+              <h3 v-if="customize" class="flex items-center gap-2 text-sm font-semibold">
+                <TaskPanePartSwitch
+                  part="description"
+                  label="Description"
+                  :on="!off.includes('description')"
+                  @toggle="$emit('toggle-part', $event)"
+                />Description
+              </h3>
+              <TaskDescriptionClamp v-if="task.description" :reset-key="task.id" testid="task-detail-description-clamp">
+                <TaskMentionText
+                  :text="task.description"
+                  :members="members"
+                  class="text-sm"
+                  data-testid="task-detail-description"
+                />
+              </TaskDescriptionClamp>
+              <p v-else class="text-sm text-muted-foreground" data-testid="task-detail-no-description">
+                No description.
+              </p>
+            </section>
+          </div>
 
           <TaskDetailFields
             :task="task"
@@ -230,55 +255,38 @@
             @save="saveFields"
             @label-created="onLabelCreated"
             @toggle-part="$emit('toggle-part', $event)"
-          />
+          >
+            <!-- Stage 12A: what it needs and unlocks, as compact rows among the fields. -->
+            <template v-if="shows('dependencies')" #dependencies>
+              <TaskDependencies
+                layout="grid"
+                :dimmed="Boolean(dimmed('dependencies'))"
+                :task="task"
+                :api="taskApi"
+                :personal="isPersonal"
+                :disabled="loading"
+                @changed="onDependenciesChanged"
+                @open="openDependency"
+              >
+                <template v-if="customize" #switch>
+                  <TaskPanePartSwitch
+                    part="dependencies"
+                    label="Dependencies"
+                    :on="!off.includes('dependencies')"
+                    @toggle="$emit('toggle-part', $event)"
+                  />
+                </template>
+              </TaskDependencies>
+            </template>
+          </TaskDetailFields>
 
-          <!-- Stage 12A: what a Waiting task waits on, and what it needs / unlocks. -->
+          <!-- Stage 12A: what a Waiting task waits on. -->
           <TaskWaitingBox
             v-if="task.status === 'waiting'"
             :task="task"
             :disabled="loading || busyFields.status"
             @save="saveFields"
           />
-          <TaskDependencies
-            v-if="shows('dependencies')"
-            :class="dimmed('dependencies')"
-            :task="task"
-            :api="taskApi"
-            :personal="isPersonal"
-            :disabled="loading"
-            @changed="onDependenciesChanged"
-            @open="openDependency"
-          >
-            <template #switch>
-              <TaskPanePartSwitch
-                v-if="customize"
-                part="dependencies"
-                label="Dependencies"
-                :on="!off.includes('dependencies')"
-                @toggle="$emit('toggle-part', $event)"
-              />
-            </template>
-          </TaskDependencies>
-
-          <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
-            <h3 class="flex items-center gap-2 text-sm font-semibold">
-              <TaskPanePartSwitch
-                v-if="customize"
-                part="description"
-                label="Description"
-                :on="!off.includes('description')"
-                @toggle="$emit('toggle-part', $event)"
-              />Description
-            </h3>
-            <TaskMentionText
-              v-if="task.description"
-              :text="task.description"
-              :members="members"
-              class="text-sm"
-              data-testid="task-detail-description"
-            />
-            <p v-else class="text-sm text-muted-foreground">No description.</p>
-          </section>
 
           <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('comments')">
             <TaskPanePartSwitch

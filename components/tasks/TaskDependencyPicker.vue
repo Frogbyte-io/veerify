@@ -1,22 +1,48 @@
 <template>
   <Popover v-model:open="open">
     <PopoverTrigger as-child>
+      <!-- A small chip next to the linked tasks: just "+" on a row, "+ Dependency" when there are none. -->
       <button
         type="button"
-        class="flex h-7 w-full items-center gap-1.5 rounded-md border border-dashed px-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
+        :class="[
+          'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-dashed text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
+          text ? 'px-2' : 'w-6 justify-center',
+        ]"
         :disabled="disabled"
+        :aria-label="label"
+        :title="text ? undefined : label"
         :data-testid="testid"
       >
-        <Icon name="lucide:plus" class="h-3.5 w-3.5" />{{ label }}
+        <Icon name="lucide:plus" class="h-3.5 w-3.5 shrink-0" />{{ text }}
       </button>
     </PopoverTrigger>
     <PopoverContent
       class="w-80 p-0"
       align="start"
-      :data-testid="`${testid}-popover`"
+      data-testid="task-dependency-popover"
       @open-auto-focus="keepKeyboardClosed"
     >
       <Command>
+        <!-- Which side the picked task goes on; starts on the row's side. -->
+        <div class="flex items-center gap-1 border-b p-1.5" role="radiogroup" aria-label="Link as">
+          <button
+            v-for="option in sideOptions"
+            :key="option.key"
+            type="button"
+            role="radio"
+            :aria-checked="chosen === option.key ? 'true' : 'false'"
+            :class="[
+              'flex-1 rounded px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              chosen === option.key
+                ? 'bg-muted font-medium text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            :data-testid="`task-dependency-side-${option.key}`"
+            @click="chosen = option.key"
+          >
+            {{ option.label }}
+          </button>
+        </div>
         <div class="flex h-9 items-center gap-2 border-b px-3">
           <Icon name="lucide:search" class="h-4 w-4 shrink-0 opacity-50" />
           <ListboxFilter
@@ -24,9 +50,9 @@
             :auto-focus="!touch"
             maxlength="100"
             placeholder="Search by key or title…"
-            :aria-label="label"
+            :aria-label="chosen === 'needs' ? 'Search what it needs' : 'Search what it unlocks'"
             class="flex h-9 w-full bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
-            :data-testid="`${testid}-search`"
+            data-testid="task-dependency-search"
           />
         </div>
         <CommandList>
@@ -43,7 +69,7 @@
               v-for="task in results"
               :key="task.id"
               :value="task.id"
-              :data-testid="`${testid}-option-${task.key}`"
+              :data-testid="`task-dependency-option-${task.key}`"
               @select.prevent="pick(task)"
             >
               <TaskStatusIcon :status="task.status" :size="14" class="shrink-0" />
@@ -67,38 +93,60 @@ const SEARCH_DELAY_MS = 200
 /**
  * Picks a task to link as a need or as a task it unlocks (Stage 12A): tasks of the task's own workspace by key or
  * title (`…/dependencies/candidates?q=`, whatever workspace is active), any status; a personal task only finds the
- * owner's other personal tasks. Leaves out the task itself and the ones already linked. Emits `pick` with the task.
+ * owner's other personal tasks. A switch at the top picks the side (It needs / It unlocks), starting on `side`. Leaves
+ * out the task itself and the ones already linked on that side. Emits `pick` with `{ task, side }`.
  */
 export default {
   name: 'TaskDependencyPicker',
   components: { ListboxFilter },
   props: {
+    /** The trigger's accessible name (and its tooltip when it shows only "+"). */
     label: { type: String, required: true },
+    /** Text next to the "+" (the "+ Dependency" chip of a task without links); none: just "+". */
+    text: { type: String, default: '' },
+    /** The side the picker starts on: `needs` (it needs the picked task first) or `unlocks`. */
+    side: { type: String, default: 'needs' },
     /** The task's API base: `/api/tasks/projects/<space>/<taskId>`. */
     api: { type: String, required: true },
     /** The task being linked (left out of the results). */
     taskId: { type: String, required: true },
     /** Personal task: search the personal tasks only; otherwise every project (no personal tasks). */
     personal: { type: Boolean, default: false },
-    /** Ids already linked on this side. */
-    exclude: { type: Array, default: () => [] },
+    /** Ids already linked, per side: `{ needs: [...], unlocks: [...] }`. */
+    exclude: { type: Object, default: () => ({}) },
     disabled: { type: Boolean, default: false },
     testid: { type: String, default: 'task-dependency-add' },
   },
   emits: ['pick'],
   data() {
-    return { open: false, search: '', found: [], loading: false, error: '', touch: false, request: 0, timer: null }
+    return {
+      open: false,
+      chosen: this.side,
+      search: '',
+      found: [],
+      loading: false,
+      error: '',
+      touch: false,
+      request: 0,
+      timer: null,
+      sideOptions: [
+        { key: 'needs', label: 'It needs' },
+        { key: 'unlocks', label: 'It unlocks' },
+      ],
+    }
   },
   computed: {
     results() {
-      const skip = new Set([this.taskId, ...this.exclude])
+      const skip = new Set([this.taskId, ...(this.exclude[this.chosen] || [])])
       return this.found.filter((task) => !skip.has(task.id) && Boolean(task.projectId) !== this.personal)
     },
   },
   watch: {
     open(value) {
-      if (value) this.touch = isTouchScreen()
-      else {
+      if (value) {
+        this.touch = isTouchScreen()
+        this.chosen = this.side
+      } else {
         this.search = ''
         this.found = []
         this.error = ''
@@ -137,7 +185,7 @@ export default {
       }
     },
     pick(task) {
-      this.$emit('pick', task)
+      this.$emit('pick', { task, side: this.chosen })
       this.open = false
     },
   },
