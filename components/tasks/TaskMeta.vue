@@ -10,7 +10,35 @@
       :title="priorityLabel"
       :data-priority="priority"
     >
-      <Icon :name="priorityStyle.icon" :class="['h-3.5 w-3.5 shrink-0', priorityStyle.color]" aria-hidden="true" />
+      <!--
+        Low, Medium and High as three signal bars with 1, 2 or 3 filled: Lucide's signal-low alone is one tiny bar that
+        reads like a comma next to text. The empty bars stay faintly visible so every level has the same shape.
+      -->
+      <svg
+        v-if="priorityBars"
+        viewBox="0 0 14 14"
+        :class="['h-3.5 w-3.5 shrink-0', priorityStyle.color]"
+        aria-hidden="true"
+        :data-bars="priorityBars"
+      >
+        <rect
+          v-for="bar in 3"
+          :key="bar"
+          :x="bar * 4 - 3"
+          :y="12 - bar * 3.5"
+          width="2.5"
+          :height="bar * 3.5"
+          rx="0.75"
+          fill="currentColor"
+          :opacity="bar <= priorityBars ? 1 : 0.25"
+        />
+      </svg>
+      <Icon
+        v-else
+        :name="priorityStyle.icon"
+        :class="['h-3.5 w-3.5 shrink-0', priorityStyle.color]"
+        aria-hidden="true"
+      />
       <span :class="{ 'sr-only': !labels }">{{ priorityLabel }}</span>
     </span>
   </span>
@@ -27,9 +55,9 @@ const TYPE_STYLES = {
 
 const PRIORITY_STYLES = {
   none: { icon: 'lucide:minus', color: 'text-muted-foreground' },
-  low: { icon: 'lucide:signal-low', color: 'text-muted-foreground' },
-  medium: { icon: 'lucide:signal-medium', color: 'text-amber-600 dark:text-amber-400' },
-  high: { icon: 'lucide:signal-high', color: 'text-orange-600 dark:text-orange-400' },
+  low: { bars: 1, color: 'text-muted-foreground' },
+  medium: { bars: 2, color: 'text-amber-600 dark:text-amber-400' },
+  high: { bars: 3, color: 'text-orange-600 dark:text-orange-400' },
   urgent: { icon: 'lucide:circle-alert', color: 'text-red-600 dark:text-red-400' },
 }
 
@@ -49,6 +77,9 @@ export default {
     },
     priorityStyle() {
       return PRIORITY_STYLES[this.priority] || PRIORITY_STYLES.none
+    },
+    priorityBars() {
+      return this.priorityStyle.bars || 0
     },
     typeLabel() {
       return TASK_TYPE_LABELS[this.type] || this.type
