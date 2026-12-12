@@ -11,11 +11,18 @@
       <!-- Rendered from the first paint: placeholders while loading so nothing pops in later -->
       <template #actions>
         <template v-if="projectData">
-          <Button v-if="publicBoardUrl" variant="outline" size="sm" as="a" :href="publicBoardUrl" target="_blank">
+          <Button
+            v-if="publicBoardUrl && hasPublicTools"
+            variant="outline"
+            size="sm"
+            as="a"
+            :href="publicBoardUrl"
+            target="_blank"
+          >
             <Icon name="lucide:external-link" class="h-4 w-4" />
             Preview site
           </Button>
-          <Badge :variant="projectData.isPublic ? 'success' : 'muted'">
+          <Badge v-if="hasPublicTools" :variant="projectData.isPublic ? 'success' : 'muted'">
             {{ projectData.isPublic ? 'Public' : 'Private' }}
           </Badge>
         </template>
@@ -80,6 +87,7 @@
 <script>
 import { buildPublicBoardUrl } from '~/lib/public-board-url'
 import { loadActiveProject } from '~/lib/active-project'
+import { hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
 import ProjectSettingsGeneral from '~/components/project/ProjectSettingsGeneral.vue'
 import ProjectSettingsProducts from '~/components/project/ProjectSettingsProducts.vue'
 import ProjectSettingsAccess from '~/components/project/ProjectSettingsAccess.vue'
@@ -151,6 +159,13 @@ export default {
     canAdmin() {
       return this.projectData?.role === 'admin'
     },
+    modules() {
+      return resolveProjectModules(this.projectData?.settings)
+    },
+    // Public/Private only means something once a tool has public pages
+    hasPublicTools() {
+      return hasPublicSiteTool(this.modules)
+    },
     canDelete() {
       return ['owner', 'admin'].includes(this.organization?.role)
     },
@@ -163,13 +178,19 @@ export default {
         { id: 'appearance', label: 'Appearance', icon: 'lucide:palette' },
         { id: 'domain', label: 'Domain', icon: 'lucide:globe' },
         { id: 'email', label: 'Email', icon: 'lucide:mail' },
-        { id: 'embed', label: 'Embed', icon: 'lucide:code-2' },
+        // Embeds the public feedback board
+        { id: 'embed', label: 'Embed', icon: 'lucide:code-2', requiresModule: 'feedbackEnabled' },
         { id: 'integrations', label: 'Integrations', icon: 'lucide:plug' },
         // Server keys are secrets and their endpoints are project-admin only, so members don't see the tab.
         { id: 'api-keys', label: 'API keys', icon: 'lucide:key-round', requiresAdmin: true },
         { id: 'danger', label: 'Danger zone', icon: 'lucide:alert-triangle', requiresDelete: true },
       ]
-      return all.filter((tab) => (!tab.requiresDelete || this.canDelete) && (!tab.requiresAdmin || this.canAdmin))
+      return all.filter(
+        (tab) =>
+          (!tab.requiresDelete || this.canDelete) &&
+          (!tab.requiresAdmin || this.canAdmin) &&
+          (!tab.requiresModule || this.modules[tab.requiresModule])
+      )
     },
     publicBoardUrl() {
       if (!import.meta.client || !this.projectData || !this.organization || !this.projectData.isPublic) return ''

@@ -1,6 +1,6 @@
 {
-  "id": "cc47ad2e-b037-411a-aad5-0d0c721cb7e5",
-  "prevId": "cbc494f8-5724-4fe0-8590-9c2dee316414",
+  "id": "b88cca0c-96a7-4f92-b277-9bc0d3cc1219",
+  "prevId": "890c081a-f233-44a5-aad2-65d4f65ff981",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -15777,6 +15777,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "heartbeat_resumed_at": {
+          "name": "heartbeat_resumed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
         "claimed_until": {
           "name": "claimed_until",
           "type": "timestamp",
@@ -17596,137 +17602,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.task_day_pick": {
-      "name": "task_day_pick",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_day_pick_task_idx": {
-          "name": "task_day_pick_task_idx",
-          "columns": [
-            {
-              "expression": "task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "task_day_pick_org_idx": {
-          "name": "task_day_pick_org_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_day_pick_user_id_user_id_fk": {
-          "name": "task_day_pick_user_id_user_id_fk",
-          "tableFrom": "task_day_pick",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_day_pick_organization_id_organization_id_fk": {
-          "name": "task_day_pick_organization_id_organization_id_fk",
-          "tableFrom": "task_day_pick",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_day_pick_task_id_task_id_fk": {
-          "name": "task_day_pick_task_id_task_id_fk",
-          "tableFrom": "task_day_pick",
-          "tableTo": "task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "task_day_pick_user_id_organization_id_day_task_id_pk": {
-          "name": "task_day_pick_user_id_organization_id_day_task_id_pk",
-          "columns": [
-            "user_id",
-            "organization_id",
-            "day",
-            "task_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.task_dependency": {
       "name": "task_dependency",
       "schema": "",
@@ -18975,94 +18850,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.task_suggestion_dismissal": {
-      "name": "task_suggestion_dismissal",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason_key": {
-          "name": "reason_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_suggestion_dismissal_task_idx": {
-          "name": "task_suggestion_dismissal_task_idx",
-          "columns": [
-            {
-              "expression": "task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_suggestion_dismissal_user_id_user_id_fk": {
-          "name": "task_suggestion_dismissal_user_id_user_id_fk",
-          "tableFrom": "task_suggestion_dismissal",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_suggestion_dismissal_task_id_task_id_fk": {
-          "name": "task_suggestion_dismissal_task_id_task_id_fk",
-          "tableFrom": "task_suggestion_dismissal",
-          "tableTo": "task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "task_suggestion_dismissal_user_id_task_id_pk": {
-          "name": "task_suggestion_dismissal_user_id_task_id_pk",
-          "columns": [
-            "user_id",
-            "task_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.task_view": {
       "name": "task_view",
       "schema": "",
@@ -19290,7 +19077,7 @@
       "checkConstraints": {
         "task_view_builtin_key_check": {
           "name": "task_view_builtin_key_check",
-          "value": "\"task_view_builtin\".\"builtin\" in ('my','all','waiting','focus')"
+          "value": "\"task_view_builtin\".\"builtin\" in ('my','all','waiting')"
         }
       },
       "isRLSEnabled": false

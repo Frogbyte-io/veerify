@@ -61,20 +61,21 @@
 import { ListboxFilter } from 'reka-ui'
 import { apiErrorMessage } from '~/lib/api-error'
 import { isTouchScreen, keepKeyboardClosed } from '~/lib/touch-focus'
-import { PERSONAL_SPACE } from '~/lib/tasks'
 
 const SEARCH_DELAY_MS = 200
 
 /**
- * Picks a task to link as a need or as a task it unlocks (Stage 12A): tasks of the active workspace by key or title
- * (`/api/tasks/list?q=`), any status; a personal task only finds the owner's other personal tasks. Leaves out the
- * task itself and the ones already linked. Emits `pick` with the task.
+ * Picks a task to link as a need or as a task it unlocks (Stage 12A): tasks of the task's own workspace by key or
+ * title (`…/dependencies/candidates?q=`, whatever workspace is active), any status; a personal task only finds the
+ * owner's other personal tasks. Leaves out the task itself and the ones already linked. Emits `pick` with the task.
  */
 export default {
   name: 'TaskDependencyPicker',
   components: { ListboxFilter },
   props: {
     label: { type: String, required: true },
+    /** The task's API base: `/api/tasks/projects/<space>/<taskId>`. */
+    api: { type: String, required: true },
     /** The task being linked (left out of the results). */
     taskId: { type: String, required: true },
     /** Personal task: search the personal tasks only; otherwise every project (no personal tasks). */
@@ -125,15 +126,7 @@ export default {
       this.loading = true
       this.error = ''
       try {
-        const response = await $fetch('/api/tasks/list', {
-          query: {
-            q: text,
-            status: 'any',
-            limit: 30,
-            sort: 'updated',
-            ...(this.personal ? { project: PERSONAL_SPACE } : {}),
-          },
-        })
+        const response = await $fetch(`${this.api}/dependencies/candidates`, { query: { q: text } })
         if (request !== this.request) return
         this.found = response?.data?.tasks || []
       } catch (err) {

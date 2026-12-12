@@ -42,7 +42,9 @@ test.afterAll(async () => {
 async function project(page: Page, name: string) {
   if (projects[name]) return projects[name]
   const slug = `e2e-set-${name}-${RUN}`
-  const created = await page.request.post('/api/projects', { data: { name: `${name} ${RUN}`, slug } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `${name} ${RUN}`, slug },
+  })
   expect(created.status(), await created.text()).toBe(201)
   const id = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
