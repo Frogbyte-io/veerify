@@ -5,13 +5,52 @@
  */
 import type { AreaColor } from '~/lib/task-areas'
 
-export const MAP_NODE_WIDTH = 178
-export const MAP_NODE_HEIGHT = 58
-export const MAP_COLUMN_WIDTH = 214
-export const MAP_ROW_HEIGHT = 74
+/** Node width bounds: a map's nodes are as wide as its longest title needs for two lines, within these. */
+export const MAP_NODE_MIN_WIDTH = 168
+export const MAP_NODE_MAX_WIDTH = 236
+/** The default node (the smallest: one title line, no progress bar). */
+export const MAP_NODE_WIDTH = MAP_NODE_MIN_WIDTH
+export const MAP_NODE_HEIGHT = 48
+/** Space between columns and between rows of nodes. */
+export const MAP_COLUMN_GAP = 36
+export const MAP_ROW_GAP = 16
+export const MAP_COLUMN_WIDTH = MAP_NODE_WIDTH + MAP_COLUMN_GAP
+export const MAP_ROW_HEIGHT = MAP_NODE_HEIGHT + MAP_ROW_GAP
 /** Room on the left of each lane for its name and count. */
-export const MAP_GUTTER = 150
+export const MAP_GUTTER = 140
+/** The gutter of a narrow map (phones): lane names truncate sooner. */
+export const MAP_COMPACT_GUTTER = 100
 export const MAP_TOP = 14
+
+/**
+ * Text metrics of a node (12px semibold title, 15px lines; 11px meta line; `px-2 py-1.5` and a border), used to size
+ * nodes so their content always fits: the title is clamped to `titleLines` (at most 2) with an ellipsis.
+ */
+const TITLE_CHAR_PX = 6.7
+const TITLE_LINE_PX = 15
+const META_LINE_PX = 15
+const BAR_PX = 4
+const ROW_GAP_PX = 3
+const PADDING_X_PX = 20
+const PADDING_Y_PX = 14
+
+export type MapNodeSize = { width: number; height: number; titleLines: 1 | 2 }
+
+export const DEFAULT_NODE_SIZE: MapNodeSize = { width: MAP_NODE_WIDTH, height: MAP_NODE_HEIGHT, titleLines: 1 }
+
+/**
+ * One size for every node of a map: wide enough for the longest title in two lines (within the bounds), two title
+ * lines when any title may need them (words wrap early, so "fits on one line" keeps a margin), and room for the meta
+ * line and, on epic tiles, the progress bar. Keys and counts never wrap; longer titles end in an ellipsis.
+ */
+export function mapNodeSize(titles: readonly string[], { bar = false }: { bar?: boolean } = {}): MapNodeSize {
+  const longest = titles.reduce((max, title) => Math.max(max, title.trim().length), 0)
+  const twoLines = Math.ceil((longest * TITLE_CHAR_PX) / 2) + PADDING_X_PX
+  const width = Math.min(MAP_NODE_MAX_WIDTH, Math.max(MAP_NODE_MIN_WIDTH, Math.ceil(twoLines / 4) * 4))
+  const titleLines = longest * TITLE_CHAR_PX <= (width - PADDING_X_PX) * 0.85 ? 1 : 2
+  const height = PADDING_Y_PX + titleLines * TITLE_LINE_PX + ROW_GAP_PX + META_LINE_PX + (bar ? ROW_GAP_PX + BAR_PX : 0)
+  return { width, height, titleLines }
+}
 
 /** The lane of items without an area. */
 export const NO_AREA_LANE = 'none'
@@ -34,6 +73,10 @@ export type PlacedNode<T> = { id: string; x: number; y: number; column: number; 
 export type MapLayout<T> = {
   width: number
   height: number
+  /** Room on the left of each lane for its name and count. */
+  gutter: number
+  /** The size of every node. */
+  node: MapNodeSize
   lanes: MapLane[]
   nodes: PlacedNode<T>[]
 }
@@ -107,7 +150,14 @@ function compareSort(a: (string | number)[], b: (string | number)[]): number {
 }
 
 /** Places items in lanes (rows) and columns; each lane is as tall as its fullest column. */
-function placeInLanes<T>(items: LaneItem<T>[], areas: readonly MapArea[]): MapLayout<T> {
+function placeInLanes<T>(
+  items: LaneItem<T>[],
+  areas: readonly MapArea[],
+  node: MapNodeSize,
+  gutter: number = MAP_GUTTER
+): MapLayout<T> {
+  const columnWidth = node.width + MAP_COLUMN_GAP
+  const rowHeight = node.height + MAP_ROW_GAP
   const used = new Set(items.map((item) => item.lane))
   const order = laneOrder(areas, used)
   const lanes: MapLane[] = []
@@ -128,8 +178,8 @@ function placeInLanes<T>(items: LaneItem<T>[], areas: readonly MapArea[]): MapLa
       nodes.push({
         id: entry.id,
         column: entry.column,
-        x: MAP_GUTTER + entry.column * MAP_COLUMN_WIDTH,
-        y: MAP_TOP + (row + slot) * MAP_ROW_HEIGHT + (MAP_ROW_HEIGHT - MAP_NODE_HEIGHT) / 2,
+        x: gutter + entry.column * columnWidth,
+        y: MAP_TOP + (row + slot) * rowHeight + MAP_ROW_GAP / 2,
         item: entry.item,
       })
     }
@@ -139,16 +189,18 @@ function placeInLanes<T>(items: LaneItem<T>[], areas: readonly MapArea[]): MapLa
       key,
       name: key === NO_AREA_LANE ? 'No area' : (area?.name ?? first?.laneName ?? 'Area'),
       color: key === NO_AREA_LANE ? null : (area?.color ?? first?.laneColor ?? null),
-      y: MAP_TOP + row * MAP_ROW_HEIGHT - 6,
-      height: rows * MAP_ROW_HEIGHT,
+      y: MAP_TOP + row * rowHeight - 6,
+      height: rows * rowHeight,
       done: inLane.reduce((sum, entry) => sum + entry.done, 0),
       total: inLane.reduce((sum, entry) => sum + entry.total, 0),
     })
     row += rows
   }
   return {
-    width: MAP_GUTTER + Math.max(columns, 1) * MAP_COLUMN_WIDTH + 20,
-    height: MAP_TOP + Math.max(row, 1) * MAP_ROW_HEIGHT + 10,
+    width: gutter + Math.max(columns, 1) * columnWidth + 20,
+    height: MAP_TOP + Math.max(row, 1) * rowHeight + 10,
+    gutter,
+    node,
     lanes,
     nodes,
   }
@@ -181,6 +233,7 @@ export function layoutProjectMap(input: {
   epics: readonly ProjectMapEpic[]
   edges: readonly MapEdge[]
   loose: readonly { areaId: string | null; open: number }[]
+  gutter?: number
 }): MapLayout<ProjectMapTile> {
   const ids = input.epics.map((epic) => epic.id)
   const depth = orderDepths(ids, input.edges)
@@ -216,7 +269,8 @@ export function layoutProjectMap(input: {
       item: { kind: 'loose', areaId: entry.areaId, open: entry.open },
     })
   }
-  return placeInLanes(items, input.areas)
+  const size = mapNodeSize([...input.epics.map((epic) => epic.title), 'No epic yet'], { bar: true })
+  return placeInLanes(items, input.areas, size, input.gutter)
 }
 
 // ---------- epic map ----------
@@ -252,6 +306,7 @@ export function layoutEpicMap<T extends EpicMapNode>(input: {
   tasks: readonly T[]
   external: readonly T[]
   edges: readonly MapEdge[]
+  gutter?: number
 }): EpicMapLayout<T> {
   const all = [
     ...input.tasks.map((task) => ({ ...task, external: false })),
@@ -277,7 +332,9 @@ export function layoutEpicMap<T extends EpicMapNode>(input: {
       total: node.external ? 0 : 1,
       item: node,
     })),
-    input.areas
+    input.areas,
+    mapNodeSize(connected.map((node) => node.title)),
+    input.gutter
   )
   return {
     ...layout,
@@ -289,11 +346,15 @@ export function layoutEpicMap<T extends EpicMapNode>(input: {
 // ---------- drawing ----------
 
 /** An arrow from the right edge of `from` to the left edge of `to`, as a smooth curve (SVG path). */
-export function edgePath(from: { x: number; y: number }, to: { x: number; y: number }): string {
-  const x1 = from.x + MAP_NODE_WIDTH
-  const y1 = from.y + MAP_NODE_HEIGHT / 2
+export function edgePath(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  node: Pick<MapNodeSize, 'width' | 'height'> = DEFAULT_NODE_SIZE
+): string {
+  const x1 = from.x + node.width
+  const y1 = from.y + node.height / 2
   const x2 = to.x
-  const y2 = to.y + MAP_NODE_HEIGHT / 2
+  const y2 = to.y + node.height / 2
   const dx = Math.max(30, (x2 - x1) / 2)
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2 - 6},${y2}`
 }

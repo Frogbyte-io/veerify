@@ -4,7 +4,10 @@ import {
   edgePath,
   layoutEpicMap,
   layoutProjectMap,
-  MAP_COLUMN_WIDTH,
+  MAP_COLUMN_GAP,
+  MAP_NODE_MAX_WIDTH,
+  MAP_NODE_MIN_WIDTH,
+  mapNodeSize,
   MAP_GUTTER,
   mapNodeState,
   orderDepths,
@@ -64,7 +67,7 @@ describe('layoutProjectMap', () => {
     const node = (id: string) => layout.nodes.find((n) => n.id === id)!
     expect(node('board').column).toBe(0)
     expect(node('firmware').column).toBe(1)
-    expect(node('firmware').x).toBe(MAP_GUTTER + MAP_COLUMN_WIDTH)
+    expect(node('firmware').x).toBe(MAP_GUTTER + layout.node.width + MAP_COLUMN_GAP)
     // The loose tile follows the lane's last epic.
     expect(node('loose:hw').column).toBe(1)
     expect(layout.lanes[0]).toMatchObject({ done: 1, total: 5 })
@@ -128,7 +131,32 @@ describe('layoutEpicMap', () => {
 
 describe('drawing helpers', () => {
   it('draws a curve from the right edge to the left edge', () => {
-    expect(edgePath({ x: 0, y: 0 }, { x: 300, y: 0 })).toMatch(/^M178,29 C/)
+    expect(edgePath({ x: 0, y: 0 }, { x: 300, y: 0 }, { width: 178, height: 58 })).toMatch(/^M178,29 C/)
+  })
+
+  it('sizes nodes to their titles within bounds: two lines when needed, room for the bar', () => {
+    const short = mapNodeSize(['Board', 'Firmware'])
+    expect(short).toMatchObject({ width: MAP_NODE_MIN_WIDTH, titleLines: 1 })
+    const long = mapNodeSize(['A rather long task title that needs two lines on its node'])
+    expect(long.titleLines).toBe(2)
+    expect(long.width).toBeGreaterThan(MAP_NODE_MIN_WIDTH)
+    expect(long.width).toBeLessThanOrEqual(MAP_NODE_MAX_WIDTH)
+    expect(long.height).toBeGreaterThan(short.height)
+    expect(mapNodeSize(['x'.repeat(500)]).width).toBe(MAP_NODE_MAX_WIDTH)
+    expect(mapNodeSize(['Board'], { bar: true }).height).toBeGreaterThan(short.height)
+  })
+
+  it('lays nodes out with the size of the longest title', () => {
+    const layout = layoutProjectMap({
+      areas: [hw],
+      epics: [epic('a', 1, hw, { title: 'A rather long epic title that needs two lines' }), epic('b', 2, hw)],
+      edges: [{ from: 'a', to: 'b' }],
+      loose: [],
+    })
+    const b = layout.nodes.find((n) => n.id === 'b')!
+    expect(b.x).toBe(MAP_GUTTER + layout.node.width + MAP_COLUMN_GAP)
+    expect(layout.node.titleLines).toBe(2)
+    expect(layout.width).toBeGreaterThanOrEqual(b.x + layout.node.width)
   })
 
   it('maps status and readiness to a node state', () => {

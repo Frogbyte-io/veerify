@@ -3,6 +3,7 @@ import { loadActiveProject } from '~/lib/active-project'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { loadScopedList, resetScopedLists, scopedListData } from '~/lib/task-scoped-lists'
 
 /** What `resolveWantedProjectId()` answers to ask for All projects instead of one project. */
 export const ALL_PROJECTS = 'all'
@@ -32,16 +33,20 @@ const tasksPageMixin = {
       organizationRole: '' as string,
       gate: null as TasksGate,
       error: null as string | null,
+      // The project's lists (`lib/task-scoped-lists.ts`, shared with the Tasks page), each with its `…For`,
+      // `…Request`, `…Loading` and `…Error` fields:
+      // members (assignee choices): { userId, name, email, image }
+      ...scopedListData('members'),
       members: [] as { userId: string; name: string; email: string; image: string | null }[],
-      // Epic choices for filters and selects: { id, key, title, status }
+      // epic choices for filters and selects: { id, key, title, status }
+      ...scopedListData('epics'),
       epics: [] as { id: string; key: string; title: string; status: string }[],
-      epicsRequest: 0,
-      // The project's labels: { id, name, color, taskCount }, by name (none for personal tasks).
+      // labels: { id, name, color, taskCount }, by name (none for personal tasks)
+      ...scopedListData('labels'),
       labels: [] as { id: string; name: string; color: string; taskCount: number }[],
-      labelsRequest: 0,
-      // The project's areas (Stage 12G): { id, name, color, position }, in lane order.
+      // areas (Stage 12G): { id, name, color, position }, in lane order
+      ...scopedListData('areas'),
       areas: [] as { id: string; name: string; color: string; position: number }[],
-      areasRequest: 0,
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
@@ -64,11 +69,10 @@ const tasksPageMixin = {
       if (typeof this.resetForProjectQuery === 'function') this.resetForProjectQuery()
       this.bootstrap()
     },
-    // Epics belong to one project: drop the old choices. An answer for the old project is ignored by
-    // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.
+    // The lists belong to one project: drop the old choices. An answer for the old project is ignored by the
+    // loaders; this runs after the new project's load has started, so it must not cancel that one.
     'project.id'(this: Host) {
-      this.epics = []
-      this.labels = []
+      resetScopedLists(this, ['epics', 'labels', 'areas'], { clear: true })
     },
   },
 
@@ -286,55 +290,46 @@ const tasksPageMixin = {
         this.members = this.me
           ? [{ userId: this.me.id, name: this.me.name, email: this.me.email, image: this.me.image }]
           : []
+        this.membersFor = null
         return
       }
       if (!this.project?.id) return
       // A slower response for a project the page has since left must not replace the current list.
       const run = this.bootstrapRun
-      try {
+      const projectId = this.project.id
+      await loadScopedList(this, 'members', {
+        key: projectId,
         // People who can open the project (No project has no slug route: every Tasks page reads them here).
-        const response: any = await $fetch(this.tasksApi('/assignees'))
-        if (run === this.bootstrapRun) this.members = response?.data || []
-      } catch {
-        // Assignee choices stay empty; the board itself still works.
-        if (run === this.bootstrapRun) this.members = []
-      }
+        read: async () => ((await $fetch(this.tasksApi('/assignees'))) as any)?.data || [],
+        current: () => run === this.bootstrapRun && this.project?.id === projectId,
+        force: true,
+      })
+      // Assignee choices stay empty when the read fails; the board itself still works.
+      if (run === this.bootstrapRun && this.membersFor !== projectId && !this.membersLoading) this.members = []
     },
 
-    async loadEpics(this: Host) {
+    /** Re-reads one of the project's lists (`epics`, `areas`, `labels`); a failed refresh keeps what is shown. */
+    async loadProjectList(this: Host, name: string) {
       if (!this.project?.id || this.isPersonal) return
       const projectId = this.project.id
-      const request = ++this.epicsRequest
-      try {
-        const response: any = await $fetch(this.tasksApi('/epics'))
-        if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response?.data || []
-      } catch {
-        // Tasks still work; a failed refresh keeps the choices already shown.
-      }
+      await loadScopedList(this, name, {
+        key: projectId,
+        read: async () => ((await $fetch(this.tasksApi(`/${name}`))) as any)?.data || [],
+        current: () => this.project?.id === projectId,
+        force: true,
+      })
     },
 
-    async loadAreas(this: Host) {
-      if (!this.project?.id || this.isPersonal) return
-      const projectId = this.project.id
-      const request = ++this.areasRequest
-      try {
-        const response: any = await $fetch(this.tasksApi('/areas'))
-        if (request === this.areasRequest && this.project?.id === projectId) this.areas = response?.data || []
-      } catch {
-        // Tasks still work; a failed refresh keeps the areas already shown.
-      }
+    loadEpics(this: Host) {
+      return this.loadProjectList('epics')
     },
 
-    async loadLabels(this: Host) {
-      if (!this.project?.id || this.isPersonal) return
-      const projectId = this.project.id
-      const request = ++this.labelsRequest
-      try {
-        const response: any = await $fetch(this.tasksApi('/labels'))
-        if (request === this.labelsRequest && this.project?.id === projectId) this.labels = response?.data || []
-      } catch {
-        // Tasks still work; a failed refresh keeps the labels already shown.
-      }
+    loadAreas(this: Host) {
+      return this.loadProjectList('areas')
+    },
+
+    loadLabels(this: Host) {
+      return this.loadProjectList('labels')
     },
 
     /** A label made from a picker: kept in the list (by name) until the next refresh. */

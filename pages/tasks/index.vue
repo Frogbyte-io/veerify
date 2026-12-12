@@ -703,6 +703,7 @@ import {
   TASK_PAGE_SIZE,
 } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { loadScopedList, resetScopedLists, scopedListData } from '~/lib/task-scoped-lists'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
@@ -734,6 +735,8 @@ import {
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
+/** The per-project choice lists of the filter chips (`lib/task-scoped-lists.ts`). */
+const SCOPED_LISTS = ['people', 'labels', 'epics', 'areas']
 const COUNTS_DEBOUNCE_MS = 800
 
 /**
@@ -765,28 +768,12 @@ export default {
       counts: {},
       countsTimer: null,
       countsRequest: 0,
-      // Bumped per load: an answer for other filters or another workspace is dropped.
-      peopleRequest: 0,
-      labelsRequest: 0,
-      epicsRequest: 0,
-      people: [],
-      peopleFor: null,
-      peopleLoading: false,
-      peopleError: '',
-      labels: [],
-      labelsFor: null,
-      labelsLoading: false,
-      labelsError: '',
-      epics: [],
-      epicsFor: null,
-      epicsLoading: false,
-      epicsError: '',
-      // Areas of the projects in view (Stage 12G): the Area chip and the order of Group by area.
-      areasRequest: 0,
-      areas: [],
-      areasFor: null,
-      areasLoading: false,
-      areasError: '',
+      // Choices of the filter chips for the projects in view (`lib/task-scoped-lists.ts`); areas (Stage 12G) also
+      // order Group by area.
+      ...scopedListData('people'),
+      ...scopedListData('labels'),
+      ...scopedListData('epics'),
+      ...scopedListData('areas'),
       // Bumped on realtime changes: the Map reads again.
       mapRefresh: 0,
       searchOpen: Boolean(this.$route.query.q),
@@ -1386,15 +1373,7 @@ export default {
         if (this.loading) this.load()
         return
       }
-      this.peopleFor = null
-      this.labelsFor = null
-      this.epicsFor = null
-      this.areasFor = null
-      this.peopleRequest++
-      this.labelsRequest++
-      this.epicsRequest++
-      this.areasRequest++
-      this.peopleLoading = this.labelsLoading = this.epicsLoading = this.areasLoading = false
+      resetScopedLists(this, SCOPED_LISTS, { cancel: true })
       this.request++
       this.loading = true
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
@@ -1558,28 +1537,19 @@ export default {
       }
     },
 
-    async loadPeople() {
-      const key = this.state.project
-      const request = ++this.peopleRequest
-      if (this.peopleFor === key && !this.peopleError) {
-        // A lookup for another scope still running must not replace these.
-        this.peopleLoading = false
-        return
-      }
-      this.peopleLoading = true
-      this.peopleError = ''
-      try {
-        const response = await $fetch('/api/tasks/list', {
-          query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
-        })
-        if (request !== this.peopleRequest || this.left || this.state.project !== key) return
-        this.people = response?.data?.people || []
-        this.peopleFor = key
-      } catch (err) {
-        if (request === this.peopleRequest) this.peopleError = apiErrorMessage(err, 'Could not load people')
-      } finally {
-        if (request === this.peopleRequest) this.peopleLoading = false
-      }
+    loadPeople() {
+      const key = this.state.project || ''
+      return loadScopedList(this, 'people', {
+        key,
+        read: async () => {
+          const response = await $fetch('/api/tasks/list', {
+            query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
+          })
+          return response?.data?.people || []
+        },
+        current: () => !this.left && (this.state.project || '') === key,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load people'),
+      })
     },
 
     labelProjectIds() {
@@ -1587,53 +1557,30 @@ export default {
     },
 
     /** Labels of the projects in view (one request per project; labels match by name across them). */
-    async loadLabels() {
-      const ids = this.labelProjectIds()
-      const key = ids.join(',')
-      const request = ++this.labelsRequest
-      if (this.labelsFor === key && !this.labelsError) {
-        this.labelsLoading = false
-        return
-      }
-      this.labelsLoading = true
-      this.labelsError = ''
-      try {
-        const lists = await Promise.all(
-          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/labels`))
-        )
-        if (request !== this.labelsRequest || this.left || this.labelProjectIds().join(',') !== key) return
-        this.labels = lists.flatMap((response) => response?.data || [])
-        this.labelsFor = key
-      } catch (err) {
-        if (request === this.labelsRequest) this.labelsError = apiErrorMessage(err, 'Could not load labels')
-      } finally {
-        if (request === this.labelsRequest) this.labelsLoading = false
-      }
+    loadLabels() {
+      return this.loadProjectsList('labels', 'Could not load labels')
     },
 
     /** Areas of the projects in view, in lane order per project (one request per project, like labels). */
-    async loadAreas() {
+    loadAreas() {
+      return this.loadProjectsList('areas', 'Could not load areas')
+    },
+
+    /** A per-project list (`/api/tasks/projects/<id>/<name>`) of every project in view, as one list. */
+    loadProjectsList(name, message) {
       const ids = this.labelProjectIds()
       const key = ids.join(',')
-      const request = ++this.areasRequest
-      if (this.areasFor === key && !this.areasError) {
-        this.areasLoading = false
-        return
-      }
-      this.areasLoading = true
-      this.areasError = ''
-      try {
-        const lists = await Promise.all(
-          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/areas`))
-        )
-        if (request !== this.areasRequest || this.left || this.labelProjectIds().join(',') !== key) return
-        this.areas = lists.flatMap((response) => response?.data || [])
-        this.areasFor = key
-      } catch (err) {
-        if (request === this.areasRequest) this.areasError = apiErrorMessage(err, 'Could not load areas')
-      } finally {
-        if (request === this.areasRequest) this.areasLoading = false
-      }
+      return loadScopedList(this, name, {
+        key,
+        read: async () => {
+          const lists = await Promise.all(
+            ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/${name}`))
+          )
+          return lists.flatMap((response) => response?.data || [])
+        },
+        current: () => !this.left && this.labelProjectIds().join(',') === key,
+        errorMessage: (err) => apiErrorMessage(err, message),
+      })
     },
 
     /** The Map's epic (Stage 12G): in the URL so Back returns to the project map; never part of a view. */
@@ -1648,25 +1595,20 @@ export default {
       this.$router.push(this.taskLink(node))
     },
 
-    async loadEpics() {
+    loadEpics() {
       const id = this.singleProjectId
-      const request = ++this.epicsRequest
-      if (!id || (this.epicsFor === id && !this.epicsError)) {
+      if (!id) {
+        // Bumped so an answer for the project shown before is dropped.
+        this.epicsRequest++
         this.epicsLoading = false
         return
       }
-      this.epicsLoading = true
-      this.epicsError = ''
-      try {
-        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`)
-        if (request !== this.epicsRequest || this.left || this.singleProjectId !== id) return
-        this.epics = response?.data || []
-        this.epicsFor = id
-      } catch (err) {
-        if (request === this.epicsRequest) this.epicsError = apiErrorMessage(err, 'Could not load epics')
-      } finally {
-        if (request === this.epicsRequest) this.epicsLoading = false
-      }
+      return loadScopedList(this, 'epics', {
+        key: id,
+        read: async () => (await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`))?.data || [],
+        current: () => !this.left && this.singleProjectId === id,
+        errorMessage: (err) => apiErrorMessage(err, 'Could not load epics'),
+      })
     },
 
     // Quick actions (lib/task-actions-mixin.ts).
