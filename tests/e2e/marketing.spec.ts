@@ -32,7 +32,7 @@ test('marketing is gated by the project tool switch', async ({ page }) => {
   await login(page)
 
   const createResponse = await page.request.post('/api/projects', {
-    data: { name: `E2E Marketing ${RUN}`, slug: PROJECT_SLUG },
+    data: { tools: ['feedbackEnabled'], name: `E2E Marketing ${RUN}`, slug: PROJECT_SLUG },
   })
   expect(createResponse.status()).toBe(201)
   projectId = (await createResponse.json()).data.project.id as string

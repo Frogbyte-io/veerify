@@ -3,14 +3,27 @@
     <SettingsSection
       data-testid="discord-webhooks-card"
       title="Discord"
-      description="Post feedback, Inbox and Status events into Discord channels. In Discord, open a channel's settings, choose Integrations → Webhooks, create a webhook and copy its URL."
+      :description="`Post ${eventToolNames || 'tool'} events into Discord channels. In Discord, open a channel's settings, choose Integrations → Webhooks, create a webhook and copy its URL.`"
     >
       <template v-if="canAdmin" #actions>
-        <Button size="sm" :disabled="isLoading || atLimit" data-testid="discord-webhook-add" @click="openCreateDialog">
+        <Button
+          size="sm"
+          :disabled="isLoading || atLimit || eventOptions.length === 0"
+          data-testid="discord-webhook-add"
+          @click="openCreateDialog"
+        >
           <Icon name="lucide:plus" class="h-4 w-4" />
           Add webhook
         </Button>
       </template>
+
+      <p
+        v-if="canAdmin && eventOptions.length === 0"
+        class="px-4 py-3 text-sm text-muted-foreground"
+        data-testid="discord-webhook-no-tools"
+      >
+        Feedback, Inbox and Status send events to Discord. Switch one on in Tools to add a webhook.
+      </p>
 
       <!-- Not an admin: the list itself is admin-only -->
       <p v-if="!canAdmin" class="px-4 py-3 text-sm text-muted-foreground">
@@ -239,29 +252,53 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { MODULES, resolveProjectModules } from '~/lib/modules'
 
-// Keys match DISCORD_EVENT_TYPES in server/services/discord/events.ts.
+// Keys match DISCORD_EVENT_TYPES; `module` is the tool that sends the event. in server/services/discord/events.ts.
 const EVENT_OPTIONS = [
-  { value: 'new_feedback', label: 'New feedback', description: 'Feedback posted on any board of this project' },
+  {
+    value: 'new_feedback',
+    module: 'feedbackEnabled',
+    label: 'New feedback',
+    description: 'Feedback posted on any board of this project',
+  },
   {
     value: 'new_comment',
+    module: 'feedbackEnabled',
     label: 'New comment',
     description: 'Public comments on feedback (internal notes are skipped)',
   },
-  { value: 'status_change', label: 'Status change', description: 'A feedback item moves to another status' },
+  {
+    value: 'status_change',
+    module: 'feedbackEnabled',
+    label: 'Status change',
+    description: 'A feedback item moves to another status',
+  },
   {
     value: 'new_conversation',
+    module: 'supportEnabled',
     label: 'New Inbox conversation',
     description: 'Mail or a website form opens a conversation',
   },
-  { value: 'inbound_message', label: 'Inbox reply', description: 'A customer replies on an existing conversation' },
-  { value: 'sla_breach', label: 'SLA breach', description: 'A Helpdesk conversation misses an SLA target' },
+  {
+    value: 'inbound_message',
+    module: 'supportEnabled',
+    label: 'Inbox reply',
+    description: 'A customer replies on an existing conversation',
+  },
+  {
+    value: 'sla_breach',
+    module: 'supportEnabled',
+    label: 'SLA breach',
+    description: 'A Helpdesk conversation misses an SLA target',
+  },
   {
     value: 'monitor_down',
+    module: 'statusEnabled',
     label: 'Monitor down',
     description: 'A status monitor goes down, with a reminder every 30 minutes until acknowledged',
   },
-  { value: 'monitor_up', label: 'Monitor back up', description: 'A status monitor recovers' },
+  { value: 'monitor_up', module: 'statusEnabled', label: 'Monitor back up', description: 'A status monitor recovers' },
 ]
 
 const DEFAULT_EVENTS = ['new_feedback', 'new_conversation', 'sla_breach']
@@ -281,7 +318,6 @@ export default {
       webhooks: [],
       isLoading: true,
       error: null,
-      eventOptions: EVENT_OPTIONS,
       maxWebhooks: MAX_WEBHOOKS,
       showFormDialog: false,
       editing: null,
@@ -296,6 +332,22 @@ export default {
     }
   },
   computed: {
+    modules() {
+      return resolveProjectModules(this.project?.settings)
+    },
+    // Events of tools that are on, plus any an edited webhook still has from a tool that is now off
+    eventOptions() {
+      const kept = new Set(this.editing?.events || [])
+      return EVENT_OPTIONS.filter((option) => this.modules[option.module] || kept.has(option.value)).map((option) => ({
+        ...option,
+        label: this.modules[option.module] ? option.label : `${option.label} (tool off)`,
+      }))
+    },
+    eventToolNames() {
+      const on = MODULES.filter((m) => EVENT_OPTIONS.some((o) => o.module === m.key) && this.modules[m.key])
+      const names = on.map((m) => m.label)
+      return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || ''
+    },
     canAdmin() {
       return this.project?.role === 'admin'
     },
@@ -347,7 +399,8 @@ export default {
     },
     openCreateDialog() {
       this.editing = null
-      this.form = { name: '', url: '', events: [...DEFAULT_EVENTS], mentionOnDown: false }
+      const events = DEFAULT_EVENTS.filter((value) => this.modules[EVENT_OPTIONS.find((o) => o.value === value).module])
+      this.form = { name: '', url: '', events, mentionOnDown: false }
       this.formError = null
       this.showFormDialog = true
     },

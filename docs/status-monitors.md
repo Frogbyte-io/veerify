@@ -33,6 +33,11 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
   those failures. A shared upstream outage with the internet still reachable alerts as usual. The canaries are
   `STATUS_NETWORK_CANARIES` (default `1.1.1.1:443,8.8.8.8:443`; `off` disables the guard, so failures always count);
   set reachable ones if the server's egress blocks the defaults.
+- Veerify cannot receive pings while it is down (a deploy, an outage). A check ends such downtime when the heartbeat
+  was last checked before the running process started, or over 2.5 minutes ago, and its ping fell due after that
+  last check (`status_monitor.heartbeat_resumed_at`). That ping is not counted: the job gets a full interval plus
+  grace from then. A ping already overdue at the last check never gets this grace, and a monitor already down stays
+  down. So a planned deploy sends no down or recovery alerts for heartbeats.
 - Every network check finishes within 45 s (DNS, redirects and slow bodies included).
 - Pausing stops checks and closes an open incident without a recovery alert. Editing what is checked restarts the
   failure count.

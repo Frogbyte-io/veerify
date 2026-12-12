@@ -190,7 +190,7 @@
               @input="projectNameEdited = true"
             />
             <p class="text-[13px] text-muted-foreground">
-              The project is where feedback and your other tools live. You can add more projects later.
+              A brand or product line. You pick its tools next, and you can add more projects later.
             </p>
           </div>
 
@@ -200,13 +200,47 @@
 
           <Button type="submit" class="w-full" :disabled="isCreatingOrg || !canSubmitStepOne">
             <Icon v-if="isCreatingOrg" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-            {{ isCreatingOrg ? 'Creating...' : projectOnly ? 'Create project' : 'Create workspace' }}
+            {{ isCreatingOrg ? 'Creating...' : projectOnly ? 'Next' : 'Create workspace' }}
           </Button>
         </form>
       </div>
 
-      <!-- Step 2: Invite Members -->
-      <div v-if="currentStep === 1">
+      <!-- Step 2: Tools for the first project -->
+      <form
+        v-if="currentStep === 1"
+        class="space-y-4"
+        data-testid="onboarding-tools"
+        @submit.prevent="createFirstProject"
+      >
+        <ProjectToolSetup
+          v-model="projectTools"
+          v-model:is-public="projectIsPublic"
+          :public-url="projectPublicUrl"
+          :disabled="isCreatingProject"
+        />
+        <div v-if="createProjectError" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {{ createProjectError }}
+        </div>
+        <div class="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="onboarding-tools-back"
+            :disabled="isCreatingProject"
+            @click="backToProjectName"
+          >
+            <Icon name="lucide:arrow-left" class="h-4 w-4" />
+            Back
+          </Button>
+          <Button type="submit" class="flex-1" data-testid="onboarding-create-project" :disabled="isCreatingProject">
+            <Icon v-if="isCreatingProject" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ projectTools.length ? 'Create project' : 'Create project without tools' }}
+          </Button>
+        </div>
+      </form>
+
+      <!-- Step 3: Invite Members -->
+      <div v-if="currentStep === 2">
         <div class="space-y-3">
           <div v-for="(invite, index) in inviteEmails" :key="index" class="flex items-center gap-2">
             <Input
@@ -257,17 +291,23 @@
         </div>
       </div>
 
-      <!-- Step 3: How it Works -->
-      <div v-if="currentStep === 2">
+      <!-- Step 4: How it Works -->
+      <div v-if="currentStep === 3">
         <div class="space-y-4">
           <!-- Quick overview -->
           <div class="divide-y">
             <div class="flex items-start gap-3 py-3 first:pt-0">
-              <Icon name="lucide:message-square" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+              <Icon name="lucide:layout-grid" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="text-sm font-medium">Collect feedback</p>
+                <p class="text-sm font-medium">
+                  {{ pickedToolsLabel ? `Your tools: ${pickedToolsLabel}` : 'Add tools' }}
+                </p>
                 <p class="text-[13px] text-muted-foreground">
-                  Gather feature requests, bug reports, and ideas from your users.
+                  {{
+                    pickedToolsLabel
+                      ? 'Find them in the sidebar. Switch tools on or off anytime in Project settings → Tools.'
+                      : 'Your project has no tools yet. Switch them on anytime in Project settings → Tools.'
+                  }}
                 </p>
               </div>
             </div>
@@ -307,6 +347,7 @@
 import { authClient } from '~/lib/auth-client'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
+import { MODULES, hasPublicSiteTool, projectModulesFromTools } from '~/lib/modules'
 
 export default {
   name: 'OnboardingPage',
@@ -317,6 +358,7 @@ export default {
       currentStep: 0,
       steps: [
         { key: 'workspace', label: 'Create workspace' },
+        { key: 'tools', label: 'Pick tools' },
         { key: 'invite', label: 'Invite colleagues' },
         { key: 'done', label: 'All set' },
       ],
@@ -333,6 +375,13 @@ export default {
       projectNameEdited: false,
       createdProjectId: null,
       projectOnly: false,
+      createdOrgSlug: '',
+
+      // Step 2: Tools for the first project
+      projectTools: [],
+      projectIsPublic: true,
+      isCreatingProject: false,
+      createProjectError: '',
       isLoadingContext: true,
 
       // Join by email domain: the workspace that claims the user's domain, if any
@@ -385,7 +434,8 @@ export default {
       if (this.currentStep === 0) {
         return this.projectOnly ? 'Create your first project' : 'Create your workspace'
       }
-      if (this.currentStep === 1) return 'Invite your colleagues'
+      if (this.currentStep === 1) return `What will you use ${this.projectName.trim() || 'your project'} for?`
+      if (this.currentStep === 2) return 'Invite your colleagues'
       return "You're all set!"
     },
 
@@ -393,10 +443,13 @@ export default {
       if (this.showJoinCard || this.showJoinLookupError) return ''
       if (this.currentStep === 0) {
         return this.projectOnly
-          ? `Your workspace ${this.createdOrgName} has no project yet. A project is a brand or product line with its own feedback, tools and public site.`
+          ? `Your workspace ${this.createdOrgName} has no project yet. A project is a brand or product line with its own tools, people and public site.`
           : 'A workspace is where you and your colleagues work together. It holds your projects, for example one per brand. Think of it as your company or organization.'
       }
       if (this.currentStep === 1) {
+        return 'Pick the tools this project needs. Nothing is on until you pick it.'
+      }
+      if (this.currentStep === 2) {
         return 'Veerify works best with your colleagues. Add members now or invite them later from settings.'
       }
       return `Your workspace ${this.createdOrgName} is ready to go.`
@@ -404,6 +457,18 @@ export default {
 
     appDomain() {
       return useRuntimeConfig().public.appDomain || 'veerify.io'
+    },
+
+    pickedToolsLabel() {
+      return MODULES.filter((m) => this.projectTools.includes(m.key))
+        .map((m) => m.label)
+        .join(', ')
+    },
+
+    projectPublicUrl() {
+      const orgSlug = this.createdOrgSlug || this.orgSlug.trim() || 'workspace'
+      const projectSlug = this.slugify(this.projectName.trim()) || '…'
+      return `${orgSlug}.${this.appDomain}/${projectSlug}`
     },
 
     canSubmitStepOne() {
@@ -454,6 +519,7 @@ export default {
             this.projectOnly = true
             this.createdOrgId = activeOrg.id
             this.createdOrgName = activeOrg.name || ''
+            this.createdOrgSlug = activeOrg.slug || ''
             this.projectName = activeOrg.name || ''
             return
           }
@@ -521,6 +587,7 @@ export default {
 
           this.createdOrgId = result.data?.id || null
           this.createdOrgName = this.orgName.trim()
+          this.createdOrgSlug = this.orgSlug.trim()
 
           // Set the new org as active
           if (this.createdOrgId) {
@@ -531,11 +598,37 @@ export default {
           }
         }
 
-        // First project, then make it the active one
+        this.currentStep = 1
+      } catch (error) {
+        const detail = error?.statusMessage || error?.data?.statusMessage || error?.message
+        this.createOrgError = detail || 'An unexpected error occurred'
+        console.error('Error creating workspace:', error)
+      } finally {
+        this.isCreatingOrg = false
+      }
+    },
+
+    // The workspace exists by now, so going back only edits the project name (the first step's project-only form).
+    backToProjectName() {
+      this.projectOnly = true
+      this.currentStep = 0
+    },
+
+    async createFirstProject() {
+      if (this.isCreatingProject) return
+      this.isCreatingProject = true
+      this.createProjectError = ''
+      try {
+        // Retrying after a failed activation must not create the project twice.
         if (!this.createdProjectId) {
           const projectResponse = await $fetch('/api/projects', {
             method: 'POST',
-            body: { name: this.projectName.trim() },
+            body: {
+              name: this.projectName.trim(),
+              tools: this.projectTools,
+              // Without a public-site tool there is nothing public yet: start private, and ask again when one is on.
+              isPublic: hasPublicSiteTool(projectModulesFromTools(this.projectTools)) && this.projectIsPublic,
+            },
           })
           this.createdProjectId = projectResponse?.data?.project?.id || null
         }
@@ -548,16 +641,13 @@ export default {
             new CustomEvent('veerify:active-project-changed', { detail: { projectId: this.createdProjectId } })
           )
         }
-
-        this.currentStep = 1
+        this.currentStep = 2
       } catch (error) {
-        const detail = error?.statusMessage || error?.data?.statusMessage || error?.message
-        this.createOrgError = this.createdOrgId
-          ? `Your workspace was created, but the project could not be: ${detail || 'unexpected error'}. Try again.`
-          : detail || 'An unexpected error occurred'
-        console.error('Error creating workspace:', error)
+        const detail = error?.data?.statusMessage || error?.statusMessage || error?.message
+        this.createProjectError = `Your workspace is ready, but the project could not be created: ${detail || 'unexpected error'}. Try again.`
+        console.error('Error creating project:', error)
       } finally {
-        this.isCreatingOrg = false
+        this.isCreatingProject = false
       }
     },
 
@@ -655,7 +745,7 @@ export default {
         // Move to next step after a brief delay to show success
         if (successCount > 0) {
           setTimeout(() => {
-            this.currentStep = 2
+            this.currentStep = 3
           }, 1500)
         }
       } catch (error) {
@@ -667,7 +757,7 @@ export default {
     },
 
     skipInvitations() {
-      this.currentStep = 2
+      this.currentStep = 3
     },
 
     async goToDashboard() {

@@ -278,4 +278,41 @@ describe('projects & products routes (real Postgres)', () => {
       0
     )
   })
+
+  it('lets members read tools, admins switch them, and keeps switches a settings save leaves out', async () => {
+    const created = await call(
+      'projects/index.post',
+      eventFor(ids.owner, { body: { name: 'Tool Switches', tools: ['feedbackEnabled'] } })
+    )
+    const params = { slug: created.data.project.slug }
+
+    const read = await call('projects/[slug]/tools.get', eventFor(ids.member, { params }))
+    expect(read.data.tools.find((t: any) => t.key === 'feedbackEnabled').enabled).toBe(true)
+    expect(read.data.tools.find((t: any) => t.key === 'roadmapEnabled').enabled).toBe(false)
+
+    await expectStatus(
+      call('projects/[slug]/tools.patch', eventFor(ids.member, { params, body: { tools: { roadmapEnabled: true } } })),
+      403
+    )
+    await expectStatus(
+      call('projects/[slug]/tools.patch', eventFor(ids.owner, { params, body: { tools: { mailEnabled: true } } })),
+      400
+    )
+    await expectStatus(call('projects/[slug]/tools.patch', eventFor(ids.owner, { params, body: {} })), 400)
+
+    const patched = await call(
+      'projects/[slug]/tools.patch',
+      eventFor(ids.owner, { params, body: { tools: { roadmapEnabled: true, feedbackEnabled: true }, isPublic: false } })
+    )
+    expect(patched.data.isPublic).toBe(false)
+    expect(patched.data.tools.filter((t: any) => t.enabled).map((t: any) => t.key)).toEqual([
+      'feedbackEnabled',
+      'roadmapEnabled',
+    ])
+
+    // A settings save from a copy without switches (Appearance) keeps them
+    await call('projects/[slug].put', eventFor(ids.owner, { params, body: { settings: { themeMode: 'dark' } } }))
+    const [row] = await db.select().from(project).where(eq(project.id, created.data.project.id))
+    expect(row!.settings).toMatchObject({ themeMode: 'dark', feedbackEnabled: true, roadmapEnabled: true })
+  })
 })

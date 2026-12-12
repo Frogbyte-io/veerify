@@ -33,7 +33,9 @@ test.afterAll(async () => {
 async function login(page: Page) {
   await loginViaProgrammaticPage(page, owner)
   if (!projectId) {
-    const created = await page.request.post('/api/projects', { data: { name: `E2E People ${RUN}`, slug: SLUG } })
+    const created = await page.request.post('/api/projects', {
+      data: { tools: ['feedbackEnabled'], name: `E2E People ${RUN}`, slug: SLUG },
+    })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
@@ -154,7 +156,9 @@ test('People board: a personal task moved to Unassigned asks for a project first
 
 test('People board: a column holds and counts all its tasks, past the 100 a list page loads', async ({ page }) => {
   await login(page)
-  const project = await page.request.post('/api/projects', { data: { name: `E2E Many ${RUN}`, slug: `${SLUG}-many` } })
+  const project = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Many ${RUN}`, slug: `${SLUG}-many` },
+  })
   expect(project.status(), await project.text()).toBe(201)
   const manyId = (await project.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG}-many`, { data: { settings: { tasksEnabled: true } } })
