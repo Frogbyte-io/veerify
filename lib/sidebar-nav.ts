@@ -48,6 +48,8 @@ export interface SidebarNavItem extends SidebarVisibilityRule {
   productSubItems?: boolean
   /** Entries shown under this one (Tasks → Settings), filtered by the same visibility rules. */
   subItems?: SidebarNavItem[]
+  /** May be a phone tab although its URL has a query (it links with `navHref`; Stage 12E's project Tasks). */
+  tab?: boolean
 }
 
 export interface SidebarNavGroup extends SidebarVisibilityRule {
@@ -73,6 +75,23 @@ export interface SidebarVisibilityContext {
   isAllProjects?: boolean
   /** Tasks is on in some project the user can open, in any workspace, or they have personal tasks. */
   tasksAnywhere?: boolean
+  /** The active project's id (links that follow the project switcher, `navHref`). */
+  activeProjectId?: string | null
+}
+
+/**
+ * The project entry's stable URL (Stage 12E): `project=active` is the active project. It is the entry's preference key
+ * (hidden, tabs); links use `navHref`, which puts the active project's id in, and the Tasks page resolves a literal
+ * `active` itself.
+ */
+export const ACTIVE_PROJECT_PARAM = 'active'
+export const PROJECT_TASKS_URL = `/tasks?project=${ACTIVE_PROJECT_PARAM}`
+export const MY_TASKS_URL = '/tasks'
+
+/** Where an entry links: `project=active` becomes the active project's id once it is known. */
+export function navHref(url: string, activeProjectId: string | null | undefined): string {
+  if (!activeProjectId || !url.includes(`project=${ACTIVE_PROJECT_PARAM}`)) return url
+  return url.replace(`project=${ACTIVE_PROJECT_PARAM}`, `project=${encodeURIComponent(activeProjectId)}`)
 }
 
 export function isNavEntryVisible(rule: SidebarVisibilityRule, ctx: SidebarVisibilityContext): boolean {
@@ -144,6 +163,16 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         url: '/dashboard/status',
         icon: 'lucide:activity',
         module: 'statusEnabled',
+      },
+      // Stage 12E: the active project's tasks (the one /tasks page in project setup); follows the project switcher.
+      {
+        title: 'Tasks',
+        commandTitle: 'Project tasks',
+        url: PROJECT_TASKS_URL,
+        icon: 'lucide:square-kanban',
+        module: 'tasksEnabled',
+        hideInAllProjects: true,
+        tab: true,
       },
     ],
   },
@@ -236,8 +265,8 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     id: 'you',
     label: 'You',
     items: [
-      // The one Tasks page (Stage 11): views over the workspace's tasks and your personal tasks; project is a filter.
-      { title: 'Tasks', url: '/tasks', icon: 'lucide:square-check-big', requiresTasksAnywhere: true },
+      // The one Tasks page (Stage 11) in My tasks setup (Stage 12E): your work in every project plus Personal.
+      { title: 'My tasks', url: MY_TASKS_URL, icon: 'lucide:square-check-big', requiresTasksAnywhere: true },
       { title: 'My submissions', url: '/submissions', icon: 'lucide:list' },
       { title: 'Notifications', url: '/settings?tab=notifications', icon: 'lucide:bell' },
       { title: 'Settings', commandTitle: 'Account settings', url: '/settings', icon: 'lucide:settings' },

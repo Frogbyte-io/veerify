@@ -157,3 +157,24 @@ describe('withUnavailableTabs', () => {
     expect(withUnavailableTabs(['/a'], null, ['/a'])).toEqual(['/a'])
   })
 })
+
+describe('Tasks split into two entries (Stage 12E)', () => {
+  const groups = groupsFor({ tasksEnabled: true })
+
+  it('hides the new project Tasks for people who had hidden Tasks, until they save again', () => {
+    expect(normalizeNavPreferences({ hidden: ['/tasks'] }, groups).hidden).toEqual(['/tasks', '/tasks?project=active'])
+    expect(normalizeNavPreferences({ hidden: ['/tasks'], tasksSplit: true }, groups).hidden).toEqual(['/tasks'])
+    expect(normalizeNavPreferences({ hidden: ['/feedback'] }, groups).hidden).toEqual(['/feedback'])
+  })
+
+  it('lets the project Tasks be a phone tab, linked to the active project', () => {
+    const tabs = pickMobileTabs(groups, ['/tasks?project=active', '/tasks'], 'p1')
+    expect(tabs.map((tab) => [tab.url, tab.href])).toEqual([
+      ['/tasks?project=active', '/tasks?project=p1'],
+      ['/tasks', '/tasks'],
+    ])
+    expect(normalizeNavPreferences({ mobileTabs: ['/tasks?project=active'] }, groups).mobileTabs).toEqual([
+      '/tasks?project=active',
+    ])
+  })
+})

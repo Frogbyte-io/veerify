@@ -128,7 +128,7 @@ test('links tasks from the panel, shows Ready / Blocked, says what a completion 
   await expect.poll(async () => (await stored(page.request, second.id)).needs).toEqual([])
 })
 
-test('the panel shows the description first, clamped with Show more, above the fields', async ({ page }) => {
+test('the panel shows the property chips, then the description clamped with Show more', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, {
     title: `Long notes ${RUN}`,
@@ -140,8 +140,10 @@ test('the panel shows the description first, clamped with Show more, above the f
   await expect(description).toContainText('Step 1 of the bring-up.')
   const descriptionBox = (await description.boundingBox())!
   const fieldsBox = (await panel.getByTestId('task-detail-fields').boundingBox())!
-  expect(descriptionBox.y).toBeLessThan(fieldsBox.y)
-  // Clamped to a few lines: the fields start close below the title, and Show more opens the rest.
+  // Stage 12L: two short lines of chips under the title, then the description.
+  expect(fieldsBox.y).toBeLessThan(descriptionBox.y)
+  expect(fieldsBox.height).toBeLessThan(120)
+  // Clamped to a few lines, and Show more opens the rest.
   const clamp = panel.getByTestId('task-detail-description-clamp')
   expect((await clamp.boundingBox())!.height).toBeLessThan(220)
   await clamp.getByTestId('task-detail-description-clamp-more').click()

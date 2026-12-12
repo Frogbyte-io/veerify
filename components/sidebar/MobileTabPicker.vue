@@ -106,12 +106,14 @@ export default {
     tabUrls() {
       return pickMobileTabs(this.groups, this.navPrefs?.mobileTabs).map((tab) => tab.url)
     },
-    /** Pages that are not tabs yet (tabs light up by path, so entries with a query string cannot be one). */
+    /** Pages that are not tabs yet (tabs light up by path, so entries with a query string cannot be one unless `tab`). */
     pageGroups() {
       return this.groups
         .map((group) => ({
           ...group,
-          items: group.items.filter((item) => !item.url.includes('?') && !this.tabUrls.includes(item.url)),
+          items: group.items.filter(
+            (item) => (!item.url.includes('?') || item.tab) && !this.tabUrls.includes(item.url)
+          ),
         }))
         .filter((group) => group.items.length > 0)
     },

@@ -134,7 +134,8 @@ test('N creates a personal task that shows under Personal and on My tasks', asyn
   expect(second?.key).toMatch(/^ME-\d+$/)
   await expect(page.getByTestId('task-cross-board')).not.toContainText(`Check the invoice ${RUN}`)
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  // The built-in My tasks list (My focus is the default since Stage 12E).
+  await page.goto('/tasks?view=my', { waitUntil: 'domcontentloaded' })
   const personalGroup = page.getByTestId('task-group-personal')
   await expect(personalGroup).toBeVisible({ timeout: PAGE_LOAD })
   await expect(personalGroup.getByTestId(`task-row-${created!.key}`)).toContainText(`Fix the server ${RUN}`)
@@ -180,7 +181,7 @@ test('My tasks starts on assigned to me and filters by assignee, project and sta
   const unassigned = await createTask(page.request, projectA, { title: `Unassigned ${RUN}`, status: 'todo' })
   const personal = await createTask(page.request, 'personal', { title: `Mine only ${RUN}` })
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks?view=my', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${assigned.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-row-${personal.key}`)).toBeVisible()
   await expect(page.getByTestId(`task-row-${unassigned.key}`)).toHaveCount(0)

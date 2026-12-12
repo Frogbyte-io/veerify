@@ -1029,6 +1029,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-summaries": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Write AI summaries of long task descriptions",
+      "operationId": "cronTasksSummaries",
+      "responses": {
+        "200": {
+          "description": "Summaries written"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [
@@ -19177,13 +19194,177 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`"
+          "description": "`{ views: { focus, my, all, waiting, [viewId]: number }, projects: { [projectId or personal]: number }, projectsMine: { [projectId or personal]: number } }` (`projectsMine`: open tasks assigned to the caller per project)"
         },
         "400": {
           "description": "Invalid query parameters"
         },
         "401": {
           "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/day": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Tasks picked for a day (Plan my day)",
+      "description": "The caller's picks for one calendar day (My focus's Today group), in pick order, as task objects like `GET /api/tasks/list` returns them. Only tasks the caller can still open in the active workspace and their own personal tasks are returned; picks are per day and never carried over. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskDayPicks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "day",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The caller's calendar date today (within a day of UTC)"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`"
+        },
+        "400": {
+          "description": "Invalid day"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Set the tasks picked for a day (Plan my day)",
+      "description": "Replaces the caller's picks for one calendar day (at most 20, in order; an empty list clears the day). Every task must be a live task the caller can open in the active workspace, or their own personal task (404 otherwise). Picks of earlier days are not carried over. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setTaskDayPicks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "day",
+                "taskIds"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date today (within a day of UTC)"
+                },
+                "taskIds": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`: the day's picks after the change"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "A task is not one the caller can open"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/day/picks": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a task to a day (Today)",
+      "description": "Adds one task to the caller's picks for the day (My focus's Today, a suggestion's Today or Take it). A task already picked stays where it is. At most 20 picks a day. The task must be a live task the caller can open in the active workspace, or their own personal task. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTaskDayPick",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "day",
+                "taskId"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date today (within a day of UTC)"
+                },
+                "taskId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ day, tasks }`: the day's picks after the change"
+        },
+        "400": {
+          "description": "Validation failed or the day is full"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "The task is not one the caller can open"
         },
         "409": {
           "description": "No workspace yet"
@@ -19545,6 +19726,14 @@ export const openapiPaths = {
             ],
             "description": "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)"
           }
+        },
+        {
+          "in": "query",
+          "name": "completedFrom",
+          "schema": {
+            "type": "string",
+            "description": "Only tasks completed on or after this date (YYYY-MM-DD, UTC midnight) or ISO date-time; use with status=done"
+          }
         }
       ],
       "responses": {
@@ -19691,6 +19880,80 @@ export const openapiPaths = {
         },
         "403": {
           "description": "`project` is not a project the caller can open with Tasks on"
+        }
+      }
+    }
+  },
+  "/api/tasks/preferences": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Your Tasks preferences",
+      "description": "`projectLayout`: the layout a project's Tasks opens with (the last one used there; `board` until one is used). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ projectLayout: list|board|people|timeline }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Update your Tasks preferences",
+      "description": "Replaces the given fields; omitted fields keep their value. `projectLayout`: the layout a project's Tasks opens with. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "projectLayout": {
+                  "type": "string",
+                  "enum": [
+                    "list",
+                    "board",
+                    "people",
+                    "timeline"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The preferences after the update"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
         }
       }
     }
@@ -20116,7 +20379,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get a task",
-      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key, title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason, until, since; null unless the status is waiting). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key, title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason, until, since; null unless the status is waiting). `summary` (text, generatedAt) is an AI summary of a long description, written in the background with the workspace's AI key; null without one or while out of date. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTask",
       "security": [
         {
@@ -20470,6 +20733,526 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-handoff": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Hand a task to the workspace agent",
+      "description": "Sends the task to the workspace's agent webhook (Workspace settings → Integrations), signed like every agent handoff. The payload's `prompt` is the task's agent prompt (see getTaskAgentPrompt), or `prompt` from the body when given (an edited copy, for this handoff only; nothing is stored). The agent reports back by commenting on the task. Refused for personal tasks, done tasks and without an active webhook; one handoff per task every 5 minutes and 30 per person per hour. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "handOffTaskToAgent",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id (personal tasks are never handed off)"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "maxLength": 20000,
+                  "description": "An edited prompt to send instead of the built one"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A note added to the built prompt (ignored with prompt)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Handed off: handedOff, task (key), agent (webhook name), deliveryId"
+        },
+        "400": {
+          "description": "Validation failed, or a personal task (PERSONAL_TASK)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        },
+        "409": {
+          "description": "NO_WEBHOOK, TASK_DONE, TASK_BLOCKED, AGENT_AREA, TOO_SOON or WEBHOOK_CHANGED"
+        },
+        "429": {
+          "description": "RATE_LIMITED: 30 handoffs per person per hour"
+        },
+        "502": {
+          "description": "DELIVERY_FAILED: the webhook did not accept the task"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-prompt": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a task's agent prompt",
+      "description": "The prompt an agent gets for this task (the same text the agent handoff sends: task, project, epic, labels, description, links and how to report back), whether the task can be handed to the workspace's agent now and, if not, why (`personal`, `done`, `blocked`, `area`, `no_webhook`), and the last handoff. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task only (never handed off). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskAgentPrompt",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`prompt`; `handoff` { available, reason (personal | done | blocked | area | no_webhook | null), message, agentName, setupUrl }; `lastHandoff` { at, byUserId, byName, agent } or null\n"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/checklist": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List a task's checklist",
+      "description": "The task's checklist items in order (Stage 12B). Checklists stay in Veerify: they are never synced to GitHub. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskChecklist",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of items: id, text, done, position, doneByUserId, doneAt, createdByUserId, createdAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Add a checklist item",
+      "description": "Adds an item to the task's checklist, at the end, or after `afterItemId` (null puts it first). With `items` instead, adds several at the end in order (one activity entry) and answers with the array. A checklist holds at most 100 items. Recorded in the task's activity. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "addTaskChecklistItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "One line; spaces are collapsed"
+                },
+                "done": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "afterItemId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "Insert after this item; null = first"
+                },
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "description": "Instead of text: several items, added at the end in order",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "text"
+                    ],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "done": {
+                        "type": "boolean",
+                        "default": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Item added (with items: the array of added items): id, text, done, position, doneByUserId, doneAt, createdByUserId, createdAt"
+        },
+        "400": {
+          "description": "Validation failed, unknown afterItemId, or the checklist is full (CHECKLIST_FULL)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/checklist/{itemId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Remove a checklist item",
+      "description": "Removes an item from the task's checklist. Recorded in the task's activity. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "removeTaskChecklistItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Checklist item id"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Removed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project, task or item not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Edit or tick a checklist item",
+      "description": "Changes an item's text and / or ticks or unticks it. Recorded in the task's activity. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskChecklistItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Checklist item id"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "done": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The item: id, text, done, position, doneByUserId, doneAt, createdByUserId, createdAt"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project, task or item not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/checklist/{itemId}/move": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Reorder a checklist item",
+      "description": "Puts the item right after `afterItemId`, or first with null. Not recorded in the activity. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "moveTaskChecklistItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Checklist item id"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "afterItemId"
+              ],
+              "properties": {
+                "afterItemId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "The item it goes after; null = first"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The item with its new position: id, text, done, position, doneByUserId, doneAt, createdByUserId, createdAt"
+        },
+        "400": {
+          "description": "Validation failed or unknown afterItemId"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project, task or item not found"
         }
       }
     }
@@ -24374,6 +25157,131 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/sort": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "New tasks to sort in rounds",
+      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskSortCandidates",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "count",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          },
+          "description": "1: only the count"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ total, tasks, people }` (or `{ total }` with count=1)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/sort/reviewed": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Mark sorted tasks that did not change",
+      "description": "Marks tasks that a sort placed without changing them (None, no move, Up for grabs while nobody is assigned) as sorted, so they no longer count as new in `GET /api/tasks/projects/{projectId}/sort`. Each gets a `sort_reviewed` activity entry; nothing else changes. Send the tasks the sort placed but `POST /api/tasks/bulk` did not change; cards left unsorted stay new. Ids that are not live tasks of the project are left out, and so are tasks that are no longer new (marking twice records nothing). Any project member, with the Tasks tool on; 30 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "markTaskSortReviewed",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "taskIds"
+              ],
+              "properties": {
+                "taskIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ marked }`: the ids of the tasks marked as sorted"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many requests"
+        }
+      }
+    }
+  },
   "/api/tasks/resolve/{ref}": {
     "get": {
       "tags": [
@@ -24418,6 +25326,226 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/sort-suggestions": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggest one round of a sort",
+      "description": "Places every given task of one Sort in rounds round (Stage 12D) with a one-line reason: `priority` (urgent, high, medium, low, none), `start` (now, next, later, wontdo) or `who` (a person's user id, or up_for_grabs). Send the decisions of earlier rounds with each task (`priority`, `start`): Start follows the priority chosen. A priority the task has already, or a person already assigned, is suggested as it is (`Already set`, `Already assigned`). Uses the workspace's own AI key and monthly budget (Workspace settings → AI keys); without a usable key, or for any task the provider leaves out or does not answer within 12 seconds, simple rules decide (`source: rules`). Titles and descriptions are sent to the provider and not stored or logged. Tasks that are not live tasks of the project are left out. Nothing is changed: apply with `POST /api/tasks/bulk`. Any project member with the Tasks tool on; 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "suggestTaskSortRound",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "projectId",
+                "round",
+                "tasks"
+              ],
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "string",
+                  "enum": [
+                    "priority",
+                    "start",
+                    "who"
+                  ]
+                },
+                "today": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date (due-date rules)"
+                },
+                "tasks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "low",
+                          "medium",
+                          "high",
+                          "urgent"
+                        ]
+                      },
+                      "start": {
+                        "type": "string",
+                        "enum": [
+                          "now",
+                          "next",
+                          "later",
+                          "wontdo"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ suggestions: [{ taskId, column, reason }], source }`; `source` is `ai` or `rules`"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is off there"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many suggestions"
+        }
+      }
+    }
+  },
+  "/api/tasks/suggestions": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggested for you (My focus)",
+      "description": "Up to 6 tasks worth doing next, computed on read, each with why: `waited_on` (yours, and an open task assigned to someone else needs it), `due` (yours, due within 5 days or overdue and not started), `grab` (ready and unassigned, at most 3, in projects where you have an open assignment or finished a task in the last 30 days). Active workspace plus personal tasks; Waiting, blocked and done tasks, tasks picked for `today` in this workspace and those dismissed with the same `reasonKey` are left out. `action`: `today` (add to the day) or `take` (assign yourself, then add to the day). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskSuggestions",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "today",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The caller's calendar date (within a day of UTC)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "exclude",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mine"
+            ],
+            "description": "`mine` leaves out your own tasks (waited_on, due): only tasks nobody is on"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ suggestions: [{ task, kind: waited_on|due|grab, reason, reasonKey, action: today|take }] }`"
+        },
+        "400": {
+          "description": "Invalid date"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/suggestions/dismiss": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Not now (hide a suggestion)",
+      "description": "Hides the task from Suggested for you while its reason stays the same: send the suggestion's `reasonKey`. When the reason changes (another person waits on it, a new date) it is suggested again. The task must be one the caller can open. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "dismissTaskSuggestion",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "taskId",
+                "reasonKey"
+              ],
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "reasonKey": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ taskId, reasonKey }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "The task is not one the caller can open"
+        },
+        "409": {
+          "description": "No workspace yet"
         }
       }
     }
@@ -24580,7 +25708,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {
@@ -24802,7 +25931,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {
@@ -24917,6 +26047,7 @@ export const openapiPaths = {
           "schema": {
             "type": "string",
             "enum": [
+              "focus",
               "my",
               "all",
               "waiting"
@@ -24988,6 +26119,7 @@ export const openapiPaths = {
           "schema": {
             "type": "string",
             "enum": [
+              "focus",
               "my",
               "all",
               "waiting"
@@ -25038,7 +26170,8 @@ export const openapiPaths = {
                         "status",
                         "due",
                         "label",
-                        "assignee"
+                        "assignee",
+                        "focus"
                       ]
                     },
                     "sort": {

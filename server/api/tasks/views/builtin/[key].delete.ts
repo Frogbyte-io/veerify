@@ -17,7 +17,7 @@
  *       - in: path
  *         name: key
  *         required: true
- *         schema: { type: string, enum: [my, all, waiting] }
+ *         schema: { type: string, enum: [focus, my, all, waiting] }
  *       - in: query
  *         name: organizationId
  *         schema: { type: string, description: "The workspace the page shows (default: the active one)" }

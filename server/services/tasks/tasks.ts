@@ -1,3 +1,5 @@
+import type { TaskChecklistSummary } from '~/lib/task-checklist'
+import { checklistSummaries } from './checklist'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
@@ -26,6 +28,7 @@ import { conversation } from '~/server/database/schema/support'
 import {
   epic,
   task,
+  taskActivity,
   taskAssignee,
   taskFeedbackLink,
   taskLabel,
@@ -99,6 +102,7 @@ import {
   type SpaceRef,
   type TaskSpace,
 } from './space'
+import { summaryOf, type TaskSummaryDto } from './summary'
 
 export type TaskDto = {
   id: string
@@ -113,6 +117,8 @@ export type TaskDto = {
   priority: TaskPriority
   title: string
   description: string
+  /** AI summary of a long description (Stage 12K), only while written from the description as it is now; else null. */
+  summary: TaskSummaryDto | null
   position: number
   /** Calendar date `YYYY-MM-DD`, or null. */
   startDate: string | null
@@ -141,6 +147,8 @@ export type TaskDto = {
   github: TaskGithubDto | null
   /** Pull requests connected to the task on GitHub (#230): open first, then merged, then closed. */
   pullRequests: TaskPullRequestDto[]
+  /** Done and total checklist items (Stage 12B); `{ done: 0, total: 0 }` without a checklist. */
+  checklist: TaskChecklistSummary
   /** Tasks it needs done first (Stage 12A), that the viewer can open. */
   needs: TaskDependencyRef[]
   /** Tasks that need it, that the viewer can open. */
@@ -347,9 +355,10 @@ async function toDtos(
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const [github, pullRequests, dependencies, areas] = await Promise.all([
+  const [github, pullRequests, checklists, dependencies, areas] = await Promise.all([
     githubStateOfTasks(rows),
     pullRequestsOfTasks(rows),
+    checklistSummaries(ids),
     dependencyInfoOfTasks(rows, viewerUserId),
     areasOfTasks(rows),
   ])
@@ -371,6 +380,7 @@ async function toDtos(
     priority: row.priority as TaskPriority,
     title: row.title,
     description: row.description,
+    summary: summaryOf(row),
     position: row.position,
     startDate: row.startDate ?? null,
     dueDate: row.dueDate ?? null,
@@ -398,6 +408,7 @@ async function toDtos(
     completedAt: row.completedAt?.toISOString() ?? null,
     github: github.get(row.id) ?? null,
     pullRequests: pullRequests.get(row.id) ?? [],
+    checklist: checklists.get(row.id) ?? { done: 0, total: 0 },
     needs: dependencies.get(row.id)?.needs ?? [],
     unlocks: dependencies.get(row.id)?.unlocks ?? [],
     needsHidden: dependencies.get(row.id)?.needsHidden ?? 0,
@@ -695,7 +706,13 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
+  options: {
+    expectUpdatedAt?: string
+    position?: number
+    notAfter?: number
+    /** More writes in the same transaction, after the access checks (MCP `update_task`'s checklist changes). */
+    alsoInTransaction?: (tx: Tx) => Promise<void>
+  } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -804,6 +821,7 @@ export async function updateTask(
       await assertProjectEpic(tx, projectId, patch.epicId)
       await assertProjectArea(tx, projectId, patch.areaId)
     } else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    await options.alsoInTransaction?.(tx)
     const [updated] = await tx
       .update(task)
       .set({
@@ -1120,6 +1138,10 @@ export type AcrossFilters = {
   readiness?: TaskReadinessFilter
   /** An area id (tasks whose effective area has that area's name, in any project in view) or `none` (Stage 12G). */
   area?: string
+  /** Only these task ids (Stage 12E: a day's picks). */
+  ids?: string[]
+  /** Done on or after this calendar date (`YYYY-MM-DD`, UTC midnight) or ISO instant (Stage 12E: Done this week). */
+  completedFrom?: string
 }
 
 /** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
@@ -1182,6 +1204,17 @@ function acrossConditions(params: AcrossScope): SQL | null {
   }
   if (filters.readiness) conditions.push(readinessCondition(filters.readiness))
   if (filters.area) conditions.push(areaFilterCondition(filters.area, projectIds))
+  if (filters.ids) {
+    if (!filters.ids.length) return null
+    conditions.push(inArray(task.id, filters.ids))
+  }
+  if (filters.completedFrom) {
+    // Stored timestamps are UTC wall times: an instant is compared in UTC.
+    const from = new Date(
+      /T/.test(filters.completedFrom) ? filters.completedFrom : `${filters.completedFrom}T00:00:00Z`
+    )
+    conditions.push(isNotNull(task.completedAt), sql`${task.completedAt} >= ${from.toISOString()}::timestamp`)
+  }
   if (filters.q) {
     const text = filters.q.trim()
     const pattern = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
@@ -1272,6 +1305,8 @@ export async function countTasksAcross(params: AcrossScope): Promise<number> {
 export async function countOpenTasksBySpace(params: {
   projectIds: string[]
   personalOwnerId: string | null
+  /** Only project tasks assigned to this user (personal tasks always count; Stage 12E: "yours" per project). */
+  assignedTo?: string
 }): Promise<Record<string, number>> {
   const spaces: SQL[] = []
   if (params.projectIds.length) spaces.push(inArray(task.projectId, params.projectIds))
@@ -1280,9 +1315,83 @@ export async function countOpenTasksBySpace(params: {
   const rows = await db
     .select({ projectId: task.projectId, n: sql<number>`count(*)::int` })
     .from(task)
-    .where(and(or(...spaces), isNull(task.deletedAt), ne(task.status, 'done')))
+    .where(
+      and(
+        or(...spaces),
+        isNull(task.deletedAt),
+        ne(task.status, 'done'),
+        params.assignedTo
+          ? or(
+              isNull(task.projectId),
+              exists(
+                db
+                  .select()
+                  .from(taskAssignee)
+                  .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, params.assignedTo)))
+              )
+            )
+          : undefined
+      )
+    )
     .groupBy(task.projectId)
   return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
+}
+
+/**
+ * Stage 12D: a project's new tasks to sort (open, created since `since`, no priority or nobody assigned, and never
+ * triaged: nobody changed its status, priority or assignees since it was created, so a sorted task does not come
+ * back), newest first, at most `limit`, and how many there are in all. `limit: 0` only counts.
+ */
+/** Which tasks of a project are new for Sort in rounds (created since `since`). */
+export function sortCandidateWhere(projectId: string, since: Date) {
+  return and(
+    eq(task.projectId, projectId),
+    isNull(task.deletedAt),
+    ne(task.status, 'done'),
+    gte(task.createdAt, since),
+    or(eq(task.priority, 'none'), notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))),
+    notExists(
+      db
+        .select()
+        .from(taskActivity)
+        .where(
+          and(
+            eq(taskActivity.taskId, task.id),
+            // `sort_reviewed`: a sort placed it and changed nothing (Stage 12D, #273).
+            inArray(taskActivity.kind, ['status_changed', 'priority_changed', 'assignees_changed', 'sort_reviewed'])
+          )
+        )
+    )
+  )
+}
+
+export async function listSortCandidateTasks(
+  projectId: string,
+  since: Date,
+  limit: number
+): Promise<{ tasks: TaskDto[]; total: number }> {
+  const where = sortCandidateWhere(projectId, since)
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(task)
+    .where(where)
+  const total = Number(countRow?.n ?? 0)
+  if (!limit || !total) return { tasks: [], total }
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(where)
+    .orderBy(desc(task.createdAt), desc(task.number))
+    .limit(limit)
+  const key = rows[0]?.key ?? ''
+  return {
+    tasks: await toDtos(
+      rows.map((row) => row.task),
+      () => key
+    ),
+    total,
+  }
 }
 
 /** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */

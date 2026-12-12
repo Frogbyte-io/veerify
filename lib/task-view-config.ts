@@ -27,8 +27,21 @@ export const TASK_VIEW_NAME_MAX = 60
 export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline', 'map'] as const
 export type ViewLayout = (typeof VIEW_LAYOUTS)[number]
 
-/** `mine`: "Assigned to you" and "Personal". Ignored by the boards; the timeline has lanes instead. */
-export const VIEW_GROUPINGS = ['none', 'mine', 'project', 'status', 'due', 'label', 'assignee', 'area'] as const
+/**
+ * `mine`: "Assigned to you" and "Personal". `focus` (Stage 12E): My focus's Today / Now / Ready / Waiting / Blocked /
+ * Backlog / Done this week. `area` (Stage 12G). Ignored by the boards; the timeline has lanes instead.
+ */
+export const VIEW_GROUPINGS = [
+  'none',
+  'mine',
+  'project',
+  'status',
+  'due',
+  'label',
+  'assignee',
+  'area',
+  'focus',
+] as const
 export type ViewGrouping = (typeof VIEW_GROUPINGS)[number]
 
 export const VIEW_SORTS = ['updated', 'created', 'due', 'priority', 'key'] as const
@@ -108,11 +121,25 @@ const FIELDS: Field[] = [
 
 export const VIEW_KEYS = FIELDS.map((field) => field.key)
 
+/**
+ * How a view is shown rather than what it shows: the layout and the timeline's scale and lanes. Changing them is not
+ * an unsaved change ("Filters changed / Save as view"); a view saved later still keeps them.
+ */
+export const DISPLAY_VIEW_KEYS: readonly string[] = FIELDS.filter(
+  (field) => field.kind === 'layout' || field.kind === 'timeline'
+).map((field) => field.key)
+
+/** The changed keys that count as an unsaved change of the view (display keys left out). */
+export function unsavedViewKeys(changedKeys: readonly string[]): string[] {
+  return changedKeys.filter((key) => !DISPLAY_VIEW_KEYS.includes(key))
+}
+
 /** The built-in views every workspace has; their config can be adjusted per person and per workspace. */
-export const BUILTIN_VIEW_KEYS = ['my', 'all', 'waiting'] as const
+export const BUILTIN_VIEW_KEYS = ['focus', 'my', 'all', 'waiting'] as const
 export type BuiltinViewKey = (typeof BUILTIN_VIEW_KEYS)[number]
 
 export const BUILTIN_VIEW_NAMES: Record<BuiltinViewKey, string> = {
+  focus: 'My focus',
   my: 'My tasks',
   all: 'All tasks',
   waiting: 'Waiting',
@@ -234,6 +261,8 @@ export function viewQuery(state: ViewState, base: ViewState, viewId: string): Re
 export function builtinViewConfig(key: BuiltinViewKey): TaskViewConfig {
   const state = defaultViewState()
   if (key === 'my') Object.assign(state, { assignee: ASSIGNEE_FILTER_MINE, group: 'mine' })
+  // Stage 12E: the default of My tasks; groups by what to do next (`lib/task-focus.ts`).
+  else if (key === 'focus') Object.assign(state, { assignee: ASSIGNEE_FILTER_MINE, group: 'focus' })
   // Stage 12A: everything Waiting in the workspace (rows show when each comes back), by due date.
   else if (key === 'waiting') Object.assign(state, { status: 'waiting', group: 'none', sort: 'due' })
   else Object.assign(state, { group: 'project' })
