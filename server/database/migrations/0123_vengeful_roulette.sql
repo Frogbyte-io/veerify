@@ -8,7 +8,8 @@ CREATE TABLE "task_meeting" (
 	"ended_at" timestamp,
 	"since" timestamp NOT NULL,
 	"agenda" jsonb NOT NULL,
-	"decisions" jsonb DEFAULT '[]'::jsonb NOT NULL
+	"decisions" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"in_flight" jsonb DEFAULT '[]'::jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "task_meeting_settings" (

@@ -1,6 +1,6 @@
 {
-  "id": "8264af98-fade-4c27-ac53-0e17e4757efc",
-  "prevId": "f6da1665-8f2e-4472-9b35-00c16fb07050",
+  "id": "eec81ef9-3361-47dc-99eb-cc17e6700a5c",
+  "prevId": "890c081a-f233-44a5-aad2-65d4f65ff981",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -15773,6 +15773,12 @@
         },
         "last_heartbeat_at": {
           "name": "last_heartbeat_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "heartbeat_resumed_at": {
+          "name": "heartbeat_resumed_at",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false

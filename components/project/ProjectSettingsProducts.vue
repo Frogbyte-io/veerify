@@ -2,7 +2,11 @@
   <div class="space-y-6">
     <SettingsSection
       title="Products"
-      description="Each product has its own feedback board and its own public or private setting."
+      :description="
+        modules.feedbackEnabled
+          ? 'Each product has its own feedback board. Public products show on the public site: their board, their roadmap cards and their changelog tags.'
+          : 'Roadmap and changelog entries can be tagged with a product. Public products show on the public site.'
+      "
     >
       <template #actions>
         <Button size="sm" data-testid="project-products-add" @click="openAdd">
@@ -85,7 +89,9 @@
             {{
               formDialog.product
                 ? 'Changing the slug changes the public URL of this product.'
-                : 'A new product gets its own empty feedback board.'
+                : modules.feedbackEnabled
+                  ? 'A new product gets its own empty feedback board.'
+                  : 'Roadmap and changelog entries can be tagged with the new product.'
             }}
           </DialogDescription>
         </DialogHeader>
@@ -100,7 +106,7 @@
           </div>
           <label v-if="!formDialog.product" class="flex items-center gap-2 text-sm">
             <Switch v-model="formDialog.isPublic" aria-label="Public" />
-            Public board
+            Public
           </label>
           <p v-if="formDialog.error" class="text-sm text-destructive">{{ formDialog.error }}</p>
         </div>
@@ -148,6 +154,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsProducts',
@@ -164,6 +171,9 @@ export default {
     }
   },
   computed: {
+    modules() {
+      return resolveProjectModules(this.project?.settings)
+    },
     base() {
       return `/api/projects/${this.project.slug}/products`
     },
