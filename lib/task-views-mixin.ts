@@ -8,10 +8,12 @@ import {
   builtinViewConfig,
   changedViewKeys,
   isBuiltinViewKey,
+  isSingleProjectFilter,
   viewStateFromConfig,
   type BuiltinViewKey,
   type ViewState,
 } from '~/lib/task-view-config'
+import { PROJECT_ENTRY_VIEW, projectEntryState, taskEntryOf, type TaskEntry } from '~/lib/task-entry'
 
 /**
  * Views of the one Tasks page (Stage 11): the built-in My tasks and All tasks plus saved views of the active
@@ -33,7 +35,8 @@ export type BuiltinView = {
   canEditDefault: boolean
 }
 
-export const DEFAULT_VIEW_KEY = 'my'
+/** Plain `/tasks` (My tasks): My focus since Stage 12E. */
+export const DEFAULT_VIEW_KEY = 'focus'
 
 const taskViewsMixin = {
   data() {
@@ -45,11 +48,23 @@ const taskViewsMixin = {
       taskViewsLoading: false,
       // Bumped by every load: an answer for another workspace (switched meanwhile) is dropped.
       taskViewsRequest: 0,
+      // Stage 12E: the layout a project's Tasks opens with (the person's last one there; null until read).
+      projectLayout: null as string | null,
     }
   },
 
   computed: {
+    /** Which menu entry the page is in (Stage 12E): a project's Tasks, or My tasks. */
+    taskEntry(this: Host): TaskEntry {
+      return taskEntryOf(this.$route?.query || {})
+    },
+    /** The project a project entry shows (`active` until the page has resolved it). */
+    entryProjectId(this: Host): string {
+      if (this.taskEntry !== 'project') return ''
+      return String(this.$route?.query?.project || '')
+    },
     activeViewKey(this: Host): string {
+      if (this.taskEntry === 'project') return PROJECT_ENTRY_VIEW
       const id = this.$route?.query?.view
       return typeof id === 'string' && id ? id : DEFAULT_VIEW_KEY
     },
@@ -61,17 +76,19 @@ const taskViewsMixin = {
     },
     /** The open view as shown in the header: its name and whether it is built in. */
     activeViewName(this: Host): string {
+      if (this.taskEntry === 'project') return 'Tasks'
       if (this.activeBuiltin) return this.activeBuiltin.name
       if (this.activeTaskView) return this.activeTaskView.name
       if (isBuiltinViewKey(this.activeViewKey)) return BUILTIN_VIEW_NAMES[this.activeViewKey as BuiltinViewKey]
-      return 'My tasks'
+      return BUILTIN_VIEW_NAMES[DEFAULT_VIEW_KEY]
     },
     viewBase(this: Host): ViewState {
+      if (this.taskEntry === 'project') return projectEntryState(this.entryProjectId, this.projectLayout)
       if (this.activeBuiltin) return viewStateFromConfig(this.activeBuiltin.config)
       if (this.activeTaskView) return viewStateFromConfig(this.activeTaskView.config)
       // Before the views arrive: the built-in defaults, so the first load is right for My tasks / All tasks.
       if (isBuiltinViewKey(this.activeViewKey)) return viewStateFromConfig(builtinViewConfig(this.activeViewKey))
-      return viewStateFromConfig(builtinViewConfig('my'))
+      return viewStateFromConfig(builtinViewConfig(DEFAULT_VIEW_KEY))
     },
     viewBaseKey(this: Host): string {
       return JSON.stringify(this.viewBase)
@@ -94,15 +111,27 @@ const taskViewsMixin = {
       return applyViewQuery(this.viewBase, this.$route.query || {})
     },
 
+    /** A built-in view's state as the caller sees it (their adjustment, the workspace's, else the code default). */
+    builtinBase(this: Host, key: BuiltinViewKey): ViewState {
+      const view = this.builtinViews.find((item: BuiltinView) => item.key === key)
+      return viewStateFromConfig(view ? view.config : builtinViewConfig(key))
+    },
+
     changedViewKeys(this: Host, state: ViewState): string[] {
       return changedViewKeys(state, this.viewBase)
     },
 
     viewQueryFor(this: Host, state: ViewState, viewKey: string = this.activeViewKey): Record<string, string> {
       // `view` is always written once anything changes, so a filtered URL is never mistaken for an old project board
-      // link (`legacyTasksLocation`); plain `/tasks` is My tasks.
-      const query: Record<string, string> = { view: viewKey }
-      for (const key of changedViewKeys(state, this.viewBase)) query[key] = state[key] ?? ''
+      // link (`legacyTasksLocation`); plain `/tasks` is My tasks. A project's Tasks (Stage 12E) has no `view`: its
+      // project and what differs from its base, as long as one project stays in view (else it becomes All tasks).
+      const projectEntry = viewKey === PROJECT_ENTRY_VIEW
+      const leaving = projectEntry && !isSingleProjectFilter(state.project)
+      const query: Record<string, string> =
+        projectEntry && !leaving ? { project: state.project! } : { view: leaving ? 'all' : viewKey }
+      // Out of the project (the Project chip set to any or Personal): All tasks with what differs from All tasks.
+      const base = leaving ? this.builtinBase('all') : this.viewBase
+      for (const key of changedViewKeys(state, base)) query[key] = state[key] ?? ''
       // Keep the open task and the search, which are not part of a view.
       for (const key of ['task', 'taskProject', 'q']) {
         const value = this.$route.query?.[key]
@@ -188,13 +217,18 @@ const taskViewsMixin = {
     /** A `view` in the URL that is not one of this workspace's views (deleted, private, elsewhere) is dropped. */
     dropUnknownView(this: Host, quiet = false) {
       const key = this.activeViewKey
-      if (!this.taskViewsLoaded || isBuiltinViewKey(key) || this.activeTaskView) return
+      if (!this.taskViewsLoaded || this.isBuiltinKey(key) || this.activeTaskView) return
       if (!quiet) toast.error('This view is not available')
       this.selectTaskView(DEFAULT_VIEW_KEY)
     },
 
     /** Opens a view (built-in key or saved id) with nothing changed, or a project shortcut (All tasks + project). */
     selectTaskView(this: Host, key: string, extra: Record<string, string> = {}) {
+      // A project's Tasks: its project (and a preset) without `view`.
+      if (key === PROJECT_ENTRY_VIEW) {
+        this.$router.replace({ query: { project: this.entryProjectId, ...extra } })
+        return
+      }
       const query: Record<string, string> = { ...extra }
       if (key !== DEFAULT_VIEW_KEY || Object.keys(extra).length) query.view = key
       this.$router.replace({ query })
@@ -228,8 +262,9 @@ const taskViewsMixin = {
       if (this.activeViewKey === id) this.selectTaskView(DEFAULT_VIEW_KEY)
     },
 
+    /** Built-in views, and the project entry's pseudo view (never looked up as a saved view). */
     isBuiltinKey(this: Host, key: string): boolean {
-      return (BUILTIN_VIEW_KEYS as readonly string[]).includes(key)
+      return key === PROJECT_ENTRY_VIEW || (BUILTIN_VIEW_KEYS as readonly string[]).includes(key)
     },
   },
 }

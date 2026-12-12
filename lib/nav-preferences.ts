@@ -7,7 +7,7 @@
  * Keys: an item's URL, except collapsible groups (Marketing), which are hidden as a whole with
  * `group:<id>`. Hidden entries stay reachable from the command palette.
  */
-import type { SidebarNavGroup, SidebarNavItem } from '~/lib/sidebar-nav'
+import { MY_TASKS_URL, PROJECT_TASKS_URL, type SidebarNavGroup, type SidebarNavItem } from '~/lib/sidebar-nav'
 
 /** Tool tabs before the More tab. */
 export const MAX_MOBILE_TABS = 6
@@ -75,9 +75,19 @@ export function hideableNavKeys(groups: readonly SidebarNavGroup[]): Set<string>
   )
 }
 
-/** Pages that can be a tab: any entry without a query string (tabs light up by path). */
+/** Pages that can be a tab: any entry without a query string (tabs light up by path), or one marked `tab`. */
 export function tabbableNavItems(groups: readonly SidebarNavGroup[]): SidebarNavItem[] {
-  return groups.flatMap((group) => group.items).filter((item) => !item.url.includes('?'))
+  return groups.flatMap((group) => group.items).filter((item) => !item.url.includes('?') || item.tab)
+}
+
+/**
+ * Stage 12E split the You group's Tasks (`/tasks`) into My tasks (same URL) and the project group's Tasks. Stored
+ * preferences from before (no `tasksSplit`) that hid Tasks hid both: the new entry is hidden too. Every save stores
+ * `tasksSplit`, so this runs until the person's next save only.
+ */
+export function migrateHiddenNavKeys(raw: Record<string, unknown>, hidden: string[]): string[] {
+  if (raw.tasksSplit === true || !hidden.includes(MY_TASKS_URL) || hidden.includes(PROJECT_TASKS_URL)) return hidden
+  return [...hidden, PROJECT_TASKS_URL]
 }
 
 /** Drops unknown, locked and duplicate keys; keeps at most `MAX_MOBILE_TABS` tabs. */
@@ -86,7 +96,7 @@ export function normalizeNavPreferences(raw: unknown, groups: readonly SidebarNa
   const hideable = hideableNavKeys(groups)
   const tabbable = new Set(tabbableNavItems(groups).map((item) => item.url))
   const strings = (list: unknown) => (Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : [])
-  const hidden = [...new Set(strings(value.hidden))].filter((key) => hideable.has(key))
+  const hidden = migrateHiddenNavKeys(value, [...new Set(strings(value.hidden))]).filter((key) => hideable.has(key))
   const mobileTabs = Array.isArray(value.mobileTabs)
     ? [...new Set(strings(value.mobileTabs))].filter((url) => tabbable.has(url)).slice(0, MAX_MOBILE_TABS)
     : null

@@ -152,7 +152,8 @@ test('My tasks: select two, set status, Undo; delete two, Undo restores both', a
   const one = await createTask(page.request, { title: `Bulk one ${RUN}`, status: 'backlog' }, 'personal')
   const two = await createTask(page.request, { title: `Bulk two ${RUN}`, status: 'todo' }, 'personal')
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  // The built-in My tasks list (My focus, the default since Stage 12E, regroups rows as their status changes).
+  await page.goto('/tasks?view=my', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${one.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-select').click()
   await page.getByTestId(`task-row-${one.key}`).click()
@@ -292,7 +293,9 @@ test('a write still pending when the project changes never shows the old project
   await rowA.getByTestId(`task-done-${inA.key}`).click()
   // Another project picked from the shortcuts while the write is pending.
   await page.getByTestId(`task-project-shortcut-${projectB}`).click()
-  await expect(page.getByTestId(`task-row-${inB.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  // Since Stage 12E this opens project B's Tasks (its board).
+  const shownB = page.locator(`[data-testid="task-row-${inB.key}"], [data-testid="task-card-${inB.key}"]`)
+  await expect(shownB).toBeVisible({ timeout: PAGE_LOAD })
   await expect(rowA).toHaveCount(0)
 
   const answered = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
@@ -300,7 +303,8 @@ test('a write still pending when the project changes never shows the old project
   await answered
   await page.waitForTimeout(300)
   await expect(rowA).toHaveCount(0)
-  await expect(page.getByTestId(`task-row-${inB.key}`)).toBeVisible()
+  await expect(page.locator(`[data-testid="task-card-${inA.key}"]`)).toHaveCount(0)
+  await expect(shownB).toBeVisible()
   await page.unroute('**/api/tasks/bulk')
   // The write itself still landed in A.
   expect((await stored(page.request, inA.id))?.status).toBe('done')
