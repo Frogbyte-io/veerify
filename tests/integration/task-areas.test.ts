@@ -134,6 +134,8 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
           personalOwnerId: null,
           actorUserId: f.ownerId,
           filters: { area },
+          limit: 200,
+          offset: 0,
         })
       ).tasks
         .map((t) => t.id)
@@ -148,6 +150,8 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
           personalOwnerId: null,
           actorUserId: f.ownerId,
           filters: { area: hwO!.id },
+          limit: 200,
+          offset: 0,
         })
       ).tasks
     ).toEqual([])
