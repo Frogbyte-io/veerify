@@ -30,7 +30,7 @@
  *                 type: object
  *                 properties:
  *                   layout: { type: string, enum: [list, board, people, timeline] }
- *                   grouping: { type: string, enum: [none, mine, project, status, due, label, assignee] }
+ *                   grouping: { type: string, enum: [none, mine, project, status, due, label, assignee, focus] }
  *                   sort: { type: string, enum: [updated, created, due, priority, key] }
  *                   filters:
  *                     type: object
