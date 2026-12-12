@@ -142,6 +142,13 @@
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="task && !loading"
+                data-testid="task-detail-copy-agent-prompt"
+                @select="copyAgentPrompt"
+              >
+                <Icon name="lucide:bot" class="mr-2 h-4 w-4" />Copy agent prompt
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -249,6 +256,26 @@
             <p v-else class="text-sm text-muted-foreground">No description.</p>
           </section>
 
+          <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
+          <TaskAgentSection
+            v-if="shows('agent')"
+            ref="agent"
+            :key="taskApi"
+            :api="taskApi"
+            :task-key="task.key"
+            :version="task.updatedAt"
+            :class="dimmed('agent')"
+          >
+            <template v-if="customize" #switch>
+              <TaskPanePartSwitch
+                part="agent"
+                label="Agent"
+                :on="!off.includes('agent')"
+                @toggle="$emit('toggle-part', $event)"
+              />
+            </template>
+          </TaskAgentSection>
+
           <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('comments')">
             <TaskPanePartSwitch
               part="comments"
@@ -278,6 +305,16 @@
         :trigger="false"
         @available="githubCreateAvailable = $event"
         @created="onIssueCreated"
+      />
+      <!-- ⋯ → Copy agent prompt when the Agent section is not shown (switched off, compact): reads only on Copy. -->
+      <TaskAgentSection
+        v-if="task && !loading && (compact || !shows('agent'))"
+        ref="agentCopy"
+        :key="`copy:${taskApi}`"
+        :api="taskApi"
+        :task-key="task.key"
+        :version="task.updatedAt"
+        headless
       />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
@@ -456,6 +493,9 @@ export default {
     reloadToken() {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
+      // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
+      this.$refs.agent?.refresh()
+      this.$refs.agentCopy?.refresh()
     },
     taskProject() {
       if (this.open) this.load()
@@ -671,6 +711,15 @@ export default {
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
+    },
+    /**
+     * ⋯ → Copy agent prompt: through the Agent section, or its headless copy when the section is not shown. Called
+     * straight from the click (no await first), so the clipboard write keeps the click's permission.
+     */
+    copyAgentPrompt() {
+      const agent = this.$refs.agent || this.$refs.agentCopy
+      if (agent) agent.copyPrompt()
+      else toast.error('Could not copy the agent prompt')
     },
     async copyLink() {
       try {

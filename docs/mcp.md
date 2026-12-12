@@ -62,6 +62,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
 | `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
 | `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
+| `sort_tasks`            | Sort a project's new tasks: priority, when to start, who (see below) |
 
 ### What `call_api` refuses, and why
 
@@ -311,6 +312,27 @@ you can open: key, title, status, readiness), `needsHidden` (open needs in proje
    task's `waiting` shows `reason`, `until` and `since` meanwhile.
 4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
    `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
+
+### "Sort this week's new tasks"
+
+`sort_tasks` does what Sort in rounds does on the Tasks board. New tasks are a project's open tasks created in the
+last 14 days that have no priority or nobody assigned and that nobody has triaged yet (the newest 100).
+
+1. `sort_tasks` with no arguments (the active project, or `project`: id or slug) lists them and the `people` who can
+   be assigned. Nothing changes.
+2. Call it again with `decisions`: one entry per task (`task`: key or id) with any of `priority` (`urgent` … `none`),
+   `start` (`now` / `next`: To do, Now above Next; `later`: Backlog; `wontdo`: closed as done) and `assignee` (a
+   `userId` from `people`, or `up_for_grabs` to clear the assignees). `suggest: true` fills what you left out with the
+   board's Suggest (workspace AI key, rules without one), each with `reasons`. It returns `changes`: only what would
+   really change, in words and as the patch.
+3. Show the user the changes. Then call it once more with the returned `decisions` and `apply: true` (not with
+   `suggest`, whose answers may differ the second time): the changes go out
+   as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back. Tasks you decided that would not
+   change (None on a task without a priority, Later on a Backlog task, `up_for_grabs` while unassigned) are marked as
+   sorted (`markedSorted`), so they do not come back; tasks you left out stay new.
+
+The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`,
+`POST /api/tasks/bulk` and `POST /api/tasks/projects/{projectId}/sort/reviewed` (the unchanged ones).
 
 ## 6. Importing feedback from another tool
 
@@ -602,6 +624,12 @@ Check the signature and reject timestamps older than 5 minutes. `prompt` is a re
 take plain text. The agent reports back by commenting (`reportBack.url`) with its **own** personal API key; Veerify
 never sends a credential. The task's activity shows "handed the task to an agent". One handoff per task per 5
 minutes, 30 per person per hour. Private addresses are refused unless `AGENT_WEBHOOK_ALLOW_PRIVATE=true`.
+
+Besides `hand_off_to_agent`, a handoff starts from the task's Agent section (Start in T3) or, with a personal API key,
+`POST /api/tasks/projects/{projectId}/{key}/agent-handoff` (`{ prompt?, note? }`; `prompt` replaces the built one for
+that handoff only). `GET …/{key}/agent-prompt` returns the prompt (the same text: task, project, epic, labels,
+description, links, how to report back), whether a handoff is possible now and, if not, why (`personal`, `done`,
+`no_webhook`), and the last handoff. Personal and done tasks are never handed off.
 
 ### Fallback without MCP: email
 

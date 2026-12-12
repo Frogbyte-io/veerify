@@ -32,6 +32,7 @@ export const TASK_ACTIVITY_KINDS = [
   'unlock_added',
   'unlock_removed',
   'dependencies_dropped',
+  'sort_reviewed',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -253,6 +254,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       const count = Number(entry.data.count) || 0
       return `dropped ${count === 1 ? '1 dependency' : `${count} dependencies`} when it moved`
     }
+    case 'sort_reviewed':
+      return 'sorted the task and kept it as it was'
     default:
       return 'changed the task'
   }

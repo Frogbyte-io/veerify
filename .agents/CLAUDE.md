@@ -230,7 +230,10 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
   current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
   task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
-  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. The agent prompt (panel
+  Copy / Edit, `GET …/agent-prompt` and the handoff payload) comes only from `buildAgentPrompt` (`lib/agent-prompt.ts`);
+  add task context to it in `loadAgentPromptContext` (`server/services/agent-handoff/prompt-context.ts`) and Start
+  rules in `agentHandoffBlocker`. Inbox tools
   (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
   also behind the messages route) and mark messages with `metadata.sentVia`.
   MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,
@@ -312,6 +315,14 @@ Ready / Blocked is computed (`lib/task-dependencies.ts`), never stored.
   many tasks with `dependencyInfoOfTasks(rows, viewerUserId)` (links to projects the viewer cannot open are hidden).
 - `waiting_reason` / `waiting_until` / `waiting_since` mean something only while `status = 'waiting'`: a writer that
   moves a task out of Waiting clears them (`waitingUpdate` in `tasks.ts`); readers never show them otherwise.
+
+### Sort in rounds (Stage 12D)
+
+New tasks of a project (open, last 14 days, no priority or nobody assigned, and nobody changed status, priority or
+assignees since creation, nor placed it in a sort that changed nothing: `sort_reviewed` activity) are sorted in `TaskSortRounds` (board banner, header Sort button; 12H opens it from a
+meeting through its props/events). Round logic and the changes list live only in `lib/task-sort-rounds.ts` (the view,
+`POST /api/tasks/sort-suggestions` rules and the MCP `sort_tasks` share it); Apply always goes through
+`POST /api/tasks/bulk`, plus `POST …/sort/reviewed` for placed tasks it does not change (`sortReviewedIds`). Suggest uses the workspace AI key (`callOrgLlm`), never logs descriptions, rules otherwise.
 
 ### Notification channels and emails
 

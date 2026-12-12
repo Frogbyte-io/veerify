@@ -20439,6 +20439,144 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-handoff": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Hand a task to the workspace agent",
+      "description": "Sends the task to the workspace's agent webhook (Workspace settings → Integrations), signed like every agent handoff. The payload's `prompt` is the task's agent prompt (see getTaskAgentPrompt), or `prompt` from the body when given (an edited copy, for this handoff only; nothing is stored). The agent reports back by commenting on the task. Refused for personal tasks, done tasks and without an active webhook; one handoff per task every 5 minutes and 30 per person per hour. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "handOffTaskToAgent",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id (personal tasks are never handed off)"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string",
+                  "maxLength": 20000,
+                  "description": "An edited prompt to send instead of the built one"
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A note added to the built prompt (ignored with prompt)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Handed off: handedOff, task (key), agent (webhook name), deliveryId"
+        },
+        "400": {
+          "description": "Validation failed, or a personal task (PERSONAL_TASK)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        },
+        "409": {
+          "description": "NO_WEBHOOK, TASK_DONE, TASK_BLOCKED, AGENT_AREA, TOO_SOON or WEBHOOK_CHANGED"
+        },
+        "429": {
+          "description": "RATE_LIMITED: 30 handoffs per person per hour"
+        },
+        "502": {
+          "description": "DELIVERY_FAILED: the webhook did not accept the task"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/agent-prompt": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a task's agent prompt",
+      "description": "The prompt an agent gets for this task (the same text the agent handoff sends: task, project, epic, labels, description, links and how to report back), whether the task can be handed to the workspace's agent now and, if not, why (`personal`, `done`, `blocked`, `area`, `no_webhook`), and the last handoff. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task only (never handed off). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskAgentPrompt",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`prompt`; `handoff` { available, reason (personal | done | blocked | area | no_webhook | null), message, agentName, setupUrl }; `lastHandoff` { at, byUserId, byName, agent } or null\n"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/comments": {
     "get": {
       "tags": [
@@ -23907,6 +24045,131 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/sort": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "New tasks to sort in rounds",
+      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskSortCandidates",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "count",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          },
+          "description": "1: only the count"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ total, tasks, people }` (or `{ total }` with count=1)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/sort/reviewed": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Mark sorted tasks that did not change",
+      "description": "Marks tasks that a sort placed without changing them (None, no move, Up for grabs while nobody is assigned) as sorted, so they no longer count as new in `GET /api/tasks/projects/{projectId}/sort`. Each gets a `sort_reviewed` activity entry; nothing else changes. Send the tasks the sort placed but `POST /api/tasks/bulk` did not change; cards left unsorted stay new. Ids that are not live tasks of the project are left out, and so are tasks that are no longer new (marking twice records nothing). Any project member, with the Tasks tool on; 30 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "markTaskSortReviewed",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "taskIds"
+              ],
+              "properties": {
+                "taskIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ marked }`: the ids of the tasks marked as sorted"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many requests"
+        }
+      }
+    }
+  },
   "/api/tasks/resolve/{ref}": {
     "get": {
       "tags": [
@@ -23951,6 +24214,112 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/sort-suggestions": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggest one round of a sort",
+      "description": "Places every given task of one Sort in rounds round (Stage 12D) with a one-line reason: `priority` (urgent, high, medium, low, none), `start` (now, next, later, wontdo) or `who` (a person's user id, or up_for_grabs). Send the decisions of earlier rounds with each task (`priority`, `start`): Start follows the priority chosen. A priority the task has already, or a person already assigned, is suggested as it is (`Already set`, `Already assigned`). Uses the workspace's own AI key and monthly budget (Workspace settings → AI keys); without a usable key, or for any task the provider leaves out or does not answer within 12 seconds, simple rules decide (`source: rules`). Titles and descriptions are sent to the provider and not stored or logged. Tasks that are not live tasks of the project are left out. Nothing is changed: apply with `POST /api/tasks/bulk`. Any project member with the Tasks tool on; 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "suggestTaskSortRound",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "projectId",
+                "round",
+                "tasks"
+              ],
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "round": {
+                  "type": "string",
+                  "enum": [
+                    "priority",
+                    "start",
+                    "who"
+                  ]
+                },
+                "today": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "The caller's calendar date (due-date rules)"
+                },
+                "tasks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "low",
+                          "medium",
+                          "high",
+                          "urgent"
+                        ]
+                      },
+                      "start": {
+                        "type": "string",
+                        "enum": [
+                          "now",
+                          "next",
+                          "later",
+                          "wontdo"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ suggestions: [{ taskId, column, reason }], source }`; `source` is `ai` or `rules`"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is off there"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many suggestions"
         }
       }
     }
