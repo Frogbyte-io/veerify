@@ -670,7 +670,7 @@
       :initial-description="createText"
       @created="onCreated"
     />
-    <TaskSortRounds
+    <LazyTaskSortRounds
       v-if="sortOpen && singleProjectId"
       :project-id="singleProjectId"
       :project-name="sortProjectName"
