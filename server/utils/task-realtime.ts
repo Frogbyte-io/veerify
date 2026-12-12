@@ -101,6 +101,43 @@ export async function notifyTaskMentioned(params: {
   }
 }
 
+/**
+ * Stage 12J: tells people about a comment on an epic. Mentioned people get `task_mention`; the epic's lead, creator
+ * and earlier commenters (`audience`) get `task_activity`. Never the actor, nobody twice, and only people who can open
+ * the project now (checked right before sending). Never throws.
+ */
+export async function notifyEpicComment(params: {
+  epic: { key: string; title: string }
+  projectId: string
+  actor: { id: string; name: string }
+  body: string
+  mentionedUserIds: string[]
+  audience: string[]
+}): Promise<void> {
+  const { epic, projectId, actor } = params
+  const link = `/tasks/epics/${epic.key}?project=${encodeURIComponent(projectId)}`
+  const body = excerptOf(params.body) || epic.title
+  const mentioned = [...new Set(params.mentionedUserIds)].filter((id) => id !== actor.id)
+  const others = [...new Set(params.audience)].filter((id) => id !== actor.id && !mentioned.includes(id))
+  let allowed: Set<string>
+  try {
+    allowed = new Set(await filterProjectAccess(projectId, [...mentioned, ...others]))
+  } catch (error) {
+    logger.error('Failed to check access for an epic comment', { projectId, ...safeErrorFields(error) })
+    return
+  }
+  const send = async (userId: string, type: 'task_mention' | 'task_activity', title: string) => {
+    if (!allowed.has(userId)) return
+    try {
+      await notifyUser(userId, { type, title, body, link, projectId, actorUserId: actor.id, actorName: actor.name })
+    } catch (error) {
+      logger.error('Failed to notify about an epic comment', { userId, ...safeErrorFields(error) })
+    }
+  }
+  for (const userId of mentioned) await send(userId, 'task_mention', `${actor.name} mentioned you in ${epic.key}`)
+  for (const userId of others) await send(userId, 'task_activity', `${actor.name} commented on ${epic.key}`)
+}
+
 /** What happened to a followed task, as its notification says it. */
 export type TaskFollowEvent =
   | { kind: 'status'; statusLabel: string }

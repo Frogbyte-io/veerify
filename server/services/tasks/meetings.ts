@@ -20,6 +20,7 @@ import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { isUniqueViolation } from '~/server/utils/support-errors'
 import type { TaskMeetingDecisionInput, TaskMeetingSettingsInput } from '~/server/utils/task-input'
 import { userDisplayName } from '~/server/utils/user-display-name'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
 import {
   changedFields,
   dateInZone,
@@ -41,6 +42,8 @@ import {
   type MeetingRecap,
 } from '~/lib/task-meeting'
 import { runTaskBulk, type BulkItemResult } from './bulk'
+import { postEpicRecaps } from './epic-comments'
+import { projectSpace } from './space'
 import { agendaTaskIds, buildMeetingAgenda } from './meeting-agenda'
 import { listSortPeople, loadOwnerHints, type SortPersonDto } from './sort-rounds'
 import { listProjectTaskDtos, type TaskDto } from './tasks'
@@ -492,6 +495,11 @@ function queueMeetingRecap(proj: ProjectRow, row: TaskMeetingRow, view: MeetingV
     meeting: { id: row.id, projectId: proj.id, name: row.name },
     recap: view.meeting.recap,
   })
+  // Stage 12J: the decisions about each epic's tasks as a recap comment on that epic (best effort, once).
+  void namesFor(meetingUserIds(row))
+    .then((names) => postEpicRecaps(proj.id, row, names))
+    .then((posted) => (posted ? publishTasksChanged(projectSpace(proj.id)) : undefined))
+    .catch(() => undefined)
 }
 
 /**

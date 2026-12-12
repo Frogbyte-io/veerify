@@ -5,8 +5,8 @@
  *     tags: [Tasks]
  *     summary: Update an epic
  *     description: >
- *       Changes any of title, description, status (open or closed) and target date. Any project member; the
- *       Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization:
+ *       Changes any of title, description, status (open or closed), target date, area, parent and lead. Each
+ *       change is recorded in the epic's activity (`GET …/activity`). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization:
  *       Bearer vfy_usr_...`).
  *     operationId: updateTaskEpic
  *     security:
@@ -35,6 +35,7 @@
  *               targetDate: { type: string, format: date, nullable: true }
  *               areaId: { type: string, nullable: true, description: "An area of this project; its tasks take it unless they choose their own" }
  *               parentEpicId: { type: string, nullable: true, description: "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)" }
+ *               leadUserId: { type: string, nullable: true, description: "The epic's lead: someone who can open the project (400 EPIC_LEAD otherwise); null clears it" }
  *     responses:
  *       200: { description: "The updated epic" }
  *       400: { description: "Validation failed" }
@@ -50,7 +51,7 @@ import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { project } = await requireTasksAccess(event)
+  const { session, project } = await requireTasksAccess(event)
   const body = await validateBody(event, updateEpicSchema)
   const epic = await getEpic(project.id, getRouterParam(event, 'epicRef') ?? '')
   if (!epic) {
@@ -60,7 +61,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Epic not found'),
     })
   }
-  const updated = await updateEpic(project.id, epic.id, body)
+  const updated = await updateEpic(project.id, epic.id, body, session.user.id)
   await publishTasksChanged(project.id)
   return createSuccessResponse(updated)
 })

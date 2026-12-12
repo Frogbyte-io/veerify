@@ -6,7 +6,7 @@
  *     summary: Get an epic
  *     description: >
  *       One epic by id or key (VEER-E12, any case), with task counts per status. Its tasks: list tasks with
- *       `epic=<id>`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or
+ *       `epic=<id>`; its comments and activity: `…/comments`, `…/activity`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or
  *       a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getTaskEpic
  *     security:
@@ -22,7 +22,7 @@
  *         required: true
  *         schema: { type: string, description: "Epic id or key, e.g. VEER-E12" }
  *     responses:
- *       200: { description: "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)" }
+ *       200: { description: "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status, done, total), leadUserId, lead (id, name, image), summary (text, generatedAt: AI summary of a long description, or null)" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: "Project or epic not found" }
