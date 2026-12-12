@@ -6,11 +6,9 @@
  * the attempt, and the UI only clamps the description. Descriptions and summaries are never logged.
  */
 import { createHash } from 'node:crypto'
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { project } from '~/server/database/schema/feedback'
 import { task, type TaskRow } from '~/server/database/schema/tasks'
-import { isModuleEnabled } from '~/lib/modules'
 import {
   cleanTaskSummary,
   descriptionWantsSummary,
@@ -114,94 +112,97 @@ export async function summarizeTaskDescription(
 
 export type TaskSummaryRunResult = { picked: number; written: number; failed: number }
 
+/** `timestamp` columns hold naive UTC (Drizzle writes `toISOString()` without the zone): compare the same way. */
+const naiveUtc = (date: Date) => date.toISOString().replace('T', ' ').replace('Z', '')
+
+/** SHA-256 (hex) of `task.description` in raw SQL below (table alias `t`, or the table itself). */
+const hashOf = (alias: string) => sql.raw(`encode(sha256(convert_to(${alias}.description, 'UTF8')), 'hex')`)
+
+type Claimed = { id: string; project_id: string; title: string; description: string; hash: string; org: string }
+
 /**
- * One pass of the `tasks:summaries` job: up to `TASK_SUMMARY_BATCH` project tasks (Tasks on, not deleted) whose long
- * description has no summary for its current text, not tried for it lately, and not changed in the last 30 seconds.
- * `updated_at` is never touched: a summary is not a change to the task.
+ * One pass of the `tasks:summaries` job. Claims up to `TASK_SUMMARY_BATCH` project tasks in one statement: Tasks on, in
+ * a workspace with a usable AI key (Anthropic, OpenAI or Gemini), not deleted, a long description without a summary
+ * for its current text, not tried for that text in the last 6 hours, unchanged for 30 seconds. Claiming stores the
+ * attempt (`…tried_hash`, `…tried_at`) with `SKIP LOCKED`, so overlapping runs (an external cron, another replica)
+ * never pay for the same summary twice. A summary is stored only while the description is still the text it was
+ * written from; `updated_at` is never touched (a summary is not a change to the task).
  */
 export async function runTaskSummaries(
   options: { call?: LlmCall; now?: Date; timeoutMs?: number; limit?: number } = {}
 ): Promise<TaskSummaryRunResult> {
   const now = options.now ?? new Date()
-  const settled = new Date(now.getTime() - TASK_SUMMARY_DEBOUNCE_MS)
-  const retryBefore = new Date(now.getTime() - TASK_SUMMARY_RETRY_MS)
-  const candidates = await db
-    .select({
-      id: task.id,
-      projectId: task.projectId,
-      title: task.title,
-      description: task.description,
-      hash: descriptionHashSql,
-      organizationId: project.organizationId,
-      settings: project.settings,
-    })
-    .from(task)
-    .innerJoin(project, eq(project.id, task.projectId))
-    .where(
-      and(
-        isNotNull(task.projectId),
-        isNull(task.deletedAt),
-        sql`${task.updatedAt} < ${settled}`,
-        // Cheap pre-filter in SQL; the exact rule (non-blank lines) is checked below.
-        sql`(char_length(btrim(${task.description})) > ${TASK_SUMMARY_MIN_CHARS} or ${task.description} ~ ${`(\\n[^\\n]*){${TASK_SUMMARY_MIN_LINES}}`})`,
-        sql`${task.descriptionSummaryHash} is distinct from ${descriptionHashSql}`,
-        sql`(${task.descriptionSummaryTriedHash} is distinct from ${descriptionHashSql} or ${task.descriptionSummaryTriedAt} < ${retryBefore})`
-      )
-    )
-    .orderBy(sql`${task.updatedAt} desc`)
-    .limit(options.limit ?? TASK_SUMMARY_BATCH)
-
-  const result: TaskSummaryRunResult = { picked: candidates.length, written: 0, failed: 0 }
-  const skipped = candidates.filter(
-    (row) =>
-      !descriptionWantsSummary(row.description) ||
-      !isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')
-  )
-  if (skipped.length) {
-    // Not wanted (blank lines only, Tasks off): remembered as tried, so they do not fill every run.
-    await db
-      .update(task)
-      .set({ descriptionSummaryTriedHash: descriptionHashSql, descriptionSummaryTriedAt: now })
-      .where(
-        inArray(
-          task.id,
-          skipped.map((row) => row.id)
+  const settled = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_DEBOUNCE_MS))
+  const retryBefore = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_RETRY_MS))
+  const at = naiveUtc(now)
+  const linesPattern = `(\\n[^\\n]*){${TASK_SUMMARY_MIN_LINES}}`
+  const claimed = await db.execute<Claimed>(sql`
+    with picked as (
+      select t.id
+      from task t
+      join project p on p.id = t.project_id
+      where t.deleted_at is null
+        and t.updated_at < ${settled}::timestamp
+        and p.settings->>'tasksEnabled' = 'true'
+        and exists (
+          select 1 from organization_api_credential c
+          where c.organization_id = p.organization_id
+            and c.provider in ('anthropic', 'openai', 'gemini')
+            and c.status <> 'invalid'
         )
-      )
-  }
-  const queue = candidates.filter((row) => !skipped.includes(row))
+        and (char_length(btrim(t.description)) > ${TASK_SUMMARY_MIN_CHARS} or t.description ~ ${linesPattern})
+        and t.description_summary_hash is distinct from ${hashOf('t')}
+        and (t.description_summary_tried_hash is distinct from ${hashOf('t')}
+          or t.description_summary_tried_at < ${retryBefore}::timestamp)
+      order by t.updated_at desc
+      limit ${options.limit ?? TASK_SUMMARY_BATCH}
+      for update of t skip locked
+    )
+    update task
+    set description_summary_tried_hash = ${hashOf('task')}, description_summary_tried_at = ${at}::timestamp
+    from picked, project p
+    where task.id = picked.id and p.id = task.project_id
+    returning task.id, task.project_id, task.title, task.description,
+      task.description_summary_tried_hash as hash, p.organization_id as org
+  `)
+  const rows = claimed.rows
+  const result: TaskSummaryRunResult = { picked: rows.length, written: 0, failed: 0 }
+  // The exact rule (non-blank lines) on top of the SQL pre-filter; the claim already recorded the attempt.
+  const queue = rows.filter((row) => descriptionWantsSummary(row.description))
+  const touched = new Set<string>()
   const log = createLogger('tasks')
   const worker = async () => {
     for (let row = queue.shift(); row; row = queue.shift()) {
       let summary = ''
       try {
         summary = await summarizeTaskDescription(
-          row.organizationId,
+          row.org,
           { title: row.title, description: row.description },
           { call: options.call, timeoutMs: options.timeoutMs }
         )
       } catch (error) {
-        // No key, budget, quota, provider down: only the kind of failure is logged, never the text.
+        // Budget, quota, provider down: only the kind of failure is logged, never the text.
         const reason = (error as { data?: { error?: { details?: { reason?: string } } } })?.data?.error?.details?.reason
-        if (reason !== 'no_key') log.info('Task summary failed', { taskId: row.id, reason: reason ?? 'error' })
+        log.info('Task summary failed', { taskId: row.id, reason: reason ?? 'error' })
       }
-      // Written for the text it was made from; an edit made meanwhile shows it as stale until the next run.
-      const fields = summary
-        ? {
-            descriptionSummary: summary,
-            descriptionSummaryHash: row.hash,
-            descriptionSummaryAt: now,
-            descriptionSummaryTriedHash: row.hash,
-            descriptionSummaryTriedAt: now,
-          }
-        : { descriptionSummaryTriedHash: row.hash, descriptionSummaryTriedAt: now }
-      await db.update(task).set(fields).where(eq(task.id, row.id))
-      if (summary) {
+      if (!summary) {
+        result.failed++
+        continue
+      }
+      // Only while the description is still the text it was written from: an edit meanwhile waits for the next run.
+      const written = await db
+        .update(task)
+        .set({ descriptionSummary: summary, descriptionSummaryHash: row.hash, descriptionSummaryAt: now })
+        .where(and(eq(task.id, row.id), sql`${descriptionHashSql} = ${row.hash}`))
+        .returning({ id: task.id })
+      if (written.length) {
         result.written++
-        await publishTasksChanged(projectSpace(row.projectId!)).catch(() => undefined)
+        touched.add(row.project_id)
       } else result.failed++
     }
   }
   await Promise.all(Array.from({ length: TASK_SUMMARY_CONCURRENCY }, worker))
+  // Open lists and panels read again, once per project.
+  for (const projectId of touched) await publishTasksChanged(projectSpace(projectId)).catch(() => undefined)
   return result
 }

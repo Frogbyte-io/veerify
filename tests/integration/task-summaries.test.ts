@@ -2,6 +2,8 @@ import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { project } from '../../server/database/schema/feedback'
+import { organizationApiCredential } from '../../server/database/schema/marketing'
 import { task as taskTable } from '../../server/database/schema/tasks'
 import { runTaskSummaries, TASK_SUMMARY_RETRY_MS } from '../../server/services/tasks/summary'
 import { createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
@@ -32,7 +34,18 @@ async function stored(id: string) {
 }
 
 describe('AI summaries of long task descriptions (real Postgres)', () => {
-  beforeAll(f.setup)
+  beforeAll(async () => {
+    await f.setup()
+    // The job only picks workspaces with a usable AI key; the stubbed call never uses it.
+    await db.insert(organizationApiCredential).values({
+      id: `${f.orgId}_cred`,
+      organizationId: f.orgId,
+      provider: 'anthropic',
+      encryptedKey: 'stub',
+      keyHint: 'stub',
+      status: 'valid',
+    })
+  })
   afterAll(f.teardown)
   beforeEach(async () => {
     await db.delete(taskTable).where(inArray(taskTable.projectId, [f.proj.id, f.other.id]))
@@ -55,7 +68,7 @@ describe('AI summaries of long task descriptions (real Postgres)', () => {
     expect((await stored(short.id)).descriptionSummary).toBeNull()
 
     const read = await getTask(f.proj.id, long.id, f.ownerId)
-    expect(read.summary?.text).toBe('Order ten boards after the layout and BOM sign-off.')
+    expect(read!.summary?.text).toBe('Order ten boards after the layout and BOM sign-off.')
 
     // A fresh summary is not written again.
     const again = stub('Something else.')
@@ -76,16 +89,13 @@ describe('AI summaries of long task descriptions (real Postgres)', () => {
     expect(early.mock.calls.filter(([org]) => org === f.orgId)).toHaveLength(0)
 
     await runTaskSummaries({ call: stub('Order ten boards; ask for an X-ray.') as never, now: later(), limit: 100 })
-    expect((await getTask(f.proj.id, t.id, f.ownerId)).summary?.text).toBe('Order ten boards; ask for an X-ray.')
+    expect((await getTask(f.proj.id, t.id, f.ownerId))!.summary?.text).toBe('Order ten boards; ask for an X-ray.')
   })
 
-  it('records a failed attempt (no key) and tries again only after a while', async () => {
+  it('records a failed attempt and tries again only after a while', async () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Boards', description: LONG })
     const failing = vi.fn(async () => {
-      throw Object.assign(new Error('Conflict'), {
-        statusCode: 409,
-        data: { error: { details: { reason: 'no_key' } } },
-      })
+      throw Object.assign(new Error('Bad Gateway'), { statusCode: 502 })
     })
     await runTaskSummaries({ call: failing as never, now: later(), limit: 100 })
     const row = await stored(t.id)
@@ -102,11 +112,63 @@ describe('AI summaries of long task descriptions (real Postgres)', () => {
     expect((await stored(t.id)).descriptionSummary).not.toBeNull()
   })
 
+  it('overlapping runs ask once per task', async () => {
+    await createTask(f.proj, f.ownerId, { title: 'Boards', description: LONG })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow = vi.fn(async (organizationId: string) => {
+      if (organizationId !== f.orgId) throw new Error('other workspace')
+      await gate
+      return { data: { summary: 'Order ten boards.' } }
+    })
+    const first = runTaskSummaries({ call: slow as never, now: later(), limit: 100 })
+    const second = stub()
+    // The second run starts while the first waits on the provider.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await runTaskSummaries({ call: second as never, now: later(), limit: 100 })
+    release()
+    await first
+    expect(slow.mock.calls.filter(([org]) => org === f.orgId)).toHaveLength(1)
+    expect(second.mock.calls.filter(([org]) => org === f.orgId)).toHaveLength(0)
+  })
+
+  it('does not store a summary for a description that changed while it was written', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Boards', description: LONG })
+    const editing = vi.fn(async (organizationId: string) => {
+      if (organizationId !== f.orgId) throw new Error('other workspace')
+      await db
+        .update(taskTable)
+        .set({ description: `${LONG} Changed.` })
+        .where(eq(taskTable.id, t.id))
+      return { data: { summary: 'Old text summary.' } }
+    })
+    await runTaskSummaries({ call: editing as never, now: later(), limit: 100 })
+    expect((await stored(t.id)).descriptionSummary).toBeNull()
+  })
+
+  it('skips workspaces without a usable AI key', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Boards', description: LONG })
+    await db
+      .update(organizationApiCredential)
+      .set({ status: 'invalid' })
+      .where(eq(organizationApiCredential.organizationId, f.orgId))
+    try {
+      const call = stub()
+      await runTaskSummaries({ call: call as never, now: later(), limit: 100 })
+      expect(call.mock.calls.filter(([org]) => org === f.orgId)).toHaveLength(0)
+      expect((await stored(t.id)).descriptionSummaryTriedAt).toBeNull()
+    } finally {
+      await db
+        .update(organizationApiCredential)
+        .set({ status: 'valid' })
+        .where(eq(organizationApiCredential.organizationId, f.orgId))
+    }
+  })
+
   it('skips projects with Tasks off and deleted tasks', async () => {
     const t = await createTask(f.other, f.ownerId, { title: 'Elsewhere', description: LONG })
     const gone = await createTask(f.proj, f.ownerId, { title: 'Gone', description: LONG })
     await db.update(taskTable).set({ deletedAt: new Date() }).where(eq(taskTable.id, gone.id))
-    const { project } = await import('../../server/database/schema/feedback')
     await db
       .update(project)
       .set({ settings: { tasksEnabled: false } })
@@ -115,7 +177,7 @@ describe('AI summaries of long task descriptions (real Postgres)', () => {
       const call = stub()
       await runTaskSummaries({ call: call as never, now: later(), limit: 100 })
       expect(call.mock.calls.filter(([org]) => org === f.orgId)).toHaveLength(0)
-      expect((await stored(t.id)).descriptionSummaryTriedAt).not.toBeNull()
+      expect((await stored(t.id)).descriptionSummaryTriedAt).toBeNull()
       expect((await stored(gone.id)).descriptionSummaryTriedAt).toBeNull()
     } finally {
       await db
