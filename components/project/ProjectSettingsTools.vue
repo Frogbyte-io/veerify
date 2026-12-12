@@ -228,18 +228,17 @@ export default {
       this.savingFeature = feature
 
       try {
-        const response = await $fetch(`/api/projects/${this.project.slug}`, {
-          method: 'PUT',
-          body: {
-            settings: {
-              ...this.project.settings,
-              ...this.localFeatures,
-            },
-            ...extra,
-          },
+        // Only this switch is sent: the server merges it, so other settings (and an agent's change) are kept
+        const response = await $fetch(`/api/projects/${this.project.slug}/tools`, {
+          method: 'PATCH',
+          body: { tools: { [feature]: value }, ...extra },
         })
-
-        this.$emit('updated', response?.data || response)
+        const result = response?.data || {}
+        const modules = Object.fromEntries((result.tools || []).map((tool) => [tool.key, tool.enabled]))
+        this.$emit('updated', {
+          settings: { ...this.project.settings, ...modules },
+          ...(typeof result.isPublic === 'boolean' ? { isPublic: result.isPublic } : {}),
+        })
         if (import.meta.client) window.dispatchEvent(new CustomEvent('veerify:project-modules-changed'))
         // Switched on: point at the tool's first step
         const step = value ? setupStepFor(feature) : null
