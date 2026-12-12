@@ -2,7 +2,7 @@
   <PageContainer width="narrow" data-testid="tasks-settings-page">
     <PageHeader
       title="Tasks settings"
-      description="Task keys, Done retention, labels and GitHub"
+      description="Task keys, Done retention, labels, GitHub and the weekly meeting"
       back-to="/tasks"
       back-label="Back to tasks"
     />
@@ -98,6 +98,12 @@
           <TaskGithubStatus :project-id="project.id" />
           <TaskGithubRepos :project-id="project.id" />
         </div>
+        <TaskMeetingSettings
+          v-if="warm.includes('meeting')"
+          v-show="active === 'meeting'"
+          :project-id="project.id"
+          :is-admin="isAdmin"
+        />
       </template>
     </SettingsTabs>
   </PageContainer>
@@ -123,6 +129,7 @@ export default {
         { id: 'general', label: 'General', icon: 'lucide:settings' },
         { id: 'labels', label: 'Labels', icon: 'lucide:tags' },
         { id: 'github', label: 'GitHub', icon: 'lucide:github' },
+        { id: 'meeting', label: 'Meeting', icon: 'lucide:users' },
       ],
     }
   },
