@@ -192,7 +192,7 @@
                   size="sm"
                   :disabled="busy || ended"
                   data-testid="task-meeting-card-undo"
-                  @click="undo(cardDecision)"
+                  @click="undo(cardDecision, cardDecision.kind === 'sort' ? card.id : null)"
                 >
                   Undo
                 </Button>
@@ -536,6 +536,8 @@ export default {
       pickPerson: '',
       newChoice: { priority: null, start: null, who: null },
       sortOpen: false,
+      // The project's sort candidates (the board only takes those), read when the New step opens.
+      sortCandidates: null,
       createOpen: false,
       showLog: false,
       wide: false,
@@ -669,7 +671,7 @@ export default {
           { id: 'backlog', label: 'To backlog' },
         ]
       }
-      const suggested = this.peopleById.get(this.suggestedOwners[this.card.id]) || this.people[0]
+      const suggested = this.peopleById.get(this.suggestedOwners[this.card.id])
       return [
         ...(suggested ? [{ id: 'take', label: `${suggested.name} takes it`, userId: suggested.userId }] : []),
         { id: 'person', label: suggested ? 'Someone else' : 'Choose who' },
@@ -704,12 +706,16 @@ export default {
     },
     /** New-this-week cards nobody decided yet: what the sort board takes. */
     sortableIds() {
+      if (!this.sortCandidates) return []
       return this.cardsOf('new')
-        .filter((task) => !this.decided.new.has(task.id))
+        .filter((task) => !this.decided.new.has(task.id) && this.sortCandidates.has(task.id))
         .map((task) => task.id)
     },
   },
   watch: {
+    'step.id'(id) {
+      if (id === 'new' && !this.sortCandidates) this.loadSortCandidates()
+    },
     card(next, previous) {
       if (next?.id !== previous?.id) this.resetCardInput()
     },
@@ -765,18 +771,28 @@ export default {
           return ''
       }
     },
-    setView(data) {
+    /** `withOwners`: the answer carries `suggestedOwners` (start, GET); decision answers leave them out. */
+    setView(data, { withOwners = false } = {}) {
       this.meeting = data.meeting
       this.tasks = data.tasks || []
       this.people = data.people || []
-      this.suggestedOwners = data.suggestedOwners || {}
+      if (withOwners) this.suggestedOwners = data.suggestedOwners || {}
+    },
+    async loadSortCandidates() {
+      try {
+        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(this.projectId)}/sort`)
+        this.sortCandidates = new Set((response.data?.tasks || []).map((task) => task.id))
+      } catch {
+        // Extra: without it the button just stays hidden.
+        this.sortCandidates = new Set()
+      }
     },
     async start() {
       this.loading = true
       this.error = null
       try {
         const response = await $fetch(this.base(), { method: 'POST' })
-        this.setView(response.data)
+        this.setView(response.data, { withOwners: true })
         if (response.data.resumed) this.resumePosition()
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not start the meeting')
@@ -856,18 +872,19 @@ export default {
       if (!this.meeting) return
       try {
         const response = await $fetch(`${this.base()}/${encodeURIComponent(this.meeting.id)}`)
-        this.setView(response.data)
+        this.setView(response.data, { withOwners: true })
       } catch {
         // The next action shows the error.
       }
     },
-    async undo(decision) {
+    /** Undoes a decision; with `taskId` only that task's part (one card of a board sort). */
+    async undo(decision, taskId = null) {
       if (this.busy || !decision) return
       this.busy = true
       try {
         const response = await $fetch(
           `${this.base()}/${encodeURIComponent(this.meeting.id)}/decisions/${encodeURIComponent(decision.id)}/undo`,
-          { method: 'POST' }
+          { method: 'POST', body: taskId ? { taskId } : {} }
         )
         this.setView(response.data)
         this.changed = true
@@ -887,11 +904,23 @@ export default {
     },
     note(note) {
       if (!this.card) return
-      return this.decide({ step: this.step.id, action: 'note', taskId: this.card.id, note })
+      return this.decide({
+        step: this.step.id,
+        action: 'note',
+        taskId: this.card.id,
+        note,
+        expectUpdatedAt: this.card.updatedAt,
+      })
     },
     change(patch) {
       if (!this.card) return
-      return this.decide({ step: this.step.id, action: 'change', taskId: this.card.id, patch })
+      return this.decide({
+        step: this.step.id,
+        action: 'change',
+        taskId: this.card.id,
+        patch,
+        expectUpdatedAt: this.card.updatedAt,
+      })
     },
     choose(option) {
       if (!option || this.busy) return
@@ -925,13 +954,17 @@ export default {
     async onSortFinish({ items }) {
       this.sortOpen = false
       if (!items?.length) return
-      const decision = await this.decide(
-        { step: 'new', action: 'sort', items: items.map((item) => ({ taskId: item.taskId, patch: item.patch })) },
-        { advance: false }
-      )
+      const sent = items.map((item) => {
+        const shown = this.taskById.get(item.taskId)
+        return { taskId: item.taskId, patch: item.patch, ...(shown ? { expectUpdatedAt: shown.updatedAt } : {}) }
+      })
+      const decision = await this.decide({ step: 'new', action: 'sort', items: sent }, { advance: false })
       if (decision) {
         toast.success(`Sorted ${decision.items.length} new tasks`)
-        this.cardIndexes.new = this.cardsOf('new').length
+        // On to the first New card still undecided (the board takes only untouched new tasks).
+        const cards = this.cardsOf('new')
+        const first = cards.findIndex((task) => !this.decided.new.has(task.id))
+        this.cardIndexes.new = first === -1 ? cards.length : first
       }
     },
     async onCreated(task) {
@@ -976,8 +1009,15 @@ export default {
       else if ((key === 'z' || key === 'Z') && !this.ended) this.undoLast()
       else if (this.card && !this.ended && this.step.id === 'new' && /^[1-5]$/.test(key)) {
         this.pickNew('priority', PRIORITY_COLUMNS[Number(key) - 1].id)
-      } else if (this.card && !this.ended && this.step.id === 'new' && key === 'Enter') this.saveNewCard()
-      else if (this.card && !this.ended && this.step.id !== 'new' && /^[1-4]$/.test(key)) {
+      } else if (
+        this.card &&
+        !this.ended &&
+        this.step.id === 'new' &&
+        key === 'Enter' &&
+        !target?.closest?.('button, a, [role="button"]')
+      ) {
+        this.saveNewCard()
+      } else if (this.card && !this.ended && this.step.id !== 'new' && /^[1-4]$/.test(key)) {
         this.choose(this.cardOptions[Number(key) - 1])
       } else handled = false
       if (handled) event.preventDefault()

@@ -95,10 +95,13 @@ test('desktop: card decisions, the sort board, undo and the recap', async ({ pag
   await expect.poll(async () => (await stored(page.request, projectId, late.id)).dueDate).toBe('2099-03-01')
   await page.keyboard.press('ArrowRight')
 
-  // Ready, nobody on it: the owner takes it.
+  // Ready, nobody on it: nobody worked on anything like it yet, so 1 asks who; the owner takes it.
   await expect(meeting.getByTestId('task-meeting-step-title')).toHaveText('Ready, nobody on it')
   await expect(meeting.getByTestId(`task-meeting-card-${open.key}`)).toBeVisible()
+  await expect(meeting.getByTestId('task-meeting-option-person')).toContainText('Choose who')
   await page.keyboard.press('1')
+  await meeting.getByTestId('task-meeting-person').selectOption(owner.userId)
+  await meeting.getByTestId('task-meeting-person-save').click()
   await expect.poll(async () => (await stored(page.request, projectId, open.id)).assignees.length).toBe(1)
   await expect(meeting.getByTestId('task-meeting-progress')).toContainText('2/5 cards')
   await page.keyboard.press('ArrowRight')
