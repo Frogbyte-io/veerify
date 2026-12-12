@@ -17,6 +17,13 @@
             @select-project="selectProject"
             @new-view="showSave = true"
           />
+          <TaskMeetingCard
+            v-if="singleProjectId"
+            :project-id="singleProjectId"
+            :can-manage="Boolean(settingsLink)"
+            :reload-token="meetingReload"
+            @start="openMeeting"
+          />
         </div>
       </aside>
 
@@ -72,6 +79,19 @@
             </DropdownMenuContent>
           </DropdownMenu>
           <div class="ml-auto flex shrink-0 items-center gap-1">
+            <!-- Meeting mode (Stage 12H): the project's weekly meeting (phones: the card in the views sheet). -->
+            <Button
+              v-if="singleProjectId"
+              variant="outline"
+              size="sm"
+              class="mr-1 h-8 px-2.5 max-sm:hidden"
+              title="Start the weekly meeting"
+              data-testid="tasks-meeting"
+              @click="openMeeting"
+            >
+              <Icon name="lucide:users" class="mr-1.5 h-4 w-4" />
+              Meeting
+            </Button>
             <!-- Sort in rounds (Stage 12D): the project's new tasks without priority or owner. -->
             <Button
               v-if="sortCount"
@@ -569,6 +589,14 @@
           @select-project="pickFromSheet((id) => selectProject(id), $event)"
           @new-view="pickFromSheet(() => (showSave = true))"
         />
+        <TaskMeetingCard
+          v-if="singleProjectId"
+          class="mt-3"
+          :project-id="singleProjectId"
+          :can-manage="Boolean(settingsLink)"
+          :reload-token="meetingReload"
+          @start="pickFromSheet(() => openMeeting())"
+        />
       </SheetContent>
     </Sheet>
 
@@ -677,6 +705,12 @@
       @close="sortOpen = false"
       @applied="onSortApplied"
     />
+    <LazyTaskMeeting
+      v-if="meetingOpen && singleProjectId"
+      :project-id="singleProjectId"
+      :project-name="sortProjectName"
+      @close="onMeetingClose"
+    />
   </PageContainer>
 </template>
 
@@ -763,6 +797,9 @@ export default {
       sortCount: 0,
       sortCountRequest: 0,
       sortOpen: false,
+      // Meeting mode (Stage 12H): the open meeting view, and a token that re-reads the meeting card.
+      meetingOpen: false,
+      meetingReload: 0,
       // Bumped per load: an answer for other filters or another workspace is dropped.
       peopleRequest: 0,
       labelsRequest: 0,
@@ -1170,6 +1207,7 @@ export default {
     singleProjectId(id) {
       this.sortCount = 0
       if (!id) this.sortOpen = false
+      this.meetingOpen = false
       if (this.hydrated) this.loadSortCount()
     },
     searchText() {
@@ -1516,6 +1554,16 @@ export default {
       } catch {
         if (request === this.sortCountRequest) this.sortCount = 0
       }
+    },
+
+    openMeeting() {
+      if (this.singleProjectId) this.meetingOpen = true
+    },
+
+    onMeetingClose({ changed } = {}) {
+      this.meetingOpen = false
+      this.meetingReload++
+      if (changed) this.refresh()
     },
 
     openSort() {
