@@ -143,6 +143,13 @@
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="task && !loading"
+                data-testid="task-detail-copy-agent-prompt"
+                @select="copyAgentPrompt"
+              >
+                <Icon name="lucide:bot" class="mr-2 h-4 w-4" />Copy agent prompt
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -291,6 +298,25 @@
             @save="saveFields"
           />
 
+          <!-- Stage 12B: the checklist, after Needs / Unlocks. -->
+          <TaskChecklist
+            v-if="shows('checklist')"
+            :api="taskApi"
+            :github-linked="Boolean(task.github)"
+            :remote-summary="task.checklist"
+            @changed="onChecklistChanged"
+          />
+
+          <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
+          <TaskAgentSection
+            v-if="shows('agent')"
+            ref="agent"
+            :key="taskApi"
+            :api="taskApi"
+            :task-key="task.key"
+            :version="task.updatedAt"
+          />
+
           <TaskComments
             v-if="shows('comments')"
             :key="task.id"
@@ -312,6 +338,16 @@
         :trigger="false"
         @available="githubCreateAvailable = $event"
         @created="onIssueCreated"
+      />
+      <!-- ⋯ → Copy agent prompt when the Agent section is not shown (switched off, compact): reads only on Copy. -->
+      <TaskAgentSection
+        v-if="task && !loading && (compact || !shows('agent'))"
+        ref="agentCopy"
+        :key="`copy:${taskApi}`"
+        :api="taskApi"
+        :task-key="task.key"
+        :version="task.updatedAt"
+        headless
       />
       <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
       <footer
@@ -498,6 +534,9 @@ export default {
     reloadToken() {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
+      // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
+      this.$refs.agent?.refresh()
+      this.$refs.agentCopy?.refresh()
     },
     taskProject() {
       if (this.open) this.load()
@@ -519,6 +558,12 @@ export default {
     this.request++
   },
   methods: {
+    /** A checklist change: the row's `n/m` follows at once. */
+    onChecklistChanged(summary) {
+      if (!this.task) return
+      this.task = { ...this.task, checklist: summary }
+      this.$emit('changed', this.task)
+    },
     shows(part) {
       return !this.off.includes(part)
     },
@@ -723,6 +768,15 @@ export default {
     },
     onLabelCreated(label) {
       if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
+    },
+    /**
+     * ⋯ → Copy agent prompt: through the Agent section, or its headless copy when the section is not shown. Called
+     * straight from the click (no await first), so the clipboard write keeps the click's permission.
+     */
+    copyAgentPrompt() {
+      const agent = this.$refs.agent || this.$refs.agentCopy
+      if (agent) agent.copyPrompt()
+      else toast.error('Could not copy the agent prompt')
     },
     async copyLink() {
       try {

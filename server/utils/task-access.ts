@@ -31,12 +31,24 @@ export async function requireTasksAccess(event: H3Event, options: { admin?: bool
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Project not found'),
     })
   }
+  return { session, ...(await requireTasksProjectAccess(session, projectId, options)) }
+}
+
+/**
+ * The same rule for a project id that is not in the path (a body field, e.g. `POST /api/tasks/sort-suggestions`),
+ * for a caller already authenticated with `requireAuth`.
+ */
+export async function requireTasksProjectAccess(
+  session: Awaited<ReturnType<typeof requireAuth>>,
+  projectId: string,
+  options: { admin?: boolean } = {}
+) {
   const { project, role } = await requireProjectRole(projectId, session.user.id, { allowWorkspace: true })
   if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     forbidden('Tasks is not enabled for this project')
   }
   if (options.admin && role !== 'admin') forbidden('Only project admins can change task settings')
-  return { session, project, role, canManage: role === 'admin' }
+  return { project, role, canManage: role === 'admin' }
 }
 
 /**

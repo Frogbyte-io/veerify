@@ -6,6 +6,7 @@ import { anchorRecurrence, nextOccurrenceDates, parseRecurrence } from '~/lib/ta
 import { todayInZone } from '~/lib/task-timeline'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { recordTaskActivity } from './activity'
+import { copyChecklistForOccurrence } from './checklist'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers } from './followers'
 import { copyTaskImagesForOccurrence } from './images'
@@ -23,9 +24,10 @@ async function completionDate(tx: Tx, actorUserId: string | null): Promise<strin
 /**
  * Creates the next occurrence of a recurring task that was just completed, inside the completing transaction (which
  * holds the task's space lock). It copies the space, type, priority, title, description, epic, assignees, labels,
- * followers and the rule, starts in Todo at `position`, and links back through `previous_task_id`. A task gets at most one
- * next occurrence, ever: an existing one (also a deleted one) means nothing happens, and the unique index on
- * `previous_task_id` backs that up against any write that does not hold the lock. Returns the new row, or null.
+ * followers, the checklist (every item open) and the rule, starts in Todo at `position`, and links back through
+ * `previous_task_id`. A task gets at most one next occurrence, ever: an existing one (also a deleted one) means nothing
+ * happens, and the unique index on `previous_task_id` backs that up against any write that does not hold the lock.
+ * Returns the new row, or null.
  */
 export async function createNextOccurrence(
   tx: Tx,
@@ -80,6 +82,8 @@ export async function createNextOccurrence(
     await tx.insert(taskAssignee).values(assignees.map((row) => ({ taskId: created.id, userId: row.userId })))
   }
   await copyTaskLabels(tx, completed.id, created.id)
+  // The same checklist, every item open again (Stage 12B).
+  await copyChecklistForOccurrence(tx, completed.id, created.id)
   const followers = await tx
     .select({ userId: taskFollower.userId })
     .from(taskFollower)

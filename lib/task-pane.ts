@@ -36,6 +36,8 @@ export const PANE_PARTS = [
   { key: 'labels', label: 'Labels' },
   { key: 'description', label: 'Description' },
   { key: 'dependencies', label: 'Needs / Unlocks' },
+  { key: 'checklist', label: 'Checklist' },
+  { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const
 
