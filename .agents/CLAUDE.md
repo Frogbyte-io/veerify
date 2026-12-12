@@ -230,7 +230,10 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
   current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
   task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
-  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. The agent prompt (panel
+  Copy / Edit, `GET …/agent-prompt` and the handoff payload) comes only from `buildAgentPrompt` (`lib/agent-prompt.ts`);
+  add task context to it in `loadAgentPromptContext` (`server/services/agent-handoff/prompt-context.ts`) and Start
+  rules in `agentHandoffBlocker`. Inbox tools
   (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
   also behind the messages route) and mark messages with `metadata.sentVia`.
   MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,

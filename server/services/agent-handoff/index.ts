@@ -19,6 +19,8 @@ import { lockMembership, lockProjectParents } from '~/server/services/oauth/memb
 import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
+import { agentHandoffBlocker, agentHandoffBlockerText, buildAgentPrompt } from '~/lib/agent-prompt'
+import { loadAgentPromptContext, type AgentPromptContext } from './prompt-context'
 
 export const HANDOFF_EVENT = 'task.handoff'
 export const HANDOFF_TIMEOUT_MS = 10_000
@@ -220,24 +222,51 @@ export type HandoffPayload = {
   reportBack: { method: 'POST'; url: string; body: { body: string }; auth: string }
 }
 
+/** `HandoffError` codes for the Start rule's reasons (personal and no webhook have their own paths). */
+export const HANDOFF_BLOCKER_CODES = {
+  personal: 'PERSONAL_TASK',
+  done: 'TASK_DONE',
+  blocked: 'TASK_BLOCKED',
+  area: 'AGENT_AREA',
+  no_webhook: 'NO_WEBHOOK',
+} as const
+
+/** The task's page, as the handoff and the prompt link it. */
+export function taskPageUrl(baseUrl: string, key: string, projectId: string | null): string {
+  const query = projectId ? `?project=${encodeURIComponent(projectId)}` : ''
+  return `${baseUrl}/tasks/${encodeURIComponent(key)}${query}`
+}
+
+/** The task's comments route, where the agent reports back. */
+export function taskCommentsUrl(baseUrl: string, space: string, key: string): string {
+  return `${baseUrl}/api/tasks/projects/${encodeURIComponent(space)}/${encodeURIComponent(key)}/comments`
+}
+
 export function buildHandoffPayload(params: {
   deliveryId: string
   task: HandoffTask
   note: string | null
   requestedBy: { id: string; name: string }
   baseUrl: string
+  /** Epic, labels, links (and what planning stages add), read with the task. */
+  context?: AgentPromptContext
+  /** An edited prompt for this handoff only; replaces the built one. */
+  prompt?: string | null
 }): HandoffPayload {
   const { task, note } = params
-  const commentsUrl = `${params.baseUrl}/api/tasks/projects/${encodeURIComponent(task.project.id)}/${encodeURIComponent(task.key)}/comments`
-  const prompt = [
-    `Work on Veerify task ${task.key}: ${task.title}`,
-    `Project: ${task.project.name}. Link: ${task.url}`,
-    task.description ? `\nDescription:\n${task.description}` : '',
-    note ? `\nNote from ${params.requestedBy.name}:\n${note}` : '',
-    `\nWhen you are done (or blocked), report back by commenting on the task: POST ${commentsUrl} with JSON {"body": "..."} and your own Veerify personal API key (Authorization: Bearer vfy_usr_...).`,
-  ]
-    .filter(Boolean)
-    .join('\n')
+  const commentsUrl = taskCommentsUrl(params.baseUrl, task.project.id, task.key)
+  const prompt =
+    params.prompt?.trim() ||
+    buildAgentPrompt({
+      key: task.key,
+      title: task.title,
+      description: task.description,
+      url: task.url,
+      project: { name: task.project.name },
+      commentsUrl,
+      ...params.context,
+      note: note ? { text: note, from: params.requestedBy.name } : null,
+    })
   return {
     type: HANDOFF_EVENT,
     id: params.deliveryId,
@@ -374,6 +403,8 @@ export async function handOffTask(params: {
   userName: string
   grantId: string | null
   note: string | null
+  /** An edited prompt (the panel's Edit): sent instead of the built one, for this handoff only. */
+  prompt?: string | null
   baseUrl: string
   /**
    * Runs inside the reservation transaction and again inside the send transaction, after their locks: the caller
@@ -401,7 +432,7 @@ export async function handOffTask(params: {
    * Tasks on, and the user still a member. With `lock`, the task row is share-locked (it cannot move or change until
    * the transaction ends) and so are the user's memberships.
    */
-  const readLive = async (tx: Tx, lock: boolean): Promise<HandoffTask> => {
+  const readLive = async (tx: Tx, lock: boolean): Promise<{ live: HandoffTask; context: AgentPromptContext }> => {
     const where = and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt))
     // The project before the task, the order a project deletion takes them in, so the two never deadlock.
     if (lock) await lockProjectParents(tx, params.task.project.id)
@@ -425,8 +456,13 @@ export async function handOffTask(params: {
       .where(eq(taskProjectSettings.projectId, proj.id))
       .limit(1)
     if (!settings) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    // The rule the panel shows Start by (`agentHandoffBlocker`), on the row as it is now; the webhook is checked apart.
+    const blocker = agentHandoffBlocker({ personal: false, status: taskRow.status, webhookActive: true })
+    if (blocker) throw new HandoffError(HANDOFF_BLOCKER_CODES[blocker], agentHandoffBlockerText(blocker))
     const key = formatTaskKey(settings.key, taskRow.number)
-    return {
+    // Only the send needs the prompt's context; the reservation only checks.
+    const context = lock ? await loadAgentPromptContext(taskRow, settings.key, tx) : {}
+    const live: HandoffTask = {
       id: taskRow.id,
       key,
       title: taskRow.title,
@@ -434,9 +470,10 @@ export async function handOffTask(params: {
       status: taskRow.status,
       priority: taskRow.priority,
       dueDate: taskRow.dueDate ?? null,
-      url: `${params.baseUrl}/tasks/${encodeURIComponent(key)}?project=${encodeURIComponent(proj.id)}`,
+      url: taskPageUrl(params.baseUrl, key, proj.id),
       project: { id: proj.id, name: proj.name },
     }
+    return { live, context }
   }
 
   // Reserve the attempt first (status `sending`), under locks per task and per user, so parallel calls cannot all
@@ -535,7 +572,7 @@ export async function handOffTask(params: {
   try {
     outcome = await db.transaction(async (tx) => {
       await params.authorize?.(tx)
-      const current = await readLive(tx, true)
+      const { live: current, context } = await readLive(tx, true)
       const [hook] = await tx
         .select()
         .from(agentWebhook)
@@ -557,6 +594,8 @@ export async function handOffTask(params: {
         note: params.note,
         requestedBy: { id: params.userId, name: params.userName },
         baseUrl: params.baseUrl,
+        context,
+        prompt: params.prompt,
       })
       params.beforeSend?.()
       return await postToWebhook(hookTarget, payload, target)

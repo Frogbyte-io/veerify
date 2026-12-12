@@ -582,6 +582,12 @@ take plain text. The agent reports back by commenting (`reportBack.url`) with it
 never sends a credential. The task's activity shows "handed the task to an agent". One handoff per task per 5
 minutes, 30 per person per hour. Private addresses are refused unless `AGENT_WEBHOOK_ALLOW_PRIVATE=true`.
 
+Besides `hand_off_to_agent`, a handoff starts from the task's Agent section (Start in T3) or, with a personal API key,
+`POST /api/tasks/projects/{projectId}/{key}/agent-handoff` (`{ prompt?, note? }`; `prompt` replaces the built one for
+that handoff only). `GET …/{key}/agent-prompt` returns the prompt (the same text: task, project, epic, labels,
+description, links, how to report back), whether a handoff is possible now and, if not, why (`personal`, `done`,
+`no_webhook`), and the last handoff. Personal and done tasks are never handed off.
+
 ### Fallback without MCP: email
 
 A dot has its own `@dotmail.com` address. It can email the project's Veerify Inbox address, which turns mail into a

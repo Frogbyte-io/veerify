@@ -46,6 +46,8 @@ import { apiErrorMessage } from '~/lib/api-error'
 export default {
   name: 'TaskLinks',
   props: { api: { type: String, required: true } },
+  /** `changed` after a link is added or removed (the Agent section's prompt lists them). */
+  emits: ['changed'],
   data() {
     return { links: [], loading: true, error: null, request: 0, url: '', title: '', busy: false, removing: [] }
   },
@@ -84,6 +86,7 @@ export default {
         })
         this.url = ''
         this.title = ''
+        this.$emit('changed')
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the link'))
@@ -98,6 +101,7 @@ export default {
         await $fetch(`${this.api}/links/${link.id}`, { method: 'DELETE' })
         // Gone now, even if the reload below fails (it keeps the links shown).
         this.links = this.links.filter((item) => item.id !== link.id)
+        this.$emit('changed')
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not remove the link'))
