@@ -496,7 +496,7 @@ test.describe('on a phone', () => {
     await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
     const pull = page.getByTestId('task-pull-refresh')
     await expect(pull).toBeVisible({ timeout: PAGE_LOAD })
-    await expect(page.getByTestId('task-groups').or(page.getByTestId('tasks-empty'))).toBeVisible()
+    await expect(page.getByTestId('task-groups').or(page.getByTestId('tasks-empty')).first()).toBeVisible()
     const client = await page.context().newCDPSession(page)
     const box = (await pull.boundingBox())!
     const reread = page.waitForRequest((r) => r.url().includes('/api/tasks/list') && r.method() === 'GET')

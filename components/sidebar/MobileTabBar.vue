@@ -50,10 +50,10 @@
           :is="editing ? 'div' : linkComponent"
           v-for="tab in displayTabs"
           :key="tab.url"
-          v-bind="editing ? {} : { to: tab.url, prefetchOn: 'interaction' }"
+          v-bind="editing ? {} : { to: tab.href || tab.url, prefetchOn: 'interaction' }"
           data-tab-slot
           :data-tab-url="tab.url"
-          :data-testid="`mobile-tab-${tab.url.split('/').pop()}`"
+          :data-testid="`mobile-tab-${tabTestId(tab.url)}`"
           :aria-current="activeUrl === tab.url ? 'page' : undefined"
           :class="[tabClass(activeUrl === tab.url), tabMotionClass(tab.url)]"
           :style="dragStyle(tab.url)"
@@ -68,7 +68,7 @@
             <button
               v-if="editing && tabs.length > 1"
               type="button"
-              :data-testid="`mobile-tab-remove-${tab.url.split('/').pop()}`"
+              :data-testid="`mobile-tab-remove-${tabTestId(tab.url)}`"
               :aria-label="`Remove ${tab.title} from the tab bar`"
               class="absolute -top-2 -right-3.5 flex size-5 items-center justify-center rounded-full border border-background bg-foreground text-background shadow-sm"
               @pointerdown.stop
@@ -122,7 +122,7 @@ import { NuxtLink } from '#components'
 import { cn } from '~/lib/utils'
 import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
 import { loadTasksPresence, tasksPresence } from '~/lib/tasks-presence'
-import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
+import { PROJECT_TASKS_URL, SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
 import { activeTabUrl, mobileShell, navPaths, navVisibilityContext, pickMobileTabs } from '~/lib/mobile-shell'
 import { MAX_MOBILE_TABS, applyNavPreferences, moveTab, nearestSlot, withUnavailableTabs } from '~/lib/nav-preferences'
 import { ensureNavPreferences, saveNavPreferences, useNavPreferences } from '~/lib/nav-preferences-client'
@@ -162,11 +162,13 @@ export default {
       return NuxtLink
     },
     visibleGroups() {
-      const ctx = navVisibilityContext(activeProjectStore.context, this.hasActiveOrganization, tasksPresence.anywhere)
-      return applyNavPreferences(getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx), this.navPrefs)
+      return applyNavPreferences(getVisibleNavGroups(SIDEBAR_NAV_GROUPS, this.navContext), this.navPrefs)
+    },
+    navContext() {
+      return navVisibilityContext(activeProjectStore.context, this.hasActiveOrganization, tasksPresence.anywhere)
     },
     tabs() {
-      return pickMobileTabs(this.visibleGroups, this.navPrefs?.mobileTabs)
+      return pickMobileTabs(this.visibleGroups, this.navPrefs?.mobileTabs, this.navContext.activeProjectId)
     },
     /** While dragging, the order the bar would have if the finger lifted now. */
     displayTabs() {
@@ -188,7 +190,7 @@ export default {
     activeUrl() {
       if (this.editing) return null
       // Every sidebar route, also those of tools that are off, so their pages never light up Overview.
-      return activeTabUrl(this.$route.path, this.tabs, navPaths(SIDEBAR_NAV_GROUPS))
+      return activeTabUrl(this.$route.path, this.tabs, navPaths(SIDEBAR_NAV_GROUPS), this.$route.query)
     },
     moreOpen() {
       return mobileShell.moreOpen
@@ -218,6 +220,10 @@ export default {
     for (const name of PROJECT_EVENTS) window.removeEventListener(name, this.refreshActiveProject)
   },
   methods: {
+    /** A tab's test id: its last path part (`tasks`), `project-tasks` for the project's Tasks. */
+    tabTestId(url) {
+      return url === PROJECT_TASKS_URL ? 'project-tasks' : url.split('/').pop()
+    },
     cn,
     async refreshActiveProject(event) {
       // A Tools toggle may switch Tasks on or off: My tasks and Personal tasks follow (they are in More).

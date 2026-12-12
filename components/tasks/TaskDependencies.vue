@@ -2,7 +2,7 @@
   <!--
     Compact rows like Labels: "Needs" and "Unlocks", each a wrap of small chips plus "+". A side without links has no
     row; a task without any shows one "Dependencies" row with "+ Dependency" (the picker chooses the side).
-    `grid`: the rows are <dt>/<dd> pairs inside the panel's field list (TaskDetailFields). `stacked`: label above the
+    `grid`: the rows are <dt>/<dd> pairs inside the panel's own <dl> under the description. `stacked`: label above the
     chips (the full task page's sidebar; the host spaces the rows). The rows are the root (a fragment), so each
     <dt>/<dd> pair has exactly one wrapper inside the <dl>.
   -->

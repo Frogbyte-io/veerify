@@ -107,6 +107,14 @@ export const task = pgTable(
     priority: text('priority').notNull().default('none'),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    // AI summary of a long description (Stage 12K, `tasks:summaries` job): the text, the SHA-256 (hex) of the
+    // description it was written from (shown only while that still matches) and when. `…Tried…`: the last attempt,
+    // success or not, so a failing one is retried only after a while or when the description changes.
+    descriptionSummary: text('description_summary'),
+    descriptionSummaryHash: text('description_summary_hash'),
+    descriptionSummaryAt: timestamp('description_summary_at'),
+    descriptionSummaryTriedHash: text('description_summary_tried_hash'),
+    descriptionSummaryTriedAt: timestamp('description_summary_tried_at'),
     // Order within a status column.
     position: doublePrecision('position').notNull(),
     // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.
@@ -524,6 +532,32 @@ export const taskLink = pgTable(
   })
 )
 
+/** A task's checklist (Stage 12B): short items in order, each open or done. Never synced to GitHub. */
+export const taskChecklistItem = pgTable(
+  'task_checklist_item',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    position: doublePrecision('position').notNull(),
+    text: text('text').notNull(),
+    done: boolean('done').notNull().default(false),
+    doneByUserId: text('done_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    doneAt: timestamp('done_at'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskPositionIdx: index('task_checklist_item_task_idx').on(table.taskId, table.position),
+  })
+)
+
 /**
  * The old key of a task that moved between a project and a personal space (`projectId` + `number` or
  * `ownerUserId` + `number`), so links to it keep working for whoever can still open the task.
@@ -600,7 +634,7 @@ export const taskViewBuiltin = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    // 'my' | 'all' | 'waiting'
+    // 'my' | 'all' | 'waiting' | 'focus'
     builtin: text('builtin').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
     config: jsonb('config').$type<Record<string, unknown>>().notNull(),
@@ -612,7 +646,61 @@ export const taskViewBuiltin = pgTable(
     oneEach: unique('task_view_builtin_one_idx')
       .on(table.organizationId, table.builtin, table.userId)
       .nullsNotDistinct(),
-    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting')`),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting','focus')`),
+  })
+)
+
+/**
+ * Stage 12E: the tasks a person picked for one calendar day (Plan my day, Today). Nothing carries over: the next day
+ * simply has no rows. Old days are pruned by the person's next write. A day is planned per workspace: personal tasks
+ * belong to none, so the row says which workspace's plan it is part of.
+ */
+export const taskDayPick = pgTable(
+  'task_day_pick',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    day: date('day', { mode: 'string' }).notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.organizationId, table.day, table.taskId] }),
+    taskIdx: index('task_day_pick_task_idx').on(table.taskId),
+    orgIdx: index('task_day_pick_org_idx').on(table.organizationId),
+  })
+)
+
+/**
+ * Stage 12E: "Not now" on a suggestion. The suggestion stays hidden while its reason key is still this one; when the
+ * reason changes it comes back. One row per person and task.
+ */
+export const taskSuggestionDismissal = pgTable(
+  'task_suggestion_dismissal',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    reasonKey: text('reason_key').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.taskId] }),
+    taskIdx: index('task_suggestion_dismissal_task_idx').on(table.taskId),
   })
 )
 
@@ -621,6 +709,7 @@ export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
+export type TaskChecklistItemRow = typeof taskChecklistItem.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskAreaRow = typeof taskArea.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect

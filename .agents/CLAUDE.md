@@ -230,7 +230,10 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
   current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
   task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
-  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. The agent prompt (panel
+  Copy / Edit, `GET …/agent-prompt` and the handoff payload) comes only from `buildAgentPrompt` (`lib/agent-prompt.ts`);
+  add task context to it in `loadAgentPromptContext` (`server/services/agent-handoff/prompt-context.ts`) and Start
+  rules in `agentHandoffBlocker`. Inbox tools
   (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
   also behind the messages route) and mark messages with `metadata.sentVia`.
   MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,
@@ -294,6 +297,12 @@ project is a filter (`lib/task-view-config.ts`).
   with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
   panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
   time with a deadline).
+- Two menu entries open it (Stage 12E, `lib/task-entry.ts`): the project group's **Tasks** (`/tasks?project=<id>`, no
+  `view`: project setup, `TaskProjectNav`, board by default, layout remembered in `user.settings.tasks`) and **My
+  tasks** under You (`/tasks`, default view **My focus**, `TaskFocusView`). The menu item's URL and preference key is
+  `/tasks?project=active`; links go through `navHref` (`lib/sidebar-nav.ts`). Picks for a day (`task_day_pick`) and
+  Suggested for you (`server/services/tasks/suggestions.ts`, computed on read, Not now in
+  `task_suggestion_dismissal`) only ever show tasks the person can open now.
 - New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
   (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
   sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.
@@ -301,10 +310,18 @@ project is a filter (`lib/task-view-config.ts`).
   `area_id`, else its epic's, else that epic's parent's (`effectiveTaskAreaId` in SQL, `areasOfTasks` for DTOs). Epics
   nest one level (`assertParent` in `epics.ts`). Anything that moves a task to another project or Personal clears its
   `area_id`, like `epic_id`. The Map layout reads `…/map` and `…/epics/[epicRef]/map` (`server/services/tasks/map.ts`).
+- AI summaries (12K, `server/services/tasks/summary.ts`, job `tasks:summaries`): long descriptions (`lib/task-summary.ts`)
+  get one or two sentences from the workspace key, stored with the description's SHA-256 and shown only while it
+  matches. Never log descriptions or summaries; never bump `updated_at` when writing one.
 - Description images (`task_image`, `server/services/tasks/images.ts`, `lib/task-images.ts`): pasted, dropped or picked
   on the task page, checked like feedback attachments (images only, 10 MB), linked as
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
   now.
+
+- Checklists (Stage 12B, `task_checklist_item`): write items only through `server/services/tasks/checklist.ts`
+  (`insertChecklistItems` inside a transaction that holds the task's space lock, e.g. creating a task from the library);
+  it keeps the 100-item cap and the `checklist_changed` activity. Never synced to GitHub; `- [ ]` lines in descriptions
+  stay description text.
 
 ### Task dependencies and Waiting (Stage 12A)
 
@@ -316,6 +333,14 @@ Ready / Blocked is computed (`lib/task-dependencies.ts`), never stored.
   many tasks with `dependencyInfoOfTasks(rows, viewerUserId)` (links to projects the viewer cannot open are hidden).
 - `waiting_reason` / `waiting_until` / `waiting_since` mean something only while `status = 'waiting'`: a writer that
   moves a task out of Waiting clears them (`waitingUpdate` in `tasks.ts`); readers never show them otherwise.
+
+### Sort in rounds (Stage 12D)
+
+New tasks of a project (open, last 14 days, no priority or nobody assigned, and nobody changed status, priority or
+assignees since creation, nor placed it in a sort that changed nothing: `sort_reviewed` activity) are sorted in `TaskSortRounds` (board banner, header Sort button; 12H opens it from a
+meeting through its props/events). Round logic and the changes list live only in `lib/task-sort-rounds.ts` (the view,
+`POST /api/tasks/sort-suggestions` rules and the MCP `sort_tasks` share it); Apply always goes through
+`POST /api/tasks/bulk`, plus `POST …/sort/reviewed` for placed tasks it does not change (`sortReviewedIds`). Suggest uses the workspace AI key (`callOrgLlm`), never logs descriptions, rules otherwise.
 
 ### Notification channels and emails
 
