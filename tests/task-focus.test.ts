@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   doneWeekStart,
   focusGroups,
+  focusSuggestions,
   focusSummary,
   orderReady,
   planDayPreselect,
@@ -51,6 +52,33 @@ describe('focusGroups', () => {
 
   it('always shows Now and leaves other empty groups out', () => {
     expect(focusGroups([]).map((g) => g.id)).toEqual(['now'])
+    expect(focusGroups([])[0]!.empty).toBe('Nothing in progress.')
+    expect(focusGroups([t()]).find((g) => g.id === 'now')!.empty).toBe('Nothing in progress. Pick one from Ready.')
+  })
+
+  it('Now says the started tasks are on Today instead of "nothing in progress"', () => {
+    const started = [t({ status: 'in_progress', readiness: null }), t({ status: 'review', readiness: null })]
+    const other = t({ status: 'in_progress', readiness: null })
+    const allPicked = focusGroups(started, { picks: started }).find((g) => g.id === 'now')!
+    expect(allPicked.tasks).toEqual([])
+    expect(allPicked.empty).toBe('The 2 tasks in progress are on Today.')
+    expect(allPicked.hint).toBe('In progress · 2 more on Today')
+    const some = focusGroups([...started, other], { picks: [started[0]!] }).find((g) => g.id === 'now')!
+    expect(some.tasks.map((x) => x.id)).toEqual([started[1]!.id, other.id])
+    expect(some.hint).toBe('In progress · 1 more on Today')
+    // The summary still counts every started task.
+    expect(focusSummary([...started, other], TODAY).inProgress).toBe(3)
+  })
+})
+
+describe('focusSuggestions', () => {
+  it('leaves out tasks a group already shows', () => {
+    const waiting = t({ status: 'waiting', readiness: null })
+    const ready = t()
+    const grab = t()
+    const groups = focusGroups([waiting, ready])
+    const out = focusSuggestions([{ task: waiting }, { task: ready }, { task: grab }], groups)
+    expect(out.map((s) => s.task.id)).toEqual([grab.id])
   })
 })
 

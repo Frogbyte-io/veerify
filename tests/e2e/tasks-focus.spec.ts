@@ -18,7 +18,7 @@ const RUN = Date.now()
 
 let owner: TasksTestUser
 let projectId = ''
-const keys = { due: '', grab: '', started: '' }
+const keys = { due: '', grab: '', grab2: '', started: '' }
 
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -65,6 +65,7 @@ async function login(page: Page) {
       })
     ).key
     keys.grab = (await createTask(page.request, { title: 'Order enclosures', status: 'todo' })).key
+    keys.grab2 = (await createTask(page.request, { title: 'Label the cable drawer', status: 'todo' })).key
   }
   const active = await page.request.post('/api/projects/active', { data: { projectId } })
   expect(active.ok(), await active.text()).toBeTruthy()
@@ -87,16 +88,19 @@ test('My tasks opens on My focus: capture, suggestions, Take it, Not now, Plan m
   await expect(page.getByText(/Added ME-\d+ to Personal · due/)).toBeVisible()
   await expect(page.getByTestId('task-focus-groups').getByText('Order spare cables')).toBeVisible()
 
-  // Suggested for you: due soon and not started (Today / Not now), ready with nobody on it (Take it).
+  // Suggested for you: ready with nobody on it (Take it / Not now). Each task shows once: the due task of mine is
+  // already in Ready, so it is not suggested again.
   const suggestions = page.getByTestId('task-suggestions')
-  await expect(suggestions.getByTestId(`task-suggestion-${keys.due}`)).toContainText('not started')
+  await expect(suggestions.getByTestId(`task-suggestion-${keys.grab2}`)).toContainText('Nobody on it')
+  await expect(page.getByTestId(`task-row-${keys.due}`)).toBeVisible()
+  await expect(suggestions.getByTestId(`task-suggestion-${keys.due}`)).toHaveCount(0)
   const grab = suggestions.getByTestId(`task-suggestion-${keys.grab}`)
   await expect(grab).toContainText('Nobody on it')
   await grab.getByTestId('task-suggestion-take').click()
   await expect(page.getByText(`${keys.grab} is yours and on Today`)).toBeVisible()
   await expect(page.getByTestId('task-focus-hint-today')).toContainText('0 of 1 done')
-  await suggestions.getByTestId(`task-suggestion-${keys.due}`).getByTestId('task-suggestion-not-now').click()
-  await expect(page.getByTestId(`task-suggestion-${keys.due}`)).toHaveCount(0)
+  await suggestions.getByTestId(`task-suggestion-${keys.grab2}`).getByTestId('task-suggestion-not-now').click()
+  await expect(page.getByTestId(`task-suggestion-${keys.grab2}`)).toHaveCount(0)
 
   // Plan my day: today's picks are ticked; add the started task and set the day.
   await page.getByTestId('task-plan-day-open').click()
@@ -107,6 +111,9 @@ test('My tasks opens on My focus: capture, suggestions, Take it, Not now, Plan m
   await dialog.getByTestId('task-plan-day-set').click()
   await expect(dialog).toBeHidden()
   await expect(page.getByTestId('task-focus-hint-today')).toContainText('0 of 2 done')
+  // The started task moved to Today: Now says so instead of "nothing in progress"; the summary still counts it.
+  await expect(page.getByTestId('task-focus-empty-now')).toHaveText('The task in progress is on Today.')
+  await expect(page.getByTestId('task-focus-summary')).toContainText('1 in progress')
   const day = await page.request.get(`/api/tasks/day?day=${localDate()}`)
   expect(((await day.json()).data.tasks as { key: string }[]).map((t) => t.key)).toEqual([keys.grab, keys.started])
 })

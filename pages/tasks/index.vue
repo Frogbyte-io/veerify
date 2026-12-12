@@ -1,5 +1,6 @@
 <template>
-  <PageContainer width="full" data-testid="tasks-page">
+  <PageContainer width="full" class="max-sm:pb-16" data-testid="tasks-page">
+    <!-- max-sm:pb-16: room under the last row for the phone's floating New task button, so nothing sits under it. -->
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
@@ -744,7 +745,13 @@ import {
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
-import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
+import {
+  defaultViewState,
+  isProjectIdFilter,
+  PROJECT_FILTER_NONE,
+  STATUS_FILTERS,
+  unsavedViewKeys,
+} from '~/lib/task-view-config'
 import { ACTIVE_PROJECT_PARAM } from '~/lib/sidebar-nav'
 import { isViewLayout, projectPresetOf, projectPresetQuery } from '~/lib/task-entry'
 import {
@@ -921,11 +928,14 @@ export default {
      */
     projectPreset() {
       if (this.taskEntry !== 'project') return null
-      return projectPresetOf(this.state, this.changedKeys)
+      return projectPresetOf(this.state, unsavedViewKeys(this.changedKeys))
     },
-    /** Changes that are not saved in a view: the project entry's presets are not. */
+    /**
+     * Changes that are not saved in a view: the project entry's presets are not, and neither are display choices
+     * (layout, timeline scale and lanes), which are not filters.
+     */
     unsavedKeys() {
-      return this.projectPreset ? [] : this.changedKeys
+      return this.projectPreset ? [] : unsavedViewKeys(this.changedKeys)
     },
     /** My focus shows as its own sections (Stage 12E), in the list layout. */
     showFocus() {
@@ -983,7 +993,8 @@ export default {
     /** A project shortcut is open: All tasks with only a project filter on top. */
     projectShortcut() {
       if (this.activeViewKey !== 'all') return ''
-      return this.changedKeys.length === 1 && this.changedKeys[0] === 'project' ? this.state.project : ''
+      const keys = this.unsavedKeys
+      return keys.length === 1 && keys[0] === 'project' ? this.state.project : ''
     },
     headerTitle() {
       if (this.taskEntry === 'project') {

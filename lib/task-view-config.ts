@@ -108,6 +108,19 @@ const FIELDS: Field[] = [
 
 export const VIEW_KEYS = FIELDS.map((field) => field.key)
 
+/**
+ * How a view is shown rather than what it shows: the layout and the timeline's scale and lanes. Changing them is not
+ * an unsaved change ("Filters changed / Save as view"); a view saved later still keeps them.
+ */
+export const DISPLAY_VIEW_KEYS: readonly string[] = FIELDS.filter(
+  (field) => field.kind === 'layout' || field.kind === 'timeline'
+).map((field) => field.key)
+
+/** The changed keys that count as an unsaved change of the view (display keys left out). */
+export function unsavedViewKeys(changedKeys: readonly string[]): string[] {
+  return changedKeys.filter((key) => !DISPLAY_VIEW_KEYS.includes(key))
+}
+
 /** The built-in views every workspace has; their config can be adjusted per person and per workspace. */
 export const BUILTIN_VIEW_KEYS = ['focus', 'my', 'all', 'waiting'] as const
 export type BuiltinViewKey = (typeof BUILTIN_VIEW_KEYS)[number]

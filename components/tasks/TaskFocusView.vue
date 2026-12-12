@@ -65,7 +65,7 @@
             class="px-4 py-2 text-sm text-muted-foreground"
             :data-testid="`task-focus-empty-${group.id}`"
           >
-            Nothing in progress. Pick one from Ready.
+            {{ group.empty }}
           </p>
           <TaskGroupedList
             v-else
@@ -76,20 +76,20 @@
         </template>
       </template>
 
-      <template v-if="suggestionsLoading && !suggestions.length">
+      <template v-if="suggestionsLoading && !shownSuggestions.length">
         <div class="space-y-2 px-4 py-3" data-testid="task-suggestions-loading">
           <Skeleton v-for="n in 2" :key="n" class="h-10 w-full" />
         </div>
       </template>
-      <template v-else-if="suggestions.length">
+      <template v-else-if="shownSuggestions.length">
         <TaskFocusGroupHeader
-          :group="{ id: 'suggested', label: 'Suggested for you', hint: 'Each one says why', tasks: suggestions }"
+          :group="{ id: 'suggested', label: 'Suggested for you', hint: 'Each one says why', tasks: shownSuggestions }"
           :collapsed="Boolean(collapsed.suggested)"
           @toggle="toggleGroup('suggested')"
         />
         <TaskSuggestionList
           v-if="!collapsed.suggested"
-          :suggestions="suggestions"
+          :suggestions="shownSuggestions"
           :projects="projects"
           :busy="busySuggestion"
           :current-key="currentKey"
@@ -129,7 +129,14 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { parseCapture } from '~/lib/task-capture'
-import { doneWeekStart, focusGroups, focusSummary, planDayPreselect, planDaySections } from '~/lib/task-focus'
+import {
+  doneWeekStart,
+  focusGroups,
+  focusSuggestions,
+  focusSummary,
+  planDayPreselect,
+  planDaySections,
+} from '~/lib/task-focus'
 import { shortDate } from '~/lib/task-suggestions'
 import { todayInZone } from '~/lib/task-timeline'
 import { PERSONAL_SPACE } from '~/lib/tasks'
@@ -137,7 +144,8 @@ import { PERSONAL_SPACE } from '~/lib/tasks'
 /** Groups shown above Suggested for you; the rest (Backlog, Done this week) below it. */
 const BEFORE_SUGGESTED = ['today', 'now', 'ready', 'waiting', 'blocked']
 const EXTRAS_DEBOUNCE_MS = 400
-const SUGGESTIONS_REFRESH_MS = 60_000
+/** Suggestions are computed from many tasks: read again at most this often after list changes (with a trailing read). */
+const SUGGESTIONS_THROTTLE_MS = 10_000
 
 /**
  * My focus, the default view of My tasks (Stage 12E). `tasks` are the page's open tasks (mine, with the view's
@@ -172,6 +180,8 @@ export default {
       extrasError: '',
       extrasRequest: 0,
       extrasTimer: null,
+      suggestionsTimer: null,
+      suggestionsRequest: 0,
       suggestionsAt: 0,
       busySuggestion: '',
       collapsed: {},
@@ -189,6 +199,10 @@ export default {
     },
     groupsAfter() {
       return this.groups.filter((group) => !BEFORE_SUGGESTED.includes(group.id))
+    },
+    /** Suggested for you without tasks one of the groups already shows. */
+    shownSuggestions() {
+      return focusSuggestions(this.suggestions, this.groups)
     },
     summary() {
       // Picks still count where they belong (a picked task in progress is in progress).
@@ -220,7 +234,7 @@ export default {
     displayOrder() {
       return [
         ...this.groupsBefore.filter((g) => !this.collapsed[g.id]).flatMap((g) => g.tasks),
-        ...(this.collapsed.suggested ? [] : this.suggestions.map((item) => item.task)),
+        ...(this.collapsed.suggested ? [] : this.shownSuggestions.map((item) => item.task)),
         ...this.groupsAfter.filter((g) => !this.collapsed[g.id]).flatMap((g) => g.tasks),
       ]
     },
@@ -259,6 +273,7 @@ export default {
   },
   beforeUnmount() {
     clearTimeout(this.extrasTimer)
+    clearTimeout(this.suggestionsTimer)
     this.extrasRequest++
   },
   methods: {
@@ -267,18 +282,29 @@ export default {
     },
 
     /**
-     * Today's picks, Done this week and the suggestions; failures keep what is shown and say so. Suggestions are
-     * computed on the server from many tasks: after a list change they are read again at most once a minute, unless
-     * asked (`suggestions: true`, after the person's own actions).
+     * Today's picks, Done this week and the suggestions; failures keep what is shown and say so. Every list change
+     * (the person's own writes and realtime changes by others) reads them again. Suggestions are computed on the
+     * server from many tasks, so they are read at most every 10 s: a change inside that window schedules one read at
+     * its end instead of being dropped. `suggestions: true` reads them now (after the person's own suggestion actions).
      */
     async loadExtras(options = {}) {
       clearTimeout(this.extrasTimer)
       const request = ++this.extrasRequest
       this.today = todayInZone()
       const today = this.today
-      const withSuggestions =
-        options.suggestions !== false &&
-        (options.suggestions === true || Date.now() - this.suggestionsAt >= SUGGESTIONS_REFRESH_MS)
+      const wait = SUGGESTIONS_THROTTLE_MS - (Date.now() - this.suggestionsAt)
+      const withSuggestions = options.suggestions !== false && (options.suggestions === true || wait <= 0)
+      // A read here replaces the scheduled one (and any older one still in flight).
+      const suggestionsRequest = withSuggestions ? ++this.suggestionsRequest : 0
+      if (withSuggestions) {
+        clearTimeout(this.suggestionsTimer)
+        this.suggestionsTimer = null
+      } else if (options.suggestions !== false && !this.suggestionsTimer) {
+        this.suggestionsTimer = setTimeout(() => {
+          this.suggestionsTimer = null
+          this.loadSuggestions()
+        }, wait)
+      }
       // Midnight here, six days ago, as an instant (Done this week in the person's own days).
       const weekStart = new Date(`${doneWeekStart(today)}T00:00:00`).toISOString()
       const doneQuery = {
@@ -298,7 +324,7 @@ export default {
       const [picks, done, suggested] = results
       if (picks.status === 'fulfilled') this.picks = picks.value?.data?.tasks || []
       if (done.status === 'fulfilled') this.doneThisWeek = done.value?.data?.tasks || []
-      if (withSuggestions && suggested.status === 'fulfilled') {
+      if (withSuggestions && suggested.status === 'fulfilled' && suggestionsRequest === this.suggestionsRequest) {
         this.suggestions = suggested.value?.data?.suggestions || []
         this.suggestionsAt = Date.now()
       }
@@ -306,6 +332,20 @@ export default {
       this.suggestionsLoading = false
       const failed = results.find((result) => result.status === 'rejected')
       this.extrasError = failed ? apiErrorMessage(failed.reason, 'Could not load your day') : ''
+    },
+
+    /** Suggestions alone (the throttle's trailing read). */
+    async loadSuggestions() {
+      const today = todayInZone()
+      const request = ++this.suggestionsRequest
+      try {
+        const response = await $fetch('/api/tasks/suggestions', { query: { today } })
+        if (request !== this.suggestionsRequest) return
+        this.suggestions = response?.data?.suggestions || []
+        this.suggestionsAt = Date.now()
+      } catch {
+        // Kept as shown; the next list change reads them again.
+      }
     },
 
     async capture() {

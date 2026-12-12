@@ -199,7 +199,7 @@ function pathMatches(path: string, url: string) {
  */
 export function activeTabUrl(
   path: string,
-  tabs: readonly MobileTab[],
+  tabs: readonly Pick<MobileTab, 'url'>[],
   navUrls: readonly string[] = [],
   query: Record<string, unknown> = {}
 ): string | null {

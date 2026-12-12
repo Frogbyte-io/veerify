@@ -9,7 +9,7 @@ import {
 } from '~/lib/active-project'
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, navHref, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
-import { mobileShell, navVisibilityContext } from '~/lib/mobile-shell'
+import { activeTabUrl, mobileShell, navPaths, navVisibilityContext } from '~/lib/mobile-shell'
 import { toast } from 'vue-sonner'
 import { LOCKED_NAV_KEYS, applyNavPreferences, groupNavKey, toggleHiddenKey } from '~/lib/nav-preferences'
 import { ensureNavPreferences, saveNavPreferences, useNavPreferences } from '~/lib/nav-preferences-client'
@@ -177,6 +177,18 @@ const visibleGroups = computed(() =>
   editing.value ? allowedGroups.value : applyNavPreferences(allowedGroups.value, navPrefs.value)
 )
 
+// The entry for the current page: the longest matching path; the two Tasks entries share /tasks and are told apart
+// by the query (Stage 12E, `tasksEntryNavUrl`).
+const route = useRoute()
+const currentNavUrl = computed(() =>
+  activeTabUrl(
+    route.path,
+    visibleGroups.value.flatMap((group) => group.items),
+    navPaths(visibleGroups.value),
+    route.query
+  )
+)
+
 function isHidden(key: string) {
   return Boolean(navPrefs.value?.hidden?.includes(key))
 }
@@ -280,6 +292,7 @@ function productUrl(base: string, product: ProductSummary) {
                     :tooltip="item.title"
                     class="group-data-[collapsible=icon]:mx-auto"
                     :class="editing ? ['pr-9', isHidden(item.url) ? 'opacity-50' : ''] : ''"
+                    :is-active="!editing && item.url === currentNavUrl"
                   >
                     <NuxtLink :to="navHref(item.url, visibilityContext.activeProjectId)" prefetch-on="interaction">
                       <Icon :name="item.icon" class="size-4 shrink-0" />

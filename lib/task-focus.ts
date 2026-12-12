@@ -17,7 +17,14 @@ export type FocusTask = {
 export const FOCUS_GROUP_IDS = ['today', 'now', 'ready', 'waiting', 'blocked', 'backlog', 'done'] as const
 export type FocusGroupId = (typeof FOCUS_GROUP_IDS)[number]
 
-export type FocusGroup<T> = { id: FocusGroupId; label: string; hint: string; tasks: T[] }
+export type FocusGroup<T> = {
+  id: FocusGroupId
+  label: string
+  hint: string
+  tasks: T[]
+  /** What an empty group says (only Now shows while empty). */
+  empty?: string
+}
 
 /** Days counted as "this week" for Done and due. */
 export const FOCUS_WEEK_DAYS = 7
@@ -72,6 +79,8 @@ export function focusGroups<T extends FocusTask>(
   }
   const done = (options.doneThisWeek ?? []).filter((task) => !picked.has(task.id))
   const progress = todayProgress(picks)
+  // A picked task shows only in Today, so Now says where the started ones went instead of "nothing in progress".
+  const startedToday = picks.filter((task) => focusGroupOf(task) === 'now').length
   const groups: FocusGroup<T>[] = [
     {
       id: 'today',
@@ -79,7 +88,13 @@ export function focusGroups<T extends FocusTask>(
       hint: `${progress.done} of ${progress.total} done · what's left moves back tomorrow`,
       tasks: [...picks],
     },
-    { id: 'now', label: 'Now', hint: 'In progress', tasks: by.now! },
+    {
+      id: 'now',
+      label: 'Now',
+      hint: startedToday ? `In progress · ${startedToday} more on Today` : 'In progress',
+      tasks: by.now!,
+      empty: nowEmptyText(startedToday, by.ready!.length),
+    },
     {
       id: 'ready',
       label: 'Ready to start',
@@ -94,9 +109,31 @@ export function focusGroups<T extends FocusTask>(
   return groups.filter((group) => group.tasks.length > 0 || group.id === 'now')
 }
 
+/** Now's empty text: the started tasks are on Today, or nothing is started (and where to pick one, if anywhere). */
+export function nowEmptyText(startedToday: number, ready: number): string {
+  if (startedToday === 1) return 'The task in progress is on Today.'
+  if (startedToday > 1) return `The ${startedToday} tasks in progress are on Today.`
+  return ready ? 'Nothing in progress. Pick one from Ready.' : 'Nothing in progress.'
+}
+
+/**
+ * Suggestions My focus shows: each task once, so a task already in one of its groups (Today, Now, Ready, Waiting,
+ * Blocked, Backlog, Done) is not suggested again below it.
+ */
+export function focusSuggestions<S extends { task: { id: string } }>(
+  suggestions: readonly S[],
+  groups: readonly FocusGroup<{ id: string }>[]
+): S[] {
+  const shown = new Set(groups.flatMap((group) => group.tasks.map((task) => task.id)))
+  return suggestions.filter((item) => !shown.has(item.task.id))
+}
+
 export type FocusSummary = { inProgress: number; ready: number; waiting: number; blocked: number; dueThisWeek: number }
 
-/** The summary line: counts over the open tasks (picks included), due this week = open and due within 7 days. */
+/**
+ * The summary line: counts over every open task of yours, picks included (a picked task in progress counts as in
+ * progress, though it shows under Today); due this week = open and due within 7 days.
+ */
 export function focusSummary(tasks: readonly FocusTask[], today: string): FocusSummary {
   const weekEnd = addDays(today, FOCUS_WEEK_DAYS - 1)
   const summary: FocusSummary = { inProgress: 0, ready: 0, waiting: 0, blocked: 0, dueThisWeek: 0 }

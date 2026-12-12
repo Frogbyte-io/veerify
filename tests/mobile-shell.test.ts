@@ -159,6 +159,15 @@ describe('Tasks entries (Stage 12E)', () => {
     expect(activeTabUrl('/dashboard', tabs, nav, { project: 'p1' })).toBeNull()
   })
 
+  it('lights the sidebar entry (every entry counts, query routes included)', () => {
+    const items = groups.flatMap((group) => group.items)
+    const nav = navPaths(groups)
+    expect(activeTabUrl('/tasks', items, nav, { view: 'my' })).toBe('/tasks')
+    expect(activeTabUrl('/tasks', items, nav, { project: 'p1' })).toBe('/tasks?project=active')
+    expect(activeTabUrl('/tasks', items, nav, { project: 'p1', layout: 'board' })).toBe('/tasks?project=active')
+    expect(activeTabUrl('/tasks/ACME-1', items, nav, {})).toBe('/tasks')
+  })
+
   it('highlights one entry in the More sheet', () => {
     const all = ['/tasks?project=active', '/tasks']
     expect(activeNavUrl(all, '/tasks', { project: 'p1', layout: 'list' })).toBe('/tasks?project=active')

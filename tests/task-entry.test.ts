@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { projectEntryState, projectPresetOf, projectPresetQuery, taskEntryOf } from '~/lib/task-entry'
-import { changedViewKeys } from '~/lib/task-view-config'
+import { changedViewKeys, defaultViewState, unsavedViewKeys } from '~/lib/task-view-config'
 
 describe('taskEntryOf', () => {
   it('is the project entry for one project without a view', () => {
@@ -41,5 +41,18 @@ describe('project entry state and presets', () => {
     expect(projectPresetQuery('p1', { kind: 'all' })).toEqual({ project: 'p1' })
     expect(projectPresetQuery('p1', { kind: 'mine' })).toEqual({ project: 'p1', assignee: 'mine' })
     expect(projectPresetQuery('p1', { kind: 'epic', epicId: 'e1' })).toEqual({ project: 'p1', epic: 'e1' })
+  })
+})
+
+describe('unsavedViewKeys', () => {
+  it('ignores display choices (layout, timeline scale and lanes), not filters, grouping or sort', () => {
+    const base = defaultViewState()
+    const state = { ...base, layout: 'board', scale: 'month', lanes: 'assignee' }
+    expect(changedViewKeys(state, base)).toEqual(['layout', 'scale', 'lanes'])
+    expect(unsavedViewKeys(changedViewKeys(state, base))).toEqual([])
+    expect(unsavedViewKeys(changedViewKeys({ ...state, status: 'done', group: 'status' }, base))).toEqual([
+      'group',
+      'status',
+    ])
   })
 })

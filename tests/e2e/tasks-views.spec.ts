@@ -154,7 +154,9 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${bugKey}`)).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-layout-board').click()
-  await page.getByTestId('tasks-save-view').click()
+  // A layout is not a filter: no "Filters changed" row, but the view's dialog still saves it.
+  await expect(page.getByTestId('tasks-changed')).toHaveCount(0)
+  await page.getByTestId('tasks-nav-new-view').click()
   await page.getByTestId('task-view-save-changes').click()
   await expect(page.getByTestId('task-view-dialog')).toBeHidden()
   await expect.poll(() => params(page)).toEqual({ view: sharedViewId })
@@ -184,7 +186,8 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
   // Interactive first: a click on the server-rendered layout switch before hydration does nothing.
   await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-layout-board').click({ timeout: PAGE_LOAD })
-  await page.getByTestId('tasks-save-view').click()
+  // A layout alone is not "Filters changed"; the views column's dialog saves it.
+  await page.getByTestId('tasks-nav-new-view').click()
   await page.getByTestId('task-view-save-default').click()
   await expect(page.getByTestId('task-view-dialog')).toBeHidden()
 
@@ -198,7 +201,7 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
     // A member cannot set the default, only their own.
     await memberPage.getByTestId('task-view-focus').click()
     await memberPage.getByTestId('tasks-layout-board').click()
-    await memberPage.getByTestId('tasks-save-view').click()
+    await memberPage.getByTestId('tasks-nav-new-view').click()
     await expect(memberPage.getByTestId('task-view-save-default')).toHaveCount(0)
     await memberPage.getByTestId('task-view-save-mine').click()
     await memberPage.goto('/tasks', { waitUntil: 'domcontentloaded' })
