@@ -15,6 +15,7 @@ import { user } from '~/server/database/schema/auth'
 import { taskMeeting, taskMeetingSettings, type TaskMeetingRow } from '~/server/database/schema/task-meetings'
 import { queueDiscordEvent } from '~/server/services/discord'
 import type { ProjectRow } from '~/server/utils/project-access'
+import { createLogger } from '~/server/utils/logger'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { isUniqueViolation } from '~/server/utils/support-errors'
 import type { TaskMeetingDecisionInput, TaskMeetingSettingsInput } from '~/server/utils/task-input'
@@ -45,6 +46,8 @@ import { listSortPeople, loadOwnerHints, type SortPersonDto } from './sort-round
 import { listProjectTaskDtos, type TaskDto } from './tasks'
 
 type Actor = { id: string; name: string }
+
+const log = createLogger('tasks')
 
 function fail(statusCode: number, code: string, message: string): never {
   const statusMessage = { 400: 'Bad Request', 404: 'Not Found', 409: 'Conflict' }[statusCode] ?? 'Error'
@@ -383,11 +386,84 @@ function firstFailure(results: BulkItemResult[]): never {
 
 export type DecisionFailure = { taskId: string; key: string; statusCode: number; message: string }
 
-async function appendDecision(meetingId: string, decision: MeetingDecision) {
-  await db
+/**
+ * How long an in-flight entry holds back the recap after End. Decisions write their tasks in milliseconds; an older
+ * entry was left behind by a crash and is ignored.
+ */
+export const MEETING_IN_FLIGHT_STALE_MS = 2 * 60_000
+
+/** Whether End (at `endedAt`) waits for this in-flight entry before posting the recap. */
+function heldBack(entry: { at: string }, endedAt: Date): boolean {
+  return Date.parse(entry.at) > endedAt.getTime() - MEETING_IN_FLIGHT_STALE_MS
+}
+
+/**
+ * Registers a decision or undo that is about to write tasks (#281), while the meeting is open: End, which runs under
+ * the same row, then holds the recap back until it is released. No lock or connection is held while the tasks are
+ * written (the bulk service uses its own transactions).
+ */
+async function claimSlot(
+  projectId: string,
+  meetingId: string,
+  now: Date
+): Promise<{ row: TaskMeetingRow; slot: string }> {
+  const entry = { id: randomUUID(), at: now.toISOString() }
+  const [row] = await db
     .update(taskMeeting)
-    .set({ decisions: sql`${taskMeeting.decisions} || ${JSON.stringify([decision])}::jsonb` })
-    .where(eq(taskMeeting.id, meetingId))
+    .set({ inFlight: sql`${taskMeeting.inFlight} || ${JSON.stringify([entry])}::jsonb` })
+    .where(and(eq(taskMeeting.id, meetingId), eq(taskMeeting.projectId, projectId), isNull(taskMeeting.endedAt)))
+    .returning()
+  if (!row) {
+    requireOpen(await loadMeeting(projectId, meetingId))
+    fail(409, ErrorCode.CONFLICT, 'This meeting has ended')
+  }
+  return { row, slot: entry.id }
+}
+
+/**
+ * Releases a slot, applying `change` to the decisions under the same row lock. When End came in while this was
+ * writing and this was the last entry it waited for, the recap goes out now, with this decision in it.
+ */
+async function releaseSlot(
+  proj: ProjectRow,
+  meetingId: string,
+  slot: string,
+  change?: (decisions: MeetingDecision[]) => MeetingDecision[]
+): Promise<TaskMeetingRow> {
+  const { row, postRecap } = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId)).for('update')
+    const own = locked.inFlight.find((entry) => entry.id === slot)
+    const inFlight = locked.inFlight.filter((entry) => entry.id !== slot)
+    const [updated] = await tx
+      .update(taskMeeting)
+      .set({ inFlight, ...(change ? { decisions: change(locked.decisions) } : {}) })
+      .where(eq(taskMeeting.id, meetingId))
+      .returning()
+    const endedAt = locked.endedAt
+    return {
+      row: updated,
+      postRecap: Boolean(endedAt && own && heldBack(own, endedAt) && !inFlight.some((e) => heldBack(e, endedAt))),
+    }
+  })
+  if (postRecap) queueMeetingRecap(proj, row, await viewOf(proj, row, { suggestOwners: false }))
+  return row
+}
+
+/** Releases a slot after a failure, without hiding the failure. */
+async function releaseAfterFailure(proj: ProjectRow, meetingId: string, slot: string) {
+  try {
+    await releaseSlot(proj, meetingId, slot)
+  } catch (error) {
+    log.error('Could not release a meeting decision slot', { meetingId, error: String(error) })
+  }
+}
+
+function queueMeetingRecap(proj: ProjectRow, row: TaskMeetingRow, view: MeetingView) {
+  queueDiscordEvent(proj.id, {
+    type: 'meeting_recap',
+    meeting: { id: row.id, projectId: proj.id, name: row.name },
+    recap: view.meeting.recap,
+  })
 }
 
 /**
@@ -402,9 +478,27 @@ export async function recordMeetingDecision(
   input: TaskMeetingDecisionInput,
   now: Date = new Date()
 ): Promise<{ decision: MeetingDecision; failed: DecisionFailure[]; view: MeetingView }> {
-  const row = await loadMeeting(proj.id, meetingId)
-  requireOpen(row)
+  const { row, slot } = await claimSlot(proj.id, meetingId, now)
+  let result: { decision: MeetingDecision; failed: DecisionFailure[]; people: SortPersonDto[] }
+  try {
+    result = await decide(proj, row, actor, input, now)
+  } catch (error) {
+    await releaseAfterFailure(proj, row.id, slot)
+    throw error
+  }
+  const { decision, failed, people } = result
+  const updated = await releaseSlot(proj, row.id, slot, (decisions) => [...decisions, decision])
+  return { decision, failed, view: await viewOf(proj, updated, { suggestOwners: false, people }) }
+}
 
+/** Writes the tasks of one decision (the meeting is held open by the caller's slot) and builds the decision. */
+async function decide(
+  proj: ProjectRow,
+  row: TaskMeetingRow,
+  actor: Actor,
+  input: TaskMeetingDecisionInput,
+  now: Date
+): Promise<{ decision: MeetingDecision; failed: DecisionFailure[]; people: SortPersonDto[] }> {
   const wanted: { taskId: string; patch: MeetingPatch; expectUpdatedAt?: string }[] =
     input.action === 'sort'
       ? (input.items ?? []).map((item) => ({ ...item, patch: item.patch as MeetingPatch }))
@@ -506,12 +600,7 @@ export async function recordMeetingDecision(
     text: decisionText(base, names),
     who: input.action === 'change' && items[0] ? takerOf(items[0].after) : null,
   }
-  await appendDecision(row.id, decision)
-  return {
-    decision,
-    failed,
-    view: await viewOf(proj, await loadMeeting(proj.id, meetingId), { suggestOwners: false, people }),
-  }
+  return { decision, failed, people }
 }
 
 /**
@@ -527,14 +616,41 @@ export async function undoMeetingDecision(
   options: { taskId?: string; now?: Date } = {}
 ): Promise<{ decision: MeetingDecision; failed: DecisionFailure[]; view: MeetingView }> {
   const now = options.now ?? new Date()
-  const row = await loadMeeting(proj.id, meetingId)
-  requireOpen(row)
+  const { row, slot } = await claimSlot(proj.id, meetingId, now)
+  let outcome: { reverted: Set<string>; failed: DecisionFailure[] }
+  try {
+    outcome = await revert(proj, row, decisionId, actor, options.taskId)
+  } catch (error) {
+    await releaseAfterFailure(proj, row.id, slot)
+    throw error
+  }
+  const { reverted, failed } = outcome
+  let undone: MeetingDecision | undefined
+  const updated = await releaseSlot(proj, row.id, slot, (decisions) =>
+    decisions.map((d) => {
+      if (d.id !== decisionId) return d
+      const items = d.items.map((item) => (reverted.has(item.taskId) ? { ...item, undone: true } : item))
+      undone = { ...d, items, undoneAt: items.every((item) => item.undone) ? now.toISOString() : null }
+      return undone
+    })
+  )
+  return { decision: undone!, failed, view: await viewOf(proj, updated, { suggestOwners: false }) }
+}
+
+/** Writes back the tasks of one decision (the meeting is held open by the caller's slot). */
+async function revert(
+  proj: ProjectRow,
+  row: TaskMeetingRow,
+  decisionId: string,
+  actor: Actor,
+  taskId: string | undefined
+): Promise<{ reverted: Set<string>; failed: DecisionFailure[] }> {
   const decision = row.decisions.find((d) => d.id === decisionId)
   if (!decision) fail(404, ErrorCode.NOT_FOUND, 'Decision not found')
   if (decision.undoneAt) fail(409, ErrorCode.CONFLICT, 'This decision was already undone')
 
   // `taskId`: only that task's part of the decision (one card of a board sort).
-  const pending = decision.items.filter((item) => !item.undone && (!options.taskId || item.taskId === options.taskId))
+  const pending = decision.items.filter((item) => !item.undone && (!taskId || item.taskId === taskId))
   if (!pending.length) fail(404, ErrorCode.NOT_FOUND, 'Nothing of this decision is left to undo')
   const reverted = new Set<string>()
   const failed: DecisionFailure[] = []
@@ -596,28 +712,15 @@ export async function undoMeetingDecision(
     if (!reverted.size) firstFailure(results)
   }
 
-  const updated = await db.transaction(async (tx) => {
-    const [locked] = await tx.select().from(taskMeeting).where(eq(taskMeeting.id, row.id)).for('update')
-    const decisions = locked.decisions.map((d) => {
-      if (d.id !== decisionId) return d
-      const items = d.items.map((item) => (reverted.has(item.taskId) ? { ...item, undone: true } : item))
-      return { ...d, items, undoneAt: items.every((item) => item.undone) ? now.toISOString() : null }
-    })
-    await tx.update(taskMeeting).set({ decisions }).where(eq(taskMeeting.id, row.id))
-    return decisions.find((d) => d.id === decisionId)!
-  })
-  return {
-    decision: updated,
-    failed,
-    view: await viewOf(proj, await loadMeeting(proj.id, meetingId), { suggestOwners: false }),
-  }
+  return { reverted, failed }
 }
 
 // ---------- end ----------
 
 /**
  * Ends the meeting (once: a second call returns it as it is) and, for the call that ended it, posts the recap to the
- * project's Discord webhooks that take `meeting_recap`.
+ * project's Discord webhooks that take `meeting_recap`. Decisions and undos still writing their tasks are not cut
+ * off: the recap then goes out when the last of them is recorded (`releaseSlot`).
  */
 export async function endMeeting(
   proj: ProjectRow,
@@ -625,18 +728,18 @@ export async function endMeeting(
   now: Date = new Date()
 ): Promise<{ view: MeetingView; ended: boolean }> {
   await loadMeeting(proj.id, meetingId)
-  const [ended] = await db
-    .update(taskMeeting)
-    .set({ endedAt: now })
-    .where(and(eq(taskMeeting.id, meetingId), eq(taskMeeting.projectId, proj.id), isNull(taskMeeting.endedAt)))
-    .returning()
+  const { ended, postRecap } = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(taskMeeting)
+      .where(and(eq(taskMeeting.id, meetingId), eq(taskMeeting.projectId, proj.id)))
+      .for('update')
+    if (!locked || locked.endedAt) return { ended: undefined, postRecap: false }
+    const [row] = await tx.update(taskMeeting).set({ endedAt: now }).where(eq(taskMeeting.id, meetingId)).returning()
+    // A decision or undo still writing its tasks (#281): the last of them posts the recap, with its change in it.
+    return { ended: row, postRecap: !locked.inFlight.some((entry) => heldBack(entry, now)) }
+  })
   const view = await viewOf(proj, ended ?? (await loadMeeting(proj.id, meetingId)))
-  if (ended) {
-    queueDiscordEvent(proj.id, {
-      type: 'meeting_recap',
-      meeting: { id: ended.id, projectId: proj.id, name: ended.name },
-      recap: view.meeting.recap,
-    })
-  }
+  if (ended && postRecap) queueMeetingRecap(proj, ended, view)
   return { view, ended: Boolean(ended) }
 }

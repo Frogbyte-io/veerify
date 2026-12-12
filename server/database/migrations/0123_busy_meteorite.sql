@@ -1,0 +1,1 @@
+ALTER TABLE "task_meeting" ADD COLUMN "in_flight" jsonb DEFAULT '[]'::jsonb NOT NULL;

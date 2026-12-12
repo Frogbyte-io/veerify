@@ -34,6 +34,8 @@
  *                 additionalProperties: false
  *                 properties:
  *                   billingCcEmails: { type: array, maxItems: 10, items: { type: string, format: email }, description: "Lower-cased and de-duplicated on save" }
+ *                   tasksSortEnabled: { type: boolean, description: "Tasks: show Sort in rounds (default true). Off hides it in the app; the API keeps working" }
+ *                   tasksMeetingEnabled: { type: boolean, description: "Tasks: show the weekly meeting (default true). Off hides it in the app; the API keeps working" }
  *     responses:
  *       200: { description: "Updated organization details" }
  *       400: { description: "Validation failed or invalid upload" }
@@ -72,6 +74,9 @@ const updateOrganizationSchema = z
     settings: z
       .object({
         billingCcEmails: z.array(z.string().trim().email()).max(10).optional(),
+        // Tasks planning tools (Stage 12H): absent counts as on.
+        tasksSortEnabled: z.boolean().optional(),
+        tasksMeetingEnabled: z.boolean().optional(),
       })
       .strict()
       .optional(),
