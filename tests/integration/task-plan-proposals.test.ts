@@ -2,6 +2,8 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { user } from '../../server/database/schema/auth'
+import { notification } from '../../server/database/schema/notifications'
 import {
   epic as epicTable,
   task as taskTable,
@@ -22,6 +24,7 @@ import {
 } from '../../server/services/tasks/plan-proposals'
 import { createTask, getTask, softDeleteTask } from '../../server/services/tasks/tasks'
 import { PLAN_OPEN_PROPOSALS_MAX } from '../../lib/task-plan'
+import { planPanelLink } from '../../server/services/tasks/plan-notify'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_plan')
@@ -361,5 +364,38 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
       await caught(propose([{ kind: 'add_dependency', task: b.key, needs: a.key, reason: 'x' }], f.outsiderId))
     )
     expect(refusal?.code).toBe('NO_VALID_CHANGES')
+  })
+
+  it('notifies the project admins (not the proposer) of a proposal, honouring taskPlanSuggestions (#289)', async () => {
+    const plans = () =>
+      db
+        .select()
+        .from(notification)
+        .where(and(eq(notification.type, 'task_plan_proposed'), eq(notification.projectId, f.proj.id)))
+    await db.delete(notification).where(eq(notification.projectId, f.proj.id))
+    const a = await createTask(f.proj, f.ownerId, { title: 'A' })
+    await propose([{ kind: 'risk', task: a.key, reason: 'Nobody owns it', text: 'No owner' }])
+    const sent = await plans()
+    // The owner administers the project; the member proposed it (and is not an admin).
+    expect(sent.map((row) => row.userId)).toEqual([f.ownerId])
+    expect(sent[0]).toMatchObject({ actorUserId: f.memberId, link: planPanelLink(f.proj.id) })
+    expect(sent[0]!.body).toMatch(/proposed 1 change/)
+
+    // An admin proposing does not notify themselves.
+    await db.delete(notification).where(eq(notification.projectId, f.proj.id))
+    await propose([{ kind: 'risk', task: a.key, reason: 'Late', text: 'Late parts' }], f.ownerId)
+    expect(await plans()).toHaveLength(0)
+
+    // The switch off: nothing.
+    await db
+      .update(user)
+      .set({ settings: { notificationPreferences: { taskPlanSuggestions: false } } })
+      .where(eq(user.id, f.ownerId))
+    try {
+      await propose([{ kind: 'risk', task: a.key, reason: 'Again', text: 'Again' }])
+      expect(await plans()).toHaveLength(0)
+    } finally {
+      await db.update(user).set({ settings: null }).where(eq(user.id, f.ownerId))
+    }
   })
 })

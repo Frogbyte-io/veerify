@@ -7198,7 +7198,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7271,6 +7271,10 @@ export const openapiPaths = {
                 "githubSync": {
                   "type": "boolean",
                   "description": "GitHub issues imported as your tasks, and sync conflicts on your tasks"
+                },
+                "taskPlanSuggestions": {
+                  "type": "boolean",
+                  "description": "Plan changes an agent or a teammate proposed in a project you administer"
                 },
                 "taskReminderHour": {
                   "type": "integer",

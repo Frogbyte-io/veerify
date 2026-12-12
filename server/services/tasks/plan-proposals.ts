@@ -36,7 +36,8 @@ import {
 import { formatEpicKey, formatTaskKey, parseEpicRef, parseTaskRef } from '~/lib/tasks'
 import { createLogger } from '~/server/utils/logger'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { publishPlanChanged, publishTasksChanged } from '~/server/utils/task-realtime'
+import { announcePlanProposal } from './plan-notify'
 import { applyDependencyChanges } from '~/server/utils/task-dependency-route'
 import { applyTaskDependencyChanges, type DependencyChange } from './dependencies'
 import { updateEpic } from './epics'
@@ -452,6 +453,13 @@ export async function createPlanProposal(params: {
       createdByUserId: params.createdByUserId,
     })
   })
+  // After commit: open panels read again, and the project's admins hear about it (#289).
+  await announcePlanProposal({
+    projectId: params.projectId,
+    source: params.source,
+    actorUserId: params.createdByUserId,
+    changes: params.changes.length,
+  })
   return id
 }
 
@@ -697,6 +705,7 @@ export async function applyPlanProposal(
   })
 
   if (projectChanged) await publishTasksChanged(projectSpace(projectId))
+  await publishPlanChanged(projectId)
   const proposal = await getPlanProposal(projectId, proposalId)
   return { results: ids.map((id) => results.get(id)!), proposal: proposal ?? before }
 }
@@ -723,6 +732,7 @@ export async function dismissPlanProposal(
       .set({ changes, status: settledStatus(changes), updatedAt: new Date() })
       .where(eq(taskPlanProposal.id, row.id))
   })
+  await publishPlanChanged(projectId)
   return (await getPlanProposal(projectId, proposalId))!
 }
 
