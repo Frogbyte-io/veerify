@@ -69,6 +69,10 @@
                   Epics
                 </NuxtLink>
               </DropdownMenuItem>
+              <DropdownMenuItem v-if="planAvailable" data-testid="tasks-project-plan" @select="openPlan">
+                <Icon name="lucide:sparkles" class="mr-2 h-4 w-4" />
+                Plan with AI
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <div class="ml-auto flex shrink-0 items-center gap-1">
@@ -354,17 +358,40 @@
         </p>
 
         <!-- Stage 12G: the Map reads the whole project itself (the list's other filters, loading and errors do not apply). -->
-        <TaskMap
-          v-if="state.layout === 'map'"
-          :project-id="singleProjectId"
-          :projects="realProjects"
-          :epic-ref="mapEpicRef"
-          :refresh-token="mapRefresh"
-          :can-manage="Boolean(settingsLink)"
-          @update:epic-ref="setMapEpic"
-          @select-project="setFilter('project', $event)"
-          @open="openTaskFromMap"
-        />
+        <div v-if="state.layout === 'map'" class="flex min-w-0 items-start gap-3">
+          <TaskMap
+            class="min-w-0 flex-1"
+            :project-id="singleProjectId"
+            :projects="realProjects"
+            :epic-ref="mapEpicRef"
+            :refresh-token="mapRefresh"
+            :can-manage="Boolean(settingsLink)"
+            :proposed-edges="planOpen ? planEdges : []"
+            :plan-enabled="planAvailable"
+            :plan-open="planOpen"
+            @update:epic-ref="setMapEpic"
+            @select-project="setFilter('project', $event)"
+            @open="openTaskFromMap"
+            @plan="planOpen ? closePlan() : openPlan()"
+          />
+          <!-- Stage 12I: Plan suggestions docked next to the map from 1024px (a sheet below). -->
+          <aside
+            v-if="planOpen && paneMedia"
+            class="sticky top-0 h-[calc(100dvh-7rem)] w-[min(400px,40%)] shrink-0 overflow-hidden rounded-lg border bg-card"
+            data-testid="task-plan-docked"
+          >
+            <TaskPlanPanel
+              :project-id="singleProjectId"
+              :project-name="planProjectName"
+              @close="closePlan"
+              @edges="planEdges = $event"
+              @show="setMapEpic"
+              @open-task="openTaskFromMap"
+              @new-task="openPlanNewTask"
+              @applied="mapRefresh++"
+            />
+          </aside>
+        </div>
         <TaskPullRefresh v-else :refresh="pullRefresh" :disabled="loading">
           <div v-if="loading" class="space-y-2" data-testid="tasks-loading">
             <Skeleton v-for="n in 6" :key="n" class="h-12 w-full rounded-lg" />
@@ -661,6 +688,27 @@
       @close="closeMoveDialog"
       @moved="onTasksMoved"
     />
+    <Sheet :open="planOpen && paneMedia === false" @update:open="(value) => !value && closePlan()">
+      <SheetContent
+        side="right"
+        class="flex h-full w-full flex-col gap-0 p-0 sm:max-w-md [&>button.absolute]:hidden"
+        data-testid="task-plan-sheet"
+      >
+        <SheetTitle class="sr-only">Plan suggestions</SheetTitle>
+        <SheetDescription class="sr-only">Suggestions for this project's plan</SheetDescription>
+        <TaskPlanPanel
+          v-if="planOpen && paneMedia === false"
+          :project-id="singleProjectId"
+          :project-name="planProjectName"
+          @close="closePlan"
+          @edges="planEdges = $event"
+          @show="onPlanShowFromSheet"
+          @open-task="openTaskFromMap"
+          @new-task="openPlanNewTask"
+          @applied="mapRefresh++"
+        />
+      </SheetContent>
+    </Sheet>
     <TaskQuickCreateDialog
       v-model:open="showCreate"
       :project-id="createOverride || createProjectId"
@@ -789,6 +837,10 @@ export default {
       areasError: '',
       // Bumped on realtime changes: the Map reads again.
       mapRefresh: 0,
+      // Stage 12I: the ticked proposed links of the Plan suggestions panel, drawn on the epic map.
+      planEdges: [],
+      // New task from a "missing tasks" suggestion starts in that epic.
+      createEpicId: '',
       searchOpen: Boolean(this.$route.query.q),
       searchText: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       // The `q` last read from or written to the URL: a different one there came from navigation, not typing.
@@ -889,6 +941,17 @@ export default {
     },
     workspaceProject() {
       return this.projects.find((project) => project.isWorkspace) || null
+    },
+    /** Plan with AI (Stage 12I) works on one real project (not No project). */
+    planAvailable() {
+      return Boolean(this.singleProjectId) && isProjectIdFilter(this.state.project)
+    },
+    /** The panel is open (`?plan=1`, kept across the map's epics) on the Map of one project. */
+    planOpen() {
+      return this.$route.query.plan === '1' && this.planAvailable && this.state.layout === 'map'
+    },
+    planProjectName() {
+      return this.projects.find((project) => project.id === this.singleProjectId)?.name || 'Project'
     },
     realProjects() {
       return this.projects.filter((project) => !project.isPersonal)
@@ -1128,6 +1191,7 @@ export default {
     },
     /** New task in the filtered project starts in the filtered epic, so the task stays in view. */
     createDefaultEpicId() {
+      if (this.createEpicId) return this.createEpicId
       const epic = this.state.epic
       return this.singleProjectId && epic && epic !== 'none' && !this.createOverride ? epic : ''
     },
@@ -1181,6 +1245,7 @@ export default {
       if (!open) {
         this.createOverride = ''
         this.createText = ''
+        this.createEpicId = ''
       }
       // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
       // open it again.
@@ -1646,6 +1711,33 @@ export default {
 
     openTaskFromMap(node) {
       this.$router.push(this.taskLink(node))
+    },
+
+    /** Plan with AI (Stage 12I): the Map of this project with the suggestions panel (`?plan=1`). */
+    openPlan() {
+      if (!this.planAvailable) return
+      const next = { ...this.state, layout: 'map' }
+      const query = { ...this.viewQueryFor(next), plan: '1' }
+      this.state = next
+      this.$router.push({ query })
+    },
+    closePlan() {
+      const query = { ...this.$route.query }
+      delete query.plan
+      this.planEdges = []
+      this.$router.replace({ query })
+    },
+    /** On phones the sheet covers the map: Show closes it so the map is seen (the suggestions stay open). */
+    onPlanShowFromSheet(epicKey) {
+      const query = { ...this.$route.query }
+      delete query.plan
+      if (epicKey) query.mapEpic = epicKey
+      else delete query.mapEpic
+      this.$router.push({ query })
+    },
+    openPlanNewTask({ epicId, title }) {
+      this.createEpicId = epicId || ''
+      this.openCreate(this.singleProjectId, title)
     },
 
     async loadEpics() {
