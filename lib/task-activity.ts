@@ -138,6 +138,11 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
   switch (entry.kind) {
     case 'created':
       if (entry.data.source === 'github' && entry.data.issue) return `imported it from ${String(entry.data.issue)}`
+      if (entry.data.source === 'library') {
+        return entry.data.kit
+          ? `added it from the task library (${String(entry.data.kit)})`
+          : 'added it from the task library'
+      }
       return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`

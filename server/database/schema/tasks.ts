@@ -122,8 +122,13 @@ export const task = pgTable(
       .notNull(),
     completedAt: timestamp('completed_at'),
     deletedAt: timestamp('deleted_at'),
+    // The library blueprint the task was added from or saved as (Stage 12F); how an epic knows what it already has.
+    blueprintId: text('blueprint_id').references((): AnyPgColumn => taskBlueprint.id, { onDelete: 'set null' }),
   },
   (table) => ({
+    blueprintIdx: index('task_blueprint_idx')
+      .on(table.blueprintId)
+      .where(sql`${table.blueprintId} is not null`),
     projectNumberIdx: uniqueIndex('task_project_number_idx').on(table.projectId, table.number),
     ownerNumberIdx: uniqueIndex('task_owner_number_idx').on(table.ownerUserId, table.number),
     spaceCheck: check('task_space_check', sql`(${table.projectId} is null) <> (${table.ownerUserId} is null)`),
@@ -471,6 +476,85 @@ export const taskChecklistItem = pgTable(
 )
 
 /**
+ * A task blueprint of a workspace's task library (Stage 12F): what a task added from it gets. Texts may hold the
+ * variables `{product}`, `{rev}` and `{folder}` (`lib/task-library.ts`), filled when tasks are added.
+ */
+export const taskBlueprint = pgTable(
+  'task_blueprint',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    type: text('type').notNull().default('task'),
+    priority: text('priority').notNull().default('none'),
+    // Checklist item texts, in order.
+    checklist: jsonb('checklist').$type<string[]>().notNull().default([]),
+    links: jsonb('links').$type<{ url: string; title: string | null }[]>().notNull().default([]),
+    position: doublePrecision('position').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    orgPositionIdx: index('task_blueprint_org_idx').on(table.organizationId, table.position),
+    typeCheck: check('task_blueprint_type_check', sql`${table.type} in ('bug','story','task')`),
+    priorityCheck: check(
+      'task_blueprint_priority_check',
+      sql`${table.priority} in ('none','low','medium','high','urgent')`
+    ),
+  })
+)
+
+/** A named, ordered group of blueprints in a workspace's task library (Stage 12F), e.g. "Board revision". */
+export const taskKit = pgTable(
+  'task_kit',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    position: doublePrecision('position').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    orgNameIdx: uniqueIndex('task_kit_org_name_idx').on(table.organizationId, sql`lower(${table.name})`),
+  })
+)
+
+/** A blueprint in a kit, at its place in the kit's order. A blueprint can be in several kits. */
+export const taskKitItem = pgTable(
+  'task_kit_item',
+  {
+    kitId: text('kit_id')
+      .notNull()
+      .references(() => taskKit.id, { onDelete: 'cascade' }),
+    blueprintId: text('blueprint_id')
+      .notNull()
+      .references(() => taskBlueprint.id, { onDelete: 'cascade' }),
+    position: doublePrecision('position').notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.kitId, table.blueprintId] }),
+    blueprintIdx: index('task_kit_item_blueprint_idx').on(table.blueprintId),
+  })
+)
+
+/**
  * The old key of a task that moved between a project and a personal space (`projectId` + `number` or
  * `ownerUserId` + `number`), so links to it keep working for whoever can still open the task.
  */
@@ -573,3 +657,5 @@ export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
 export type TaskImageRow = typeof taskImage.$inferSelect
+export type TaskBlueprintRow = typeof taskBlueprint.$inferSelect
+export type TaskKitRow = typeof taskKit.$inferSelect
