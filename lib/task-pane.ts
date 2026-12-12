@@ -33,6 +33,7 @@ export const PANE_PARTS = [
   { key: 'due', label: 'Due date' },
   { key: 'priority', label: 'Priority' },
   { key: 'epic', label: 'Epic' },
+  { key: 'area', label: 'Area' },
   { key: 'labels', label: 'Labels' },
   { key: 'description', label: 'Description' },
   { key: 'dependencies', label: 'Needs / Unlocks' },

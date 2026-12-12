@@ -221,8 +221,17 @@
         </template>
       </TaskPropertyChip>
       <span v-if="task.epic && epicShown && (hasArea() || hasLabels)" aria-hidden="true">·</span>
-      <!-- Stage 12G adds the task's area here (#287): the host passes it in the `area` slot. -->
-      <slot name="area" />
+      <!-- Stage 12G: the task's area (its own, or its epic's); a host may pass its own in the `area` slot. -->
+      <slot name="area">
+        <TaskAreaMenu
+          v-if="areaShown"
+          :task="task"
+          :areas="areas"
+          :disabled="disabled || busy.area"
+          :chip-class="linkClass"
+          @save="change($event)"
+        />
+      </slot>
       <span v-if="hasArea() && hasLabels" aria-hidden="true">·</span>
       <TaskLabelPicker
         v-if="labelsShown"
@@ -293,6 +302,8 @@ export default {
     members: { type: Array, default: () => [] },
     labels: { type: Array, default: () => [] },
     epics: { type: Array, default: () => [] },
+    /** The project's areas (Stage 12G), in lane order. */
+    areas: { type: Array, default: () => [] },
     /** The project's Tasks API base (label creation). */
     api: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
@@ -365,6 +376,10 @@ export default {
     epicShown() {
       return !this.personal && this.shows('epic')
     },
+    /** Stage 12G: project tasks show their area once the project has areas (or the task has one). */
+    areaShown() {
+      return !this.personal && this.shows('area') && (this.areas.length > 0 || Boolean(this.task.area))
+    },
     labelsShown() {
       return !this.personal && this.shows('labels')
     },
@@ -413,7 +428,7 @@ export default {
     },
     /** Whether the host passed an area (Stage 12G); a method, since `$slots` is not reactive for computeds. */
     hasArea() {
-      return Boolean(this.$slots.area)
+      return Boolean(this.$slots.area) || this.areaShown
     },
     openDue() {
       this.today = todayInZone()

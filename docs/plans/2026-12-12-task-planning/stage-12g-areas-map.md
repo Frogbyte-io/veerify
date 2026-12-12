@@ -264,3 +264,20 @@ New routes documented, changed bodies and the `area` query parameter; `yarn open
 14. **A recurring task's next occurrence keeps the task's own area**, like its epic and labels.
 15. **The Map is not inside the list's loading and error states**: it loads its own data, so a list error never hides
     it. Follow-ups (lighter epic map read, one shared loader for per-project lists): #283.
+16. **Map nodes are sized to their content, within bounds** (fixes after the combined screenshots): one size per map,
+    as wide as the longest title needs for two lines (168–236 px) and as tall as two title lines (or one, when every
+    title fits on one with a margin), the meta line and, on epic tiles, the bar (`mapNodeSize`, `lib/task-map.ts`).
+    Keys and counts never wrap; titles clamp with an ellipsis and show in full on hover. One size keeps the columns,
+    lanes and arrows regular.
+17. **The map scrolls both ways inside its box** (height up to the window less the page header), lane names stay
+    pinned at the left edge while it scrolls sideways, an edge shade shows there is more to the right or below, and
+    desktop gets small ‹ › buttons (phones swipe). Under 560 px the lane gutter shrinks from 140 to 100 px.
+18. **Nested epics in lists follow their parent, indented** (`nestEpics`, `lib/task-epic-tree.ts`); a child whose
+    parent is not in the list (closed, cut off) stays in place with "in <parent>". The Tasks page side column's Epics
+    list (12E's `TaskProjectNav`, on a branch beside this one) should use the same helper when the stages are combined.
+19. **One loader for per-project lists** (`lib/task-scoped-lists.ts`, #283): `/tasks` and `tasksPageMixin` keep
+    people / members, labels, epics and areas in the same fields (`…For`, `…Request`, `…Loading`, `…Error`); `/tasks`
+    caches per key and cancels on a workspace switch, the mixin re-reads on request (realtime refreshes) and clears
+    epics, labels and areas when the project changes (areas were not cleared before).
+20. **The epic map read is slim** (#283): a narrow task select plus `dependencyInfoOfTasks`, `areasOfTasks` and one
+    assignee query, instead of full task DTOs.
