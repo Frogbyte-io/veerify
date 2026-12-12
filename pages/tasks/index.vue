@@ -72,6 +72,22 @@
             </DropdownMenuContent>
           </DropdownMenu>
           <div class="ml-auto flex shrink-0 items-center gap-1">
+            <!-- Sort in rounds (Stage 12D): the project's new tasks without priority or owner. -->
+            <Button
+              v-if="sortCount"
+              variant="outline"
+              size="sm"
+              class="mr-1 h-8 px-2.5"
+              :title="`Sort ${sortCount} new tasks in rounds`"
+              data-testid="tasks-sort"
+              @click="openSort"
+            >
+              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 sm:mr-1.5" />
+              <span class="max-sm:hidden">Sort</span>
+              <Badge variant="info" class="ml-1.5 h-4 px-1.5 tabular-nums" data-testid="tasks-sort-count">{{
+                sortCount
+              }}</Badge>
+            </Button>
             <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
               <button
                 v-for="option in layouts"
@@ -348,6 +364,18 @@
             </CardContent>
           </Card>
           <div v-else>
+            <div
+              v-if="state.layout === 'board' && sortCount"
+              class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-primary/5 px-3 py-2 text-sm"
+              data-testid="tasks-sort-banner"
+            >
+              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 shrink-0 text-primary" />
+              <span class="min-w-0 flex-1">
+                <b>{{ sortCount === 1 ? '1 new task' : `${sortCount} new tasks` }}</b>
+                {{ sortCount === 1 ? 'has' : 'have' }} no priority or owner yet.
+              </span>
+              <Button size="sm" data-testid="tasks-sort-banner-open" @click="openSort">Sort them in rounds</Button>
+            </div>
             <p
               v-if="state.layout === 'list'"
               class="px-0.5 pb-2 text-xs tabular-nums text-muted-foreground"
@@ -642,6 +670,13 @@
       :initial-description="createText"
       @created="onCreated"
     />
+    <LazyTaskSortRounds
+      v-if="sortOpen && singleProjectId"
+      :project-id="singleProjectId"
+      :project-name="sortProjectName"
+      @close="sortOpen = false"
+      @applied="onSortApplied"
+    />
   </PageContainer>
 </template>
 
@@ -724,6 +759,10 @@ export default {
       counts: {},
       countsTimer: null,
       countsRequest: 0,
+      // Sort in rounds: how many new tasks the filtered project has (0: no button, no banner), and the open view.
+      sortCount: 0,
+      sortCountRequest: 0,
+      sortOpen: false,
       // Bumped per load: an answer for other filters or another workspace is dropped.
       peopleRequest: 0,
       labelsRequest: 0,
@@ -836,6 +875,9 @@ export default {
       if (isProjectIdFilter(this.state.project)) return this.state.project
       if (this.state.project === PROJECT_FILTER_NONE) return this.workspaceProject?.id || ''
       return ''
+    },
+    sortProjectName() {
+      return this.projects.find((project) => project.id === this.singleProjectId)?.name || ''
     },
     workspaceProject() {
       return this.projects.find((project) => project.isWorkspace) || null
@@ -1124,6 +1166,11 @@ export default {
     // A view saved, renamed or deleted: its count (and the others) follow.
     taskViews() {
       if (this.started) this.scheduleCounts()
+    },
+    singleProjectId(id) {
+      this.sortCount = 0
+      if (!id) this.sortOpen = false
+      if (this.hydrated) this.loadSortCount()
     },
     searchText() {
       clearTimeout(this.searchTimer)
@@ -1455,8 +1502,38 @@ export default {
       this.countsTimer = setTimeout(() => this.loadCounts(), COUNTS_DEBOUNCE_MS)
     },
 
+    /** New tasks of the filtered project for Sort in rounds. Extra: a failure just hides the button. */
+    async loadSortCount() {
+      const request = ++this.sortCountRequest
+      const id = this.singleProjectId
+      if (!id) {
+        this.sortCount = 0
+        return
+      }
+      try {
+        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/sort`, { query: { count: '1' } })
+        if (request === this.sortCountRequest && !this.left) this.sortCount = response?.data?.total || 0
+      } catch {
+        if (request === this.sortCountRequest) this.sortCount = 0
+      }
+    },
+
+    openSort() {
+      if (this.singleProjectId) this.sortOpen = true
+    },
+
+    onSortApplied({ succeeded, failed, reviewed }) {
+      const changed = succeeded ? `Applied ${succeeded} ${succeeded === 1 ? 'change' : 'changes'}` : ''
+      const marked = reviewed ? `${reviewed} ${reviewed === 1 ? 'task' : 'tasks'} marked as sorted` : ''
+      if (changed || marked) toast.success([changed, marked].filter(Boolean).join(', '))
+      if (!failed) this.sortOpen = false
+      // The refresh re-reads the counts, the Sort count included.
+      this.refresh()
+    },
+
     /** Sidebar counts: built-in views, saved views and projects. Extra: failures keep the last ones. */
     async loadCounts() {
+      this.loadSortCount()
       const request = ++this.countsRequest
       try {
         const ids = this.taskViews.slice(0, 25).map((view) => view.id)

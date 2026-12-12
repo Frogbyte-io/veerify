@@ -107,7 +107,7 @@ describe('personal space routes', () => {
   it("get looks only in the caller's own personal space", async () => {
     const handler = await route('projects/[projectId]/[taskRef]/index.get')
     await expect(handler(event)).resolves.toEqual({ success: true, data: personalTask })
-    expect(mocks.getTask).toHaveBeenCalledWith(me, 'ME-1')
+    expect(mocks.getTask).toHaveBeenCalledWith(me, 'ME-1', 'u1')
   })
 
   it('a personal PATCH naming a feedback link keeps it for the service to refuse, not silently dropped', async () => {
@@ -243,7 +243,7 @@ describe('transfer', () => {
       mocks.transferToPersonal.mockResolvedValue({ id: 't3', projectId: null, key: 'ME-4' })
       const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
       await expect(handler(event)).resolves.toMatchObject({ data: { key: 'ME-4' } })
-      expect(mocks.getTask).toHaveBeenCalledWith('p1', 'VEER-3')
+      expect(mocks.getTask).toHaveBeenCalledWith('p1', 'VEER-3', 'u1')
       expect(mocks.transferToPersonal).toHaveBeenCalledWith('p1', 't3', { id: 'u1', canManage: true })
       expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
       expect(mocks.publishTasksChanged).toHaveBeenCalledWith(me)

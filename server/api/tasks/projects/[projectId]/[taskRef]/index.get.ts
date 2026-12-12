@@ -7,7 +7,9 @@
  *     description: >
  *       One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With
  *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks
- *       setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
+ *       setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key,
+ *       title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason,
+ *       until, since; null unless the status is waiting). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
  *       vfy_usr_...`).
  *     operationId: getTask
  *     security:
@@ -37,8 +39,8 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 import { requireTaskSpace } from '~/server/utils/task-access'
 
 export default defineEventHandler(async (event) => {
-  const { space } = await requireTaskSpace(event)
-  const task = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
+  const { session, space } = await requireTaskSpace(event)
+  const task = await getTask(space, getRouterParam(event, 'taskRef') ?? '', session.user.id)
   if (!task) {
     throw createError({
       statusCode: 404,

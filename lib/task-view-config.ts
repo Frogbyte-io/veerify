@@ -9,6 +9,7 @@
  * on write and reads its list filters from the same fields) and the page.
  */
 import { DUE_FILTERS } from '~/lib/task-due'
+import { TASK_READINESS_FILTERS } from '~/lib/task-dependencies'
 import { TIMELINE_SCALES } from '~/lib/task-timeline'
 import { PERSONAL_SPACE, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -94,6 +95,8 @@ const FIELDS: Field[] = [
   { key: 'type', kind: 'filter', default: '', empty: true, values: TASK_TYPES },
   { key: 'priority', kind: 'filter', default: '', empty: true, values: TASK_PRIORITIES },
   { key: 'due', kind: 'filter', default: '', empty: true, values: DUE_FILTERS },
+  // Computed Ready / Blocked (Stage 12A).
+  { key: 'readiness', kind: 'filter', default: '', empty: true, values: TASK_READINESS_FILTERS },
   // An epic belongs to one project: it only applies while that project is the project filter.
   { key: 'epic', kind: 'filter', default: '', empty: true, free: true },
   { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES },
@@ -103,10 +106,14 @@ const FIELDS: Field[] = [
 export const VIEW_KEYS = FIELDS.map((field) => field.key)
 
 /** The built-in views every workspace has; their config can be adjusted per person and per workspace. */
-export const BUILTIN_VIEW_KEYS = ['my', 'all'] as const
+export const BUILTIN_VIEW_KEYS = ['my', 'all', 'waiting'] as const
 export type BuiltinViewKey = (typeof BUILTIN_VIEW_KEYS)[number]
 
-export const BUILTIN_VIEW_NAMES: Record<BuiltinViewKey, string> = { my: 'My tasks', all: 'All tasks' }
+export const BUILTIN_VIEW_NAMES: Record<BuiltinViewKey, string> = {
+  my: 'My tasks',
+  all: 'All tasks',
+  waiting: 'Waiting',
+}
 
 export function isBuiltinViewKey(value: unknown): value is BuiltinViewKey {
   return typeof value === 'string' && (BUILTIN_VIEW_KEYS as readonly string[]).includes(value)
@@ -224,6 +231,8 @@ export function viewQuery(state: ViewState, base: ViewState, viewId: string): Re
 export function builtinViewConfig(key: BuiltinViewKey): TaskViewConfig {
   const state = defaultViewState()
   if (key === 'my') Object.assign(state, { assignee: ASSIGNEE_FILTER_MINE, group: 'mine' })
+  // Stage 12A: everything Waiting in the workspace (rows show when each comes back), by due date.
+  else if (key === 'waiting') Object.assign(state, { status: 'waiting', group: 'none', sort: 'due' })
   else Object.assign(state, { group: 'project' })
   return viewConfigFromState(state)
 }

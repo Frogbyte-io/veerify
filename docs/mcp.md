@@ -50,16 +50,19 @@ request, send these headers (on the MCP connection or on direct API calls):
 
 ## 4. Tools
 
-| Tool              | Purpose                                                              |
-| ----------------- | -------------------------------------------------------------------- |
-| `whoami`          | The user, credential type, workspace/project and `contextPinned`     |
-| `list_workspaces` | Workspaces you belong to, with your role                             |
-| `list_projects`   | Projects you can open                                                |
-| `set_context`     | Change the key's stored workspace and project                        |
-| `search_api`      | Find API operations by keyword or tag, or fetch one by `operationId` |
-| `call_api`        | Call an operation: `method`, `path`, optional `query` and `body`     |
-| `import_*`        | Move feedback from another tool into a project (see section 6)       |
-| `mail_*`          | Email domains, addresses and forwarding for a project (see below)    |
+| Tool                    | Purpose                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| `whoami`                | The user, credential type, workspace/project and `contextPinned`     |
+| `list_workspaces`       | Workspaces you belong to, with your role                             |
+| `list_projects`         | Projects you can open                                                |
+| `set_context`           | Change the key's stored workspace and project                        |
+| `search_api`            | Find API operations by keyword or tag, or fetch one by `operationId` |
+| `call_api`              | Call an operation: `method`, `path`, optional `query` and `body`     |
+| `import_*`              | Move feedback from another tool into a project (see section 6)       |
+| `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
+| `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
+| `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
+| `sort_tasks`            | Sort a project's new tasks: priority, when to start, who (see below) |
 
 ### What `call_api` refuses, and why
 
@@ -305,6 +308,46 @@ Tasks carry a checklist (Stage 12B): short items in order, each open or done. Ev
 Each change (not a reorder) is written to the task's activity. On an OAuth connection, `get_task` returns the items and
 `update_task` takes `checklist: { add, check, uncheck, remove }`, naming items by id or exact text.
 
+### "Plan the order of this work, then pick up what is ready"
+
+Tasks can need other tasks done first (Stage 12A). Every task response carries `needs` and `unlocks` (linked tasks
+you can open: key, title, status, readiness), `needsHidden` (open needs in projects you cannot open) and the computed
+`readiness`: `ready` (To do and nothing it needs is open), `blocked` (To do or Backlog needing an open task) or null.
+
+1. `set_task_dependencies` with `{ "add": [{ "task": "ACME-12", "needs": "ACME-10" }], "dry_run": true }` checks the
+   plan: every pair comes back `added`, `unchanged` or `refused` (no access, another workspace, personal with project,
+   or `DEPENDENCY_CYCLE` with the path). Show the user, then send it again without `dry_run`. `remove` takes the same
+   pairs. Personal tasks (`ME-n`) link only to each other.
+2. `list_ready_tasks` (`assignee` me / anyone / none, `project`) lists what can start now, soonest due first, then what
+   unlocks most. The same list is `GET /api/tasks/list?readiness=ready` (`readiness=blocked` for the rest).
+3. A task that waits on something outside the team (parts, a reply) gets the **Waiting** status: `PATCH
+/api/tasks/projects/{projectId}/{taskKey}` with `{ "status": "waiting", "waitingReason": "Replacement parts",
+"waitingUntil": "2027-01-15" }`. On that date it comes back to To do by itself and its assignees are told; the
+   task's `waiting` shows `reason`, `until` and `since` meanwhile.
+4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
+   `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
+
+### "Sort this week's new tasks"
+
+`sort_tasks` does what Sort in rounds does on the Tasks board. New tasks are a project's open tasks created in the
+last 14 days that have no priority or nobody assigned and that nobody has triaged yet (the newest 100).
+
+1. `sort_tasks` with no arguments (the active project, or `project`: id or slug) lists them and the `people` who can
+   be assigned. Nothing changes.
+2. Call it again with `decisions`: one entry per task (`task`: key or id) with any of `priority` (`urgent` … `none`),
+   `start` (`now` / `next`: To do, Now above Next; `later`: Backlog; `wontdo`: closed as done) and `assignee` (a
+   `userId` from `people`, or `up_for_grabs` to clear the assignees). `suggest: true` fills what you left out with the
+   board's Suggest (workspace AI key, rules without one), each with `reasons`. It returns `changes`: only what would
+   really change, in words and as the patch.
+3. Show the user the changes. Then call it once more with the returned `decisions` and `apply: true` (not with
+   `suggest`, whose answers may differ the second time): the changes go out
+   as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back. Tasks you decided that would not
+   change (None on a task without a priority, Later on a Backlog task, `up_for_grabs` while unassigned) are marked as
+   sorted (`markedSorted`), so they do not come back; tasks you left out stay new.
+
+The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`,
+`POST /api/tasks/bulk` and `POST /api/tasks/projects/{projectId}/sort/reviewed` (the unchanged ones).
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
@@ -495,26 +538,26 @@ Try it in your dot with the checklist below; if it is not offered, use the email
 
 No `call_api`, no imports, no mail setup. Tools you did not allow are not offered.
 
-| Tool                            | Needs                          | Does                                                                                             |
-| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                          |
-| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
-| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
-| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments and your reminders                                  |
-| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title; checklist add / check / uncheck / remove  |
-| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |
-| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                 |
-| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |
-| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                            |
-| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`       |
-| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                     |
-| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                      |
-| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                              |
-| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                               |
-| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                        |
-| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                        |
+| Tool                            | Needs                          | Does                                                                                                      |
+| ------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                                   |
+| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"                 |
+| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                                       |
+| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                            |
+| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments, your reminders, `needs` / `unlocks` / `ready` and `waiting` |
+| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                                    |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title; checklist add / check / uncheck / remove           |
+| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                                    |
+| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                          |
+| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why          |
+| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                                     |
+| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`                |
+| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                              |
+| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                               |
+| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                                       |
+| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                                        |
+| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                                 |
+| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                                 |
 
 Reminders: a dot is always on, so it can check `list_my_tasks` with `due: "today"` or `"next7"` on its own schedule;
 `set_task_reminder` uses Veerify's own reminders (notification and email per your settings).
@@ -595,6 +638,12 @@ Check the signature and reject timestamps older than 5 minutes. `prompt` is a re
 take plain text. The agent reports back by commenting (`reportBack.url`) with its **own** personal API key; Veerify
 never sends a credential. The task's activity shows "handed the task to an agent". One handoff per task per 5
 minutes, 30 per person per hour. Private addresses are refused unless `AGENT_WEBHOOK_ALLOW_PRIVATE=true`.
+
+Besides `hand_off_to_agent`, a handoff starts from the task's Agent section (Start in T3) or, with a personal API key,
+`POST /api/tasks/projects/{projectId}/{key}/agent-handoff` (`{ prompt?, note? }`; `prompt` replaces the built one for
+that handoff only). `GET …/{key}/agent-prompt` returns the prompt (the same text: task, project, epic, labels,
+description, links, how to report back), whether a handoff is possible now and, if not, why (`personal`, `done`,
+`no_webhook`), and the last handoff. Personal and done tasks are never handed off.
 
 ### Fallback without MCP: email
 

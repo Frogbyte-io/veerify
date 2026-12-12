@@ -44,7 +44,9 @@
  *               title: { type: string, minLength: 1, maxLength: 300 }
  *               description: { type: string, maxLength: 50000, description: Markdown }
  *               type: { type: string, enum: [bug, story, task] }
- *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *               status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done] }
+ *               waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *               waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }

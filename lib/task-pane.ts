@@ -33,6 +33,7 @@ export const PANE_PARTS = [
   { key: 'github', label: 'GitHub' },
   { key: 'checklist', label: 'Checklist' },
   { key: 'description', label: 'Description' },
+  { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const
 

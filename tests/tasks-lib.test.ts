@@ -21,6 +21,7 @@ describe('task constants', () => {
       'Backlog',
       'Todo',
       'In progress',
+      'Waiting',
       'Review',
       'Done',
     ])

@@ -1,4 +1,5 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
+import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
 import { z } from 'zod'
 import { normalizeChecklistText, TASK_CHECKLIST_MAX, TASK_CHECKLIST_TEXT_MAX } from '~/lib/task-checklist'
 import { DUE_FILTERS } from '~/lib/task-due'
@@ -20,7 +21,9 @@ import {
   TASK_PRIORITIES,
   TASK_STATUSES,
   TASK_TYPES,
+  TASK_WAITING_REASON_MAX,
 } from '~/lib/tasks'
+import { TASK_DEPENDENCY_CHANGES_MAX, TASK_READINESS_FILTERS } from '~/lib/task-dependencies'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -64,6 +67,13 @@ const taskFields = {
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
   recurrence: recurrence.nullable(),
+  // Waiting (Stage 12A): only with the Waiting status (the service refuses them otherwise).
+  waitingReason: z
+    .string()
+    .trim()
+    .max(TASK_WAITING_REASON_MAX, `The reason must be ${TASK_WAITING_REASON_MAX} characters or fewer`)
+    .nullable(),
+  waitingUntil: calendarDate.nullable(),
 }
 
 export const TASK_DATES_ORDER_MESSAGE = 'The start date must be on or before the due date'
@@ -145,6 +155,8 @@ const createTaskObject = z.object({
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
   recurrence: taskFields.recurrence.optional(),
+  waitingReason: taskFields.waitingReason.optional(),
+  waitingUntil: taskFields.waitingUntil.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
   // Links the new task to this Inbox conversation (the route checks access and, for a project task, its project).
@@ -189,6 +201,8 @@ export const updatePersonalTaskSchema = createTaskObject
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
+  waitingReason: taskFields.waitingReason.optional(),
+  waitingUntil: taskFields.waitingUntil.optional(),
   beforeId: z.string().min(1).nullable().optional(),
   afterId: z.string().min(1).nullable().optional(),
 })
@@ -206,6 +220,8 @@ const bulkPatch = z
     dueDate: taskFields.dueDate.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
     ...assigneeDelta,
+    waitingReason: taskFields.waitingReason.optional(),
+    waitingUntil: taskFields.waitingUntil.optional(),
     position: z.number().finite().optional(),
   })
   .strict()
@@ -306,6 +322,8 @@ export const listTasksQuerySchema = z.object({
     .refine((ids) => ids.length <= LABELS_PER_TASK, `Filter by up to ${LABELS_PER_TASK} labels`)
     .refine((ids) => !ids.includes('none') || ids.length === 1, "'none' cannot be combined with labels")
     .optional(),
+  // Computed Ready / Blocked (Stage 12A)
+  readiness: z.enum(TASK_READINESS_FILTERS).optional(),
   ...dueQuery,
 })
 
@@ -376,6 +394,7 @@ export const taskListQuerySchema = z
       .optional()
       .transform((value) => value || undefined),
     q: z.string().trim().min(2).max(100).optional(),
+    readiness: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_READINESS_FILTERS).optional()),
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
@@ -622,3 +641,77 @@ export const taskTitleSuggestionSchema = z.object({
   projectId: z.string().trim().min(1).max(200).optional(),
   organizationId: pageWorkspace,
 })
+
+/** One dependency change of `POST /api/tasks/dependencies`: `task` needs `needs` (ids or keys, `ME-n` for personal). */
+const dependencyPair = z
+  .object({
+    task: z.string().trim().min(1).max(200),
+    needs: z.string().trim().min(1).max(200),
+  })
+  .strict()
+
+export const setTaskDependenciesSchema = z
+  .object({
+    add: z.array(dependencyPair).max(TASK_DEPENDENCY_CHANGES_MAX).default([]),
+    remove: z.array(dependencyPair).max(TASK_DEPENDENCY_CHANGES_MAX).default([]),
+    dryRun: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.add.length && !value.remove.length) ctx.addIssue({ code: 'custom', message: 'Nothing to change' })
+    if (value.add.length + value.remove.length > TASK_DEPENDENCY_CHANGES_MAX) {
+      ctx.addIssue({ code: 'custom', message: `At most ${TASK_DEPENDENCY_CHANGES_MAX} changes at once` })
+    }
+  })
+
+/** `POST …/[taskRef]/dependencies`: link one task, as a need (`needs`) or as a task it unlocks (`unlocks`). */
+export const addTaskDependencySchema = z
+  .object({
+    needs: z.string().trim().min(1).max(200).optional(),
+    unlocks: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict()
+  .refine((value) => Boolean(value.needs) !== Boolean(value.unlocks), 'Send needs or unlocks (one task)')
+
+/** `GET …/[taskRef]/dependencies/candidates`: tasks to link, by title or key. */
+export const taskDependencyCandidatesQuerySchema = z.object({ q: z.string().trim().min(2).max(100) })
+
+export const removeTaskDependencyQuerySchema = z.object({ direction: z.enum(['needs', 'unlocks']) })
+
+/**
+ * `POST /api/tasks/sort-suggestions` (Stage 12D): the round to suggest, the project, and its cards with the earlier
+ * rounds' decisions.
+ */
+export const taskSortSuggestionsSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(200),
+    round: z.enum(SORT_ROUNDS),
+    today: calendarDate.optional(),
+    tasks: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(200),
+            priority: z.enum(TASK_PRIORITIES).optional(),
+            start: z.enum(SORT_STARTS).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Each task may appear only once'),
+  })
+  .strict()
+
+export type TaskSortSuggestionsInput = z.infer<typeof taskSortSuggestionsSchema>
+
+/** `POST /api/tasks/projects/[projectId]/sort/reviewed`: tasks a sort placed without changing them. */
+export const taskSortReviewedSchema = z
+  .object({
+    taskIds: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each task may appear only once'),
+  })
+  .strict()

@@ -30,6 +30,7 @@
  */
 import { isSingleProjectFilter, viewStateFromConfig, type TaskViewConfig } from '~/lib/task-view-config'
 import type { DueFilter } from '~/lib/task-due'
+import type { TaskReadinessFilter } from '~/lib/task-dependencies'
 import { TASK_STATUSES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
 import { listBuiltinViews } from '~/server/services/tasks/builtin-views'
 import { countOpenTasksBySpace, countTasksAcross, type AcrossFilters } from '~/server/services/tasks/tasks'
@@ -71,6 +72,7 @@ export default defineEventHandler(async (event) => {
       today: query.today,
       labels: state.labels === 'none' ? 'none' : state.labels ? state.labels.split(',') : undefined,
       epicId: isSingleProjectFilter(state.project) && state.epic ? state.epic : undefined,
+      readiness: (state.readiness || undefined) as TaskReadinessFilter | undefined,
     }
     return countTasksAcross({
       projectIds: scope.projectIds,
