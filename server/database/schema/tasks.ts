@@ -92,6 +92,8 @@ export const task = pgTable(
     ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'cascade' }),
     number: integer('number').notNull(),
     epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
+    // The task's own area (Stage 12G), overriding its epic's; null takes the epic's (or its parent's).
+    areaId: text('area_id').references((): AnyPgColumn => taskArea.id, { onDelete: 'set null' }),
     // 'bug' | 'story' | 'task'
     type: text('type').notNull().default('task'),
     // 'backlog' | 'todo' | 'in_progress' | 'waiting' | 'review' | 'done'
@@ -138,6 +140,7 @@ export const task = pgTable(
       table.position
     ),
     epicIdx: index('task_epic_idx').on(table.epicId),
+    areaIdx: index('task_area_idx').on(table.areaId),
     previousTaskIdx: uniqueIndex('task_previous_task_idx').on(table.previousTaskId),
     inboxConversationIdx: index('task_inbox_conversation_idx').on(table.inboxConversationId),
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
@@ -292,6 +295,9 @@ export const epic = pgTable(
     // 'open' | 'closed'
     status: text('status').notNull().default('open'),
     targetDate: date('target_date', { mode: 'string' }),
+    // Stage 12G: the epic's area (its tasks inherit it) and its parent epic (one level, same project; see epics.ts).
+    areaId: text('area_id').references((): AnyPgColumn => taskArea.id, { onDelete: 'set null' }),
+    parentEpicId: text('parent_epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -303,6 +309,43 @@ export const epic = pgTable(
   (table) => ({
     projectNumberIdx: uniqueIndex('epic_project_number_idx').on(table.projectId, table.number),
     statusCheck: check('epic_status_check', sql`${table.status} in ('open','closed')`),
+    parentIdx: index('epic_parent_idx').on(table.parentEpicId),
+    areaIdx: index('epic_area_idx').on(table.areaId),
+    parentCheck: check('epic_parent_check', sql`${table.parentEpicId} is null or ${table.parentEpicId} <> ${table.id}`),
+  })
+)
+
+/**
+ * A project's areas (Stage 12G): Hardware, Firmware, Software… A name unique in the project ignoring case, a colour
+ * token (`AREA_COLORS` in `lib/task-areas.ts`) and a position (lane and group order). Project admins manage them
+ * (`server/services/tasks/areas.ts`); epics and tasks point at them, cleared when the area is deleted.
+ */
+export const taskArea = pgTable(
+  'task_area',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    position: doublePrecision('position').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNameIdx: uniqueIndex('task_area_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
+    projectPositionIdx: index('task_area_project_position_idx').on(table.projectId, table.position),
+    colorCheck: check(
+      'task_area_color_check',
+      sql`${table.color} in ('orange','teal','violet','green','slate','pink','olive','blue','red','amber')`
+    ),
+    nameCheck: check('task_area_name_check', sql`char_length(${table.name}) between 1 and 40`),
   })
 )
 
@@ -579,6 +622,7 @@ export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
+export type TaskAreaRow = typeof taskArea.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect

@@ -23,11 +23,12 @@ export const TASK_VIEW_VISIBILITY_LABELS: Record<TaskViewVisibility, string> = {
 
 export const TASK_VIEW_NAME_MAX = 60
 
-export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline'] as const
+/** `map` (Stage 12G) needs one project; without one the page offers a project picker. */
+export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline', 'map'] as const
 export type ViewLayout = (typeof VIEW_LAYOUTS)[number]
 
 /** `mine`: "Assigned to you" and "Personal". Ignored by the boards; the timeline has lanes instead. */
-export const VIEW_GROUPINGS = ['none', 'mine', 'project', 'status', 'due', 'label', 'assignee'] as const
+export const VIEW_GROUPINGS = ['none', 'mine', 'project', 'status', 'due', 'label', 'assignee', 'area'] as const
 export type ViewGrouping = (typeof VIEW_GROUPINGS)[number]
 
 export const VIEW_SORTS = ['updated', 'created', 'due', 'priority', 'key'] as const
@@ -97,6 +98,8 @@ const FIELDS: Field[] = [
   { key: 'due', kind: 'filter', default: '', empty: true, values: DUE_FILTERS },
   // Computed Ready / Blocked (Stage 12A).
   { key: 'readiness', kind: 'filter', default: '', empty: true, values: TASK_READINESS_FILTERS },
+  // Stage 12G: an area id (matched by name across the projects in view) or `none`.
+  { key: 'area', kind: 'filter', default: '', empty: true, values: ['none'], free: true },
   // An epic belongs to one project: it only applies while that project is the project filter.
   { key: 'epic', kind: 'filter', default: '', empty: true, free: true },
   { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES },

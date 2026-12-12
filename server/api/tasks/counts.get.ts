@@ -73,6 +73,7 @@ export default defineEventHandler(async (event) => {
       labels: state.labels === 'none' ? 'none' : state.labels ? state.labels.split(',') : undefined,
       epicId: isSingleProjectFilter(state.project) && state.epic ? state.epic : undefined,
       readiness: (state.readiness || undefined) as TaskReadinessFilter | undefined,
+      area: state.area || undefined,
     }
     return countTasksAcross({
       projectIds: scope.projectIds,

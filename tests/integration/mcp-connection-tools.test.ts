@@ -13,6 +13,7 @@ import { connectionTools } from '../../server/mcp/connection/tools'
 import type { ConnectionContext } from '../../server/mcp/connection/context'
 import { revokeConnectedApp } from '../../server/services/oauth/flow'
 import { saveAgentWebhook, setHandoffSenderForTests, verifyHandoffSignature } from '../../server/services/agent-handoff'
+import { addDefaultAreas } from '../../server/services/tasks/areas'
 import { createLabel } from '../../server/services/tasks/labels'
 import { createPersonalTask, createTask } from '../../server/services/tasks/tasks'
 import { taskFixture } from './task-fixtures'
@@ -200,6 +201,36 @@ describe('OAuth connection tools (real Postgres)', () => {
 
       const personal = await call(full, 'create_task', { project: 'personal', title: 'Personal from dot' })
       expect(personal.body.key).toMatch(/^ME-\d+$/)
+    })
+
+    it('sets and reads a task area by name (Stage 12G)', async () => {
+      const none = await expectToolError(
+        full,
+        'create_task',
+        { project: f.proj.id, title: 'x', area: 'Firmware' },
+        'UNKNOWN_AREA'
+      )
+      expect(none.body.error.message).toMatch(/no areas yet/)
+      await addDefaultAreas(f.proj.id, f.ownerId)
+      const created = await call(full, 'create_task', {
+        project: f.proj.id,
+        title: 'Area from the dot',
+        area: 'firmware',
+      })
+      expect(created.isError, JSON.stringify(created.body)).toBe(false)
+      const key = created.body.key
+      expect((await call(full, 'get_task', { key })).body.area).toEqual({ name: 'Firmware', fromEpic: false })
+      const unknown = await expectToolError(full, 'update_task', { key, area: 'Plumbing' }, 'UNKNOWN_AREA')
+      expect(unknown.body.error.message).toContain('Hardware')
+      const updated = await call(full, 'update_task', { key, area: 'Software' })
+      expect(updated.body.area).toBe('Software')
+      expect((await call(full, 'update_task', { key, area: null })).body.area).toBeNull()
+      await expectToolError(
+        full,
+        'create_task',
+        { project: 'personal', title: 'x', area: 'Software' },
+        'VALIDATION_ERROR'
+      )
     })
 
     it('a write without tasks:write fails, and so do tasks outside the grant', async () => {

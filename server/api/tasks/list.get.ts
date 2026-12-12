@@ -67,6 +67,9 @@
  *         name: offset
  *         schema: { type: integer, minimum: 0, default: 0 }
  *       - in: query
+ *         name: area
+ *         schema: { type: string, description: "An area id (tasks whose area, own or from their epic, has that area's name in any project in view) or none" }
+ *       - in: query
  *         name: readiness
  *         schema: { type: string, enum: [ready, blocked], description: "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)" }
  *     responses:
@@ -111,6 +114,7 @@ export default defineEventHandler(async (event) => {
         epicId: isSingleProjectFilter(query.project) ? query.epic : undefined,
         q: query.q,
         readiness: query.readiness,
+        area: query.area,
         board: query.board === '1',
       },
       sort: query.sort,

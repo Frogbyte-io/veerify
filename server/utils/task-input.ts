@@ -1,6 +1,7 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
+import { AREA_COLORS, AREA_NAME_MAX, normalizeAreaName } from '~/lib/task-areas'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import {
@@ -62,6 +63,8 @@ const taskFields = {
   assigneeIds,
   labelIds,
   epicId: z.string().min(1).nullable(),
+  // Stage 12G: the task's own area (null: take the epic's).
+  areaId: z.string().min(1).max(200).nullable(),
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
   recurrence: recurrence.nullable(),
@@ -150,6 +153,7 @@ const createTaskObject = z.object({
   assigneeIds: taskFields.assigneeIds.optional(),
   labelIds: taskFields.labelIds.optional(),
   epicId: taskFields.epicId.optional(),
+  areaId: taskFields.areaId.optional(),
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
   recurrence: taskFields.recurrence.optional(),
@@ -220,6 +224,8 @@ const bulkPatch = z
     ...assigneeDelta,
     waitingReason: taskFields.waitingReason.optional(),
     waitingUntil: taskFields.waitingUntil.optional(),
+    // Stage 12G: a task's own area (each item's project is checked).
+    areaId: taskFields.areaId.optional(),
     position: z.number().finite().optional(),
   })
   .strict()
@@ -322,6 +328,8 @@ export const listTasksQuerySchema = z.object({
     .optional(),
   // Computed Ready / Blocked (Stage 12A)
   readiness: z.enum(TASK_READINESS_FILTERS).optional(),
+  // Stage 12G: an area id or 'none', on the effective area (own, else the epic's)
+  area: z.string().trim().min(1).max(200).optional(),
   ...dueQuery,
 })
 
@@ -343,7 +351,7 @@ export const myTasksQuerySchema = z.object({
 
 /** All projects: the project board filters (no epic or feedback, which belong to one project) and paging. */
 export const allTasksQuerySchema = listTasksQuerySchema
-  .omit({ epic: true, feedback: true, labels: true })
+  .omit({ epic: true, feedback: true, labels: true, area: true })
   .extend(paging)
 
 /** The Tasks page's list (Stage 11): the filters of `lib/task-view-config.ts`, plus search, sort and paging. */
@@ -393,6 +401,13 @@ export const taskListQuerySchema = z
       .transform((value) => value || undefined),
     q: z.string().trim().min(2).max(100).optional(),
     readiness: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_READINESS_FILTERS).optional()),
+    // Stage 12G: an area id (matched by name across the projects in view) or 'none'.
+    area: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
@@ -450,11 +465,40 @@ export const updateTaskLabelSchema = createTaskLabelSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+/** Stage 12G: a project area (name unique in the project ignoring case, a colour token of `AREA_COLORS`). */
+const areaFields = {
+  name: z
+    .string()
+    .transform(normalizeAreaName)
+    .pipe(
+      z.string().min(1, 'Name the area').max(AREA_NAME_MAX, `Area names must be ${AREA_NAME_MAX} characters or fewer`)
+    ),
+  color: z.enum(AREA_COLORS),
+  position: z.number().finite(),
+}
+
+/** A new area at the end of the lanes; without a colour the first one not used yet. */
+export const createTaskAreaSchema = z.object({
+  name: areaFields.name,
+  color: areaFields.color.optional(),
+})
+
+export const updateTaskAreaSchema = z
+  .object({
+    name: areaFields.name.optional(),
+    color: areaFields.color.optional(),
+    position: areaFields.position.optional(),
+  })
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 const epicFields = {
   title: z.string().trim().min(1, 'Title is required').max(200, 'Title must be 200 characters or fewer'),
   description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
   status: z.enum(EPIC_STATUSES),
   targetDate: calendarDate.nullable(),
+  // Stage 12G: an area of the project, and a top-level epic of the project to nest under (one level).
+  areaId: z.string().min(1).max(200).nullable(),
+  parentEpicId: z.string().min(1).max(200).nullable(),
 }
 
 export const createEpicSchema = z.object({
@@ -462,6 +506,8 @@ export const createEpicSchema = z.object({
   description: epicFields.description.optional(),
   status: epicFields.status.optional(),
   targetDate: epicFields.targetDate.optional(),
+  areaId: epicFields.areaId.optional(),
+  parentEpicId: epicFields.parentEpicId.optional(),
 })
 
 export const updateEpicSchema = createEpicSchema

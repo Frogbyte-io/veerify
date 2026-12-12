@@ -312,6 +312,24 @@ you can open: key, title, status, readiness), `needsHidden` (open needs in proje
 4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
    `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
 
+### "Sort this project's work into areas and see the map"
+
+A project has areas (Hardware, Firmware, Software…; Stage 12G). An epic has an area and may sit inside one top-level
+epic (`parentEpicId`, one level); a task takes its epic's area (or the epic's parent's) unless it has its own
+(`areaId`). Every task response carries `areaId` (its own) and `area` (`{ id, name, color, inherited: epic | parent |
+null }`).
+
+1. `GET /api/tasks/projects/{projectId}/areas` lists them. Project admins add the defaults with `POST …/areas/defaults`
+   (Hardware, Firmware, Software, Mechanical, Ops), or one with `POST …/areas` `{ "name": "Optics" }`; `PATCH` /
+   `DELETE …/areas/{areaId}` rename, recolour (`orange`, `teal`, `violet`, `green`, `slate`, `pink`, `olive`, `blue`,
+   `red`, `amber`), reorder (`position`) or remove one.
+2. Put epics in areas and under a parent: `PATCH …/epics/{epicKey}` `{ "areaId": "…", "parentEpicId": "…" }`. A task
+   that belongs elsewhere: `PATCH …/{taskKey}` `{ "areaId": "…" }` (`null` takes the epic's again).
+3. `GET /api/tasks/list?project={projectId}&area={areaId}` filters by area (`none`: no area).
+4. `GET …/map` (epics with progress, the suggested order between epics, tasks without an epic per area) and
+   `GET …/epics/{epicKey}/map` (the epic's tasks, linked tasks outside it and the dependency edges) are what the Map
+   layout draws; `set_task_dependencies` adds the arrows.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
@@ -508,9 +526,9 @@ No `call_api`, no imports, no mail setup. Tools you did not allow are not offere
 | `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
 | `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
 | `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready` and `waiting`       |
-| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
+| `get_task`                      | `tasks:read`                   | One task by key with comments, your reminders, `needs` / `unlocks` / `ready`, `waiting`, `area`  |
+| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you, `area` by name                           |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title, `area` (null: the epic's)                 |
 | `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |
 | `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                 |
 | `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |
