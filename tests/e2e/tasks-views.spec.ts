@@ -75,7 +75,9 @@ const params = (page: Page) => Object.fromEntries(new URL(page.url()).searchPara
 test('saves a private view and a shared one; the URL then names only the view', async ({ page }) => {
   test.slow()
   await login(page)
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Views A ${RUN}`, slug: SLUG_A } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Views A ${RUN}`, slug: SLUG_A },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectA = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG_A}`, { data: { settings: { tasksEnabled: true } } })
@@ -182,7 +184,7 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
   // The admin (workspace owner) saves All tasks as a board for everyone.
   await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
   // Interactive first: a click on the server-rendered layout switch before hydration does nothing.
-  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
   await page.getByTestId('tasks-layout-board').click({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-save-view').click()
   await page.getByTestId('task-view-save-default').click()
@@ -232,7 +234,7 @@ test('a link to a saved view of another of my workspaces switches there and open
     const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
     expect(toW2.ok(), await toW2.text()).toBeTruthy()
     const madeW2 = await page.request.post('/api/projects', {
-      data: { name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
+      data: { tools: ['feedbackEnabled'], name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
     })
     expect(madeW2.status(), await madeW2.text()).toBe(201)
     const w2Id = (await madeW2.json()).data.project.id as string
@@ -272,6 +274,8 @@ test('the same link followed inside the app switches too; a switch back drops th
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
     await page.goto(`/tasks?view=all&project=${projectA}`, { waitUntil: 'domcontentloaded' })
     await expect(shown(page, highKey)).toBeVisible({ timeout: PAGE_LOAD })
+    // The router below is the hydrated app's: wait for it.
+    await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
     // A client-side navigation (the page instance is reused) to W2's view.
     await page.evaluate(async (viewId) => {
       const host = document.querySelector('#__nuxt') as unknown as {
@@ -352,6 +356,8 @@ test('a view saved after another tab switched workspace is saved in the workspac
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
     await page.goto('/tasks?view=all&layout=list', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('tasks-view-title')).toContainText('All tasks', { timeout: PAGE_LOAD })
+    // Interactive first: a click on the server-rendered chip before hydration does nothing.
+    await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
     await chooseTaskChip(page, 'priority', 'High')
     const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: w2.orgId } })
     expect(toW2.ok(), await toW2.text()).toBeTruthy()

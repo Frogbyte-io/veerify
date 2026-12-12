@@ -13,7 +13,7 @@
  *     responses:
  *       200: { description: Feedback linked }
  *       400: { description: Feedback is not part of this project }
- *       403: { description: Not a member of this inbox or a project admin }
+ *       403: { description: "Not a member of this inbox or a project admin, or the project's Feedback tool is off" }
  *       404: { description: Conversation or feedback not found }
  *       409: { description: Conversation already has linked feedback }
  */
@@ -30,6 +30,7 @@ import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import { db } from '~/server/database/drizzle'
 import { contactLink, conversation, conversationMessage } from '~/server/database/schema/support'
 import { feedback } from '~/server/database/schema/feedback'
+import { requireFeedbackOnForProject } from '~/server/utils/feedback-access'
 
 const bodySchema = z.object({ feedbackId: z.string().min(1) })
 
@@ -38,6 +39,8 @@ export default defineEventHandler(async (event) => {
   const conversationId = getRouterParam(event, 'id') as string
   const body = await validateBody(event, bodySchema)
   const accessibleConversation = await requireConversationAccess(conversationId, session.user.id)
+  // Converting or linking needs the project's Feedback tool
+  await requireFeedbackOnForProject(accessibleConversation.projectId)
   const now = new Date()
 
   const result = await db.transaction(async (tx) => {

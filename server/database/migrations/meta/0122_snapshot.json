@@ -1,5 +1,5 @@
 {
-  "id": "cbc494f8-5724-4fe0-8590-9c2dee316414",
+  "id": "890c081a-f233-44a5-aad2-65d4f65ff981",
   "prevId": "6bce7d63-4886-4b31-bab7-a6c9aba3bd3b",
   "version": "7",
   "dialect": "postgresql",
@@ -15777,6 +15777,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "heartbeat_resumed_at": {
+          "name": "heartbeat_resumed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
         "claimed_until": {
           "name": "claimed_until",
           "type": "timestamp",
@@ -16908,24 +16914,6 @@
           "notNull": true,
           "default": "'backlog'"
         },
-        "waiting_reason": {
-          "name": "waiting_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "waiting_until": {
-          "name": "waiting_until",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "waiting_since": {
-          "name": "waiting_since",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "priority": {
           "name": "priority",
           "type": "text",
@@ -17133,22 +17121,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "task_waiting_until_idx": {
-          "name": "task_waiting_until_idx",
-          "columns": [
-            {
-              "expression": "waiting_until",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"task\".\"status\" = 'waiting' and \"task\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -17245,7 +17217,7 @@
         },
         "task_status_check": {
           "name": "task_status_check",
-          "value": "\"task\".\"status\" in ('backlog','todo','in_progress','waiting','review','done')"
+          "value": "\"task\".\"status\" in ('backlog','todo','in_progress','review','done')"
         },
         "task_priority_check": {
           "name": "task_priority_check",
@@ -17594,112 +17566,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.task_dependency": {
-      "name": "task_dependency",
-      "schema": "",
-      "columns": {
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "needs_task_id": {
-          "name": "needs_task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_dependency_needs_idx": {
-          "name": "task_dependency_needs_idx",
-          "columns": [
-            {
-              "expression": "needs_task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_dependency_task_id_task_id_fk": {
-          "name": "task_dependency_task_id_task_id_fk",
-          "tableFrom": "task_dependency",
-          "tableTo": "task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_dependency_needs_task_id_task_id_fk": {
-          "name": "task_dependency_needs_task_id_task_id_fk",
-          "tableFrom": "task_dependency",
-          "tableTo": "task",
-          "columnsFrom": [
-            "needs_task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_dependency_created_by_user_id_user_id_fk": {
-          "name": "task_dependency_created_by_user_id_user_id_fk",
-          "tableFrom": "task_dependency",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "task_dependency_task_id_needs_task_id_pk": {
-          "name": "task_dependency_task_id_needs_task_id_pk",
-          "columns": [
-            "task_id",
-            "needs_task_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "task_dependency_self_check": {
-          "name": "task_dependency_self_check",
-          "value": "\"task_dependency\".\"task_id\" <> \"task_dependency\".\"needs_task_id\""
-        }
-      },
       "isRLSEnabled": false
     },
     "public.task_feedback_link": {
@@ -19071,7 +18937,7 @@
       "checkConstraints": {
         "task_view_builtin_key_check": {
           "name": "task_view_builtin_key_check",
-          "value": "\"task_view_builtin\".\"builtin\" in ('my','all','waiting')"
+          "value": "\"task_view_builtin\".\"builtin\" in ('my','all')"
         }
       },
       "isRLSEnabled": false

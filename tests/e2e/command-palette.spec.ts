@@ -29,7 +29,7 @@ async function login(page: Page, projectId = onProjectId) {
 }
 
 async function createProject(page: Page, name: string, slug: string, settings: Record<string, boolean>) {
-  const created = await page.request.post('/api/projects', { data: { name, slug } })
+  const created = await page.request.post('/api/projects', { data: { tools: ['feedbackEnabled'], name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const id = (await created.json()).data.project.id as string
   const updated = await page.request.put(`/api/projects/${slug}`, { data: { settings } })
