@@ -239,6 +239,12 @@
             <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
+        <div v-if="!isPersonal" class="space-y-1" data-testid="task-area">
+          <span class="text-xs text-muted-foreground">Area</span>
+          <div>
+            <TaskAreaMenu :task="task" :areas="areas" :disabled="busy" @save="save($event)" />
+          </div>
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">Start</span>
@@ -952,7 +958,7 @@ export default {
       if (this.notFound || this.redirecting) return
       // Who is looking decides whether "Move to personal" shows; the page works without it.
       const me = this.isPersonal ? Promise.resolve() : this.loadMe().catch(() => {})
-      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels()])
+      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels(), this.loadAreas()])
       // `?move=` waits for the task and for who is looking (which decides whether Move is offered).
       await me
       this.openMoveFromLink()
@@ -1028,7 +1034,10 @@ export default {
     async onTasksRealtimeChange() {
       // Labels are re-read even while the page loads (loadLabels keeps only its latest answer for this project), so
       // a label deleted meanwhile is never offered.
-      if (this.project && !this.isPersonal) this.loadLabels()
+      if (this.project && !this.isPersonal) {
+        this.loadLabels()
+        this.loadAreas()
+      }
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()

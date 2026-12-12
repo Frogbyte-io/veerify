@@ -170,6 +170,7 @@
             :members="members"
             :labels="labels"
             :epics="epics"
+            :areas="areas"
             :api="spaceApi"
             :disabled="loading"
             :busy="busyFields"
@@ -219,6 +220,7 @@
             :members="members"
             :labels="labels"
             :epics="epics"
+            :areas="areas"
             :api="spaceApi"
             :disabled="loading"
             :busy="busyFields"
@@ -341,6 +343,7 @@ const PATCH_FIELDS = {
   priority: 'priority',
   dueDate: 'due',
   epicId: 'epic',
+  areaId: 'area',
   addAssigneeIds: 'assignees',
   removeAssigneeIds: 'assignees',
   addLabelIds: 'labels',
@@ -398,6 +401,7 @@ export default {
       saves: 0,
       labels: [],
       epics: [],
+      areas: [],
       /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
       busyFields: {},
       /** The project has a repository a new issue can go to (reported by `TaskGithubCreate`). */
@@ -560,11 +564,12 @@ export default {
         const project = space !== PERSONAL_SPACE
         // People, labels and epics feed the editable fields; the task shows without them.
         const optional = (path) => (project ? $fetch(`${base}/${path}`).catch(() => null) : Promise.resolve(null))
-        const [response, people, labels, epics] = await Promise.all([
+        const [response, people, labels, epics, areas] = await Promise.all([
           this.readTask(base, id || key, key, space),
           optional('assignees'),
           optional('labels'),
           optional('epics'),
+          optional('areas'),
         ])
         if (!current()) return
         // A save answered meanwhile shows something newer than this read.
@@ -580,6 +585,7 @@ export default {
         this.members = people?.data || []
         this.labels = labels?.data || []
         this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
+        this.areas = areas?.data || []
       } catch (err) {
         // A quiet refresh keeps the task through a failed read, but not when the task is gone (deleted, no access).
         const gone = (err?.statusCode ?? err?.response?.status) === 404

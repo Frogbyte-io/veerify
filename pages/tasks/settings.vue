@@ -2,7 +2,7 @@
   <PageContainer width="narrow" data-testid="tasks-settings-page">
     <PageHeader
       title="Tasks settings"
-      description="Task keys, Done retention, labels and GitHub"
+      description="Task keys, Done retention, labels, areas and GitHub"
       back-to="/tasks"
       back-label="Back to tasks"
     />
@@ -94,6 +94,13 @@
           :project-id="project.id"
           :is-admin="isAdmin"
         />
+        <TaskAreasSettings
+          v-if="warm.includes('areas')"
+          v-show="active === 'areas'"
+          ref="areas"
+          :project-id="project.id"
+          :is-admin="isAdmin"
+        />
         <div v-if="warm.includes('github')" v-show="active === 'github'" class="space-y-6">
           <TaskGithubStatus :project-id="project.id" />
           <TaskGithubRepos :project-id="project.id" />
@@ -122,6 +129,7 @@ export default {
       tabs: [
         { id: 'general', label: 'General', icon: 'lucide:settings' },
         { id: 'labels', label: 'Labels', icon: 'lucide:tags' },
+        { id: 'areas', label: 'Areas', icon: 'lucide:layout-grid' },
         { id: 'github', label: 'GitHub', icon: 'lucide:github' },
       ],
     }
@@ -160,9 +168,10 @@ export default {
       if (run === this.bootstrapRun) this.apply(response.data)
     },
 
-    /** Labels made from a picker or changed in another tab show up in the Labels tab. */
+    /** Labels made from a picker or changed in another tab show up in the Labels tab (areas likewise). */
     onTasksRealtimeChange() {
       this.$refs.labels?.load({ quiet: true })
+      this.$refs.areas?.load({ quiet: true })
     },
 
     apply(settings) {

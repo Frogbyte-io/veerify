@@ -39,6 +39,9 @@ const tasksPageMixin = {
       // The project's labels: { id, name, color, taskCount }, by name (none for personal tasks).
       labels: [] as { id: string; name: string; color: string; taskCount: number }[],
       labelsRequest: 0,
+      // The project's areas (Stage 12G): { id, name, color, position }, in lane order.
+      areas: [] as { id: string; name: string; color: string; position: number }[],
+      areasRequest: 0,
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
@@ -307,6 +310,18 @@ const tasksPageMixin = {
         if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response?.data || []
       } catch {
         // Tasks still work; a failed refresh keeps the choices already shown.
+      }
+    },
+
+    async loadAreas(this: Host) {
+      if (!this.project?.id || this.isPersonal) return
+      const projectId = this.project.id
+      const request = ++this.areasRequest
+      try {
+        const response: any = await $fetch(this.tasksApi('/areas'))
+        if (request === this.areasRequest && this.project?.id === projectId) this.areas = response?.data || []
+      } catch {
+        // Tasks still work; a failed refresh keeps the areas already shown.
       }
     },
 

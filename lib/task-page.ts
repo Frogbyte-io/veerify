@@ -53,6 +53,7 @@ type GroupableTask = {
   dueDate?: string | null
   labels?: { id: string; name: string; color: string }[]
   assignees?: { id: string; name: string }[]
+  area?: { id: string; name: string } | null
 }
 
 type ProjectRef = { id: string; name: string; isWorkspace?: boolean; isPersonal?: boolean }
@@ -67,7 +68,12 @@ export function groupTasksForView<T extends GroupableTask>(
   group: string,
   projects: readonly ProjectRef[],
   today: string,
-  options: { assignee?: string; assigneeName?: string } = {}
+  options: {
+    assignee?: string
+    assigneeName?: string
+    /** Area names in lane order (Stage 12G), for `area` grouping; others follow by name. */
+    areaOrder?: readonly string[]
+  } = {}
 ): TaskGroup<T>[] {
   const realProjects = projects.filter((project) => !project.isPersonal)
   switch (group) {
@@ -105,9 +111,43 @@ export function groupTasksForView<T extends GroupableTask>(
       if (personal.length) groups.push({ id: PERSONAL_SPACE, label: 'Personal', tasks: personal })
       return groups
     }
+    case 'area':
+      return groupTasksByArea(tasks, options.areaOrder ?? [])
     default:
       return tasks.length ? [{ id: 'all', label: '', tasks: [...tasks] }] : []
   }
+}
+
+/**
+ * Stage 12G: one group per area name (ignoring case, so default areas of several projects line up), in `areaOrder`
+ * first, then by name; "No area" last. A group's id is the lowercased name (`none` for no area).
+ */
+export function groupTasksByArea<T extends { area?: { id: string; name: string } | null }>(
+  tasks: readonly T[],
+  areaOrder: readonly string[] = []
+): TaskGroup<T>[] {
+  const byName = new Map<string, TaskGroup<T>>()
+  const none: T[] = []
+  for (const task of tasks) {
+    if (!task.area) {
+      none.push(task)
+      continue
+    }
+    const key = task.area.name.toLowerCase()
+    const group = byName.get(key) ?? { id: `area:${key}`, label: task.area.name, tasks: [] }
+    group.tasks.push(task)
+    byName.set(key, group)
+  }
+  const rank = new Map(areaOrder.map((name, index) => [name.toLowerCase(), index]))
+  const groups = [...byName.entries()]
+    .sort(([a, ga], [b, gb]) => {
+      const ra = rank.get(a) ?? Number.MAX_SAFE_INTEGER
+      const rb = rank.get(b) ?? Number.MAX_SAFE_INTEGER
+      return ra - rb || ga.label.localeCompare(gb.label)
+    })
+    .map(([, group]) => group)
+  if (none.length) groups.push({ id: 'none', label: 'No area', tasks: none })
+  return groups
 }
 
 /**

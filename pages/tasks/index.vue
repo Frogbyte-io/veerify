@@ -276,6 +276,19 @@
             @update="setFilter('epic', $event)"
           />
           <TaskFilterChip
+            label="Area"
+            show-label
+            testid="area"
+            searchable
+            :value="state.area"
+            :options="areaOptions"
+            :changed="changedKeys.includes('area')"
+            :loading="areasLoading"
+            :error="areasError"
+            @load="loadAreas"
+            @update="setFilter('area', $event)"
+          />
+          <TaskFilterChip
             v-if="state.layout === 'list'"
             label="Group"
             show-label
@@ -300,7 +313,7 @@
             @update="setFilter('sort', $event)"
           />
           <Button
-            v-if="state.layout !== 'timeline'"
+            v-if="state.layout !== 'timeline' && state.layout !== 'map'"
             size="sm"
             class="h-8 shrink-0 rounded-full"
             :variant="selectMode ? 'secondary' : 'ghost'"
@@ -340,7 +353,19 @@
           {{ refreshError || moreError }}
         </p>
 
-        <TaskPullRefresh :refresh="pullRefresh" :disabled="loading">
+        <!-- Stage 12G: the Map reads the whole project itself (the list's other filters, loading and errors do not apply). -->
+        <TaskMap
+          v-if="state.layout === 'map'"
+          :project-id="singleProjectId"
+          :projects="realProjects"
+          :epic-ref="mapEpicRef"
+          :refresh-token="mapRefresh"
+          :can-manage="Boolean(settingsLink)"
+          @update:epic-ref="setMapEpic"
+          @select-project="setFilter('project', $event)"
+          @open="openTaskFromMap"
+        />
+        <TaskPullRefresh v-else :refresh="pullRefresh" :disabled="loading">
           <div v-if="loading" class="space-y-2" data-testid="tasks-loading">
             <Skeleton v-for="n in 6" :key="n" class="h-12 w-full rounded-lg" />
           </div>
@@ -508,7 +533,7 @@
       <Icon name="lucide:plus" class="size-6 text-2xl" />
     </Button>
     <TaskBulkBar
-      v-if="selectMode && state.layout !== 'timeline' && !loading && !error"
+      v-if="selectMode && state.layout !== 'timeline' && state.layout !== 'map' && !loading && !error"
       :tasks="selectedTasks"
       @update="bulkUpdateSelected"
       @delete="bulkDeleteSelected"
@@ -665,6 +690,7 @@ import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
+import { areaColorVar } from '~/lib/task-areas'
 import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskWaitingAskMixin from '~/lib/task-waiting-ask-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
@@ -755,6 +781,14 @@ export default {
       epicsFor: null,
       epicsLoading: false,
       epicsError: '',
+      // Areas of the projects in view (Stage 12G): the Area chip and the order of Group by area.
+      areasRequest: 0,
+      areas: [],
+      areasFor: null,
+      areasLoading: false,
+      areasError: '',
+      // Bumped on realtime changes: the Map reads again.
+      mapRefresh: 0,
       searchOpen: Boolean(this.$route.query.q),
       searchText: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       // The `q` last read from or written to the URL: a different one there came from navigation, not typing.
@@ -806,6 +840,7 @@ export default {
         { value: 'board', label: 'Board', icon: 'lucide:kanban' },
         { value: 'people', label: 'People', icon: 'lucide:users' },
         { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
+        { value: 'map', label: 'Map', icon: 'lucide:map' },
       ],
     }
   },
@@ -968,6 +1003,27 @@ export default {
         ...this.epics.map((epic) => ({ value: epic.id, label: `${epic.key} ${epic.title}` })),
       ]
     },
+    /** Areas match by name across projects (Stage 12G): one option per name. */
+    areaOptions() {
+      const byName = new Map()
+      for (const area of this.areas) {
+        const key = area.name.toLowerCase()
+        if (!byName.has(key)) byName.set(key, area)
+      }
+      const options = [
+        { value: '', label: 'Any area' },
+        { value: 'none', label: 'No area' },
+        ...[...byName.values()].map((area) => ({ value: area.id, label: area.name, color: areaColorVar(area.color) })),
+      ]
+      const value = this.state.area
+      if (value && !options.some((option) => option.value === value)) options.push({ value, label: 'Area' })
+      return options
+    },
+    /** The epic the Map shows (`?mapEpic=`, not part of views). */
+    mapEpicRef() {
+      const value = this.$route.query.mapEpic
+      return typeof value === 'string' ? value : ''
+    },
     groupOptions() {
       return [
         { value: 'none', label: 'None' },
@@ -977,6 +1033,7 @@ export default {
         { value: 'assignee', label: 'Assignee' },
         { value: 'due', label: 'Due date' },
         { value: 'label', label: 'Label' },
+        { value: 'area', label: 'Area' },
       ]
     },
     sortOptions() {
@@ -1008,7 +1065,11 @@ export default {
     groups() {
       const assignee = this.state.assignee || ''
       const assigneeName = this.people.find((person) => person.id === assignee)?.name || ''
-      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), { assignee, assigneeName })
+      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), {
+        assignee,
+        assigneeName,
+        areaOrder: this.areas.map((area) => area.name),
+      })
     },
     countText() {
       const n = this.tasks.length
@@ -1228,6 +1289,8 @@ export default {
       const before = listQueryKey(this.state, this.currentSearch())
       this.state = next
       this.writeViewState(next)
+      // Group by area orders its groups by the areas' lanes (Stage 12G); grouping alone does not reload the list.
+      if (name === 'group' && value === 'area') this.loadAreas()
       if (listQueryKey(next, this.currentSearch()) !== before) this.load()
     },
 
@@ -1326,10 +1389,12 @@ export default {
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
+      this.areasFor = null
       this.peopleRequest++
       this.labelsRequest++
       this.epicsRequest++
-      this.peopleLoading = this.labelsLoading = this.epicsLoading = false
+      this.areasRequest++
+      this.peopleLoading = this.labelsLoading = this.epicsLoading = this.areasLoading = false
       this.request++
       this.loading = true
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
@@ -1471,6 +1536,7 @@ export default {
       if (labels && labels !== 'none') this.loadLabels()
       if (assignee && assignee !== 'mine' && assignee !== 'none') this.loadPeople()
       if (epic && epic !== 'none' && this.singleProjectId) this.loadEpics()
+      if ((this.state.area && this.state.area !== 'none') || this.state.group === 'area') this.loadAreas()
     },
 
     scheduleCounts() {
@@ -1543,6 +1609,43 @@ export default {
       } finally {
         if (request === this.labelsRequest) this.labelsLoading = false
       }
+    },
+
+    /** Areas of the projects in view, in lane order per project (one request per project, like labels). */
+    async loadAreas() {
+      const ids = this.labelProjectIds()
+      const key = ids.join(',')
+      const request = ++this.areasRequest
+      if (this.areasFor === key && !this.areasError) {
+        this.areasLoading = false
+        return
+      }
+      this.areasLoading = true
+      this.areasError = ''
+      try {
+        const lists = await Promise.all(
+          ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/areas`))
+        )
+        if (request !== this.areasRequest || this.left || this.labelProjectIds().join(',') !== key) return
+        this.areas = lists.flatMap((response) => response?.data || [])
+        this.areasFor = key
+      } catch (err) {
+        if (request === this.areasRequest) this.areasError = apiErrorMessage(err, 'Could not load areas')
+      } finally {
+        if (request === this.areasRequest) this.areasLoading = false
+      }
+    },
+
+    /** The Map's epic (Stage 12G): in the URL so Back returns to the project map; never part of a view. */
+    setMapEpic(ref) {
+      const query = { ...this.$route.query }
+      if (ref) query.mapEpic = ref
+      else delete query.mapEpic
+      this.$router.push({ query })
+    },
+
+    openTaskFromMap(node) {
+      this.$router.push(this.taskLink(node))
     },
 
     async loadEpics() {
@@ -1629,6 +1732,7 @@ export default {
         this.refresh()
         // The selected task may have changed too (a pull request linked or merged).
         this.paneReload++
+        this.mapRefresh++
       })
     },
 
