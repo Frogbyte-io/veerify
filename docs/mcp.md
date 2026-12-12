@@ -50,24 +50,26 @@ request, send these headers (on the MCP connection or on direct API calls):
 
 ## 4. Tools
 
-| Tool                    | Purpose                                                              |
-| ----------------------- | -------------------------------------------------------------------- |
-| `whoami`                | The user, credential type, workspace/project and `contextPinned`     |
-| `list_workspaces`       | Workspaces you belong to, with your role                             |
-| `list_projects`         | Projects you can open                                                |
-| `set_context`           | Change the key's stored workspace and project                        |
-| `search_api`            | Find API operations by keyword or tag, or fetch one by `operationId` |
-| `call_api`              | Call an operation: `method`, `path`, optional `query` and `body`     |
-| `import_*`              | Move feedback from another tool into a project (see section 6)       |
-| `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
-| `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
-| `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
-| `get_project_plan`      | A whole project in one call: outline, epics, areas (see below)       |
-| `propose_plan_changes`  | Suggest plan changes for people to review; applies nothing           |
-| `get_my_focus`          | Today's picks (Plan my day) and Suggested for you, each with why     |
-| `plan_my_day`           | Set today's picks by task key (replaces the day)                     |
-| `sort_tasks`            | Sort a project's new tasks: priority, when to start, who (see below) |
-| `library_*`             | The task library: list kits and blueprints, add tasks from a kit     |
+| Tool                       | Purpose                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `whoami`                   | The user, credential type, workspace/project and `contextPinned`                         |
+| `list_workspaces`          | Workspaces you belong to, with your role                                                 |
+| `list_projects`            | Projects you can open                                                                    |
+| `set_context`              | Change the key's stored workspace and project                                            |
+| `search_api`               | Find API operations by keyword or tag, or fetch one by `operationId`                     |
+| `call_api`                 | Call an operation: `method`, `path`, optional `query` and `body`                         |
+| `import_*`                 | Move feedback from another tool into a project (see section 6)                           |
+| `mail_*`                   | Email domains, addresses and forwarding for a project (see below)                        |
+| `list_ready_tasks`         | Tasks that can start now (To do, nothing they need is open)                              |
+| `set_task_dependencies`    | Link tasks ("task needs needs"), with `dry_run` (see below)                              |
+| `get_project_plan`         | A whole project in one call: outline, epics, areas (see below)                           |
+| `propose_plan_changes`     | Suggest plan changes for people to review; applies nothing                               |
+| `get_my_focus`             | Today's picks (Plan my day) and Suggested for you, each with why                         |
+| `plan_my_day`              | Set today's picks by task key (replaces the day)                                         |
+| `sort_tasks`               | Sort a project's new tasks: priority, when to start, who (see below)                     |
+| `library_*`                | The task library: list kits and blueprints, add tasks from a kit                         |
+| `get_meeting_agenda`       | A project's weekly meeting agenda; `start: true` starts or joins the meeting (see below) |
+| `record_meeting_decisions` | Record meeting decisions (writes the tasks); `end: true` sends the recap                 |
 
 ### What `call_api` refuses, and why
 
@@ -422,6 +424,27 @@ Planning reads the whole project and suggests many changes at once; people decid
 People can ask the same panel for suggestions from the workspace's own AI key (`POST …/plan-proposals/generate`,
 5 per 10 minutes). `sort_tasks` (Stage 12D, sorting new tasks in rounds) joins this recipe when it ships. Checklist
 counts join `get_project_plan` with Stage 12B, and `missing_tasks` opens the task library with Stage 12F.
+
+### "Run our weekly meeting"
+
+A project's weekly meeting (Tasks → Meeting) goes through what changed since the last one: **wins** (done since),
+**stuck** (overdue, or In progress / Review with no status change for 7 days, with `reasons`), **unowned** (To do with
+nobody on it, each with a `suggestedOwner` when someone worked on that epic or type lately) and **new** (created
+since). Each decision is written to its task at once and kept on the meeting.
+
+1. `get_meeting_agenda` (the active project, or `project`) previews the agenda; nothing is stored. Go through it with
+   the user.
+2. `get_meeting_agenda` with `start: true` starts the meeting (or joins the one open on the board) and returns its
+   `meetingId`, the agenda frozen for this meeting and the decisions so far.
+3. `record_meeting_decisions` with `meeting` and `decisions`: per task (`task`: key or id) its `step` and either a
+   `note` (`on_track`, `not_now`, `keep`: logged, nothing changes) or the fields to change (`priority`, `status`,
+   `dueDate`, `assignee`: a `userId` from `people` or `up_for_grabs`). A task changed since it was read fails with the
+   others still running; read the meeting again and retry.
+4. `end: true` (with the last decisions, or alone) ends the meeting and posts the recap, per person, to the project's
+   Discord webhooks that take `meeting_recap`. The meeting and its recap stay in the history.
+
+Over `call_api`: `GET /api/tasks/projects/{projectId}/meeting`, `POST …/meetings`, `POST …/meetings/{id}/decisions`
+(also `sort` and `create`), `POST …/meetings/{id}/decisions/{decisionId}/undo` and `POST …/meetings/{id}/end`.
 
 ## 6. Importing feedback from another tool
 

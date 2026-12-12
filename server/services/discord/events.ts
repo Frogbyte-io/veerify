@@ -1,3 +1,5 @@
+import type { MeetingRecap } from '~/lib/task-meeting'
+
 /** The project events a Discord webhook can subscribe to. Keys are stored in `discord_webhook.events`. */
 export const DISCORD_EVENT_TYPES = [
   'new_feedback',
@@ -8,6 +10,7 @@ export const DISCORD_EVENT_TYPES = [
   'sla_breach',
   'monitor_down',
   'monitor_up',
+  'meeting_recap',
 ] as const
 
 export type DiscordEventType = (typeof DISCORD_EVENT_TYPES)[number]
@@ -83,4 +86,10 @@ export type DiscordEvent =
       monitor: DiscordMonitorRef
       message: string
       downMinutes: number
+    }
+  | {
+      /** A Tasks meeting ended (Stage 12H): its recap. */
+      type: 'meeting_recap'
+      meeting: { id: string; projectId: string; name: string }
+      recap: MeetingRecap
     }

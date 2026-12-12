@@ -28,6 +28,7 @@ export const MCP_INSTRUCTIONS = [
   'For task planning, `list_ready_tasks` lists tasks that can start now (nothing they need is open) and `set_task_dependencies` links tasks ("task needs needs"); run it with dry_run first and show the user the plan. `get_my_focus` shows what the user picked for today and what is suggested to them; `plan_my_day` sets today\'s picks.',
   "To sort a project's new tasks (priority, when to start, who), call `sort_tasks` to list them, then with your `decisions` (or `suggest: true`), show the user the changes and call it again with `apply: true`.",
   'For the task library (kits of common tasks), call library_list, then library_add_tasks with the project, kit, epic and the variables the blueprints use.',
+  "To run a project's weekly meeting, call `get_meeting_agenda` with `start: true`, go through stuck, unowned and new tasks with the user, record each decision with `record_meeting_decisions`, and end it with `end: true` to send the recap.",
   'Results are JSON. API failures come back as a tool error whose content is `{ status, body }`, where body is `{ success: false, error: { code, message } }`.',
 ].join('\n')
 

@@ -130,6 +130,8 @@ describe('createVeerifyMcpServer', () => {
         'get_my_focus',
         'plan_my_day',
         'sort_tasks',
+        'get_meeting_agenda',
+        'record_meeting_decisions',
       ].sort()
     )
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]))

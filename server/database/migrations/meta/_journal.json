@@ -911,6 +911,13 @@
       "when": 1797114644437,
       "tag": "0129_big_princess_powerful",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1797115577211,
+      "tag": "0130_clear_lord_hawal",
+      "breakpoints": true
     }
   ]
 }
