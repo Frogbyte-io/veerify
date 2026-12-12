@@ -348,7 +348,7 @@ export default {
       },
     },
     projectId(value, previous) {
-      if (!this.open || !previous || this.syncing) return
+      if (!this.open || this.syncing || value === previous) return
       this.epicId = ''
       this.loadTarget()
     },

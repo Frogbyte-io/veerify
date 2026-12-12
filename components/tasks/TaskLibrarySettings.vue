@@ -372,8 +372,6 @@ export default {
   props: {
     /** The workspace (the project's). */
     organizationId: { type: String, default: '' },
-    /** Workspace owner or admin: may delete what others added. */
-    isWorkspaceAdmin: { type: Boolean, default: false },
   },
   data() {
     return {
@@ -387,6 +385,8 @@ export default {
       kitForm: null,
       deleteTarget: null,
       userId: '',
+      // Workspace owner or admin (from the library answer): may delete what others added.
+      canDeleteAll: false,
       typeOptions: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorityOptions: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
       selectClass: 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm',
@@ -417,6 +417,7 @@ export default {
       try {
         const response = await $fetch('/api/tasks/library', { query: this.base() })
         this.library = { blueprints: response.data.blueprints || [], kits: response.data.kits || [] }
+        this.canDeleteAll = Boolean(response.data.canDeleteAll)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the task library')
       } finally {
@@ -424,7 +425,7 @@ export default {
       }
     },
     mayDelete(item) {
-      return this.isWorkspaceAdmin || (this.userId && item.createdByUserId === this.userId)
+      return this.canDeleteAll || (this.userId && item.createdByUserId === this.userId)
     },
     kitNames(blueprint) {
       return blueprint.kitIds.map((id) => this.library.kits.find((kit) => kit.id === id)?.name).filter(Boolean)
