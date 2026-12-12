@@ -1,5 +1,7 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
+import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
 import { z } from 'zod'
+import { normalizeChecklistText, TASK_CHECKLIST_MAX, TASK_CHECKLIST_TEXT_MAX } from '~/lib/task-checklist'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { AREA_COLORS, AREA_NAME_MAX, normalizeAreaName } from '~/lib/task-areas'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
@@ -44,6 +46,9 @@ const calendarDate = z
     const date = new Date(`${value}T00:00:00Z`)
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
   }, 'Not a valid date')
+
+/** A person's calendar day (Stage 12E: Plan my day, suggestions). */
+export const taskDaySchema = calendarDate
 
 /** A repeat rule (`lib/task-recurrence.ts`), stored in its canonical form. */
 const recurrence = z
@@ -412,6 +417,8 @@ export const taskListQuerySchema = z
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
+    // Stage 12E: Done on or after this date (UTC midnight) or instant (the viewer's own midnight; Done this week).
+    completedFrom: z.union([calendarDate, z.iso.datetime({ offset: true })]).optional(),
   })
   .extend(paging)
 
@@ -617,6 +624,59 @@ export type TaskListQuery = z.infer<typeof taskListQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
+const checklistText = z
+  .string()
+  .transform(normalizeChecklistText)
+  .pipe(
+    z
+      .string()
+      .min(1, 'Enter the item')
+      .max(TASK_CHECKLIST_TEXT_MAX, `An item must be ${TASK_CHECKLIST_TEXT_MAX} characters or fewer`)
+  )
+const checklistItemRef = z.string().trim().min(1).max(TASK_CHECKLIST_TEXT_MAX)
+
+/** `POST …/checklist`: one item, after `afterItemId` (at the end when absent; null puts it first). */
+export const addChecklistItemSchema = z.object({
+  text: checklistText,
+  done: z.boolean().optional(),
+  afterItemId: z.string().min(1).max(200).nullable().optional(),
+})
+
+/** `POST …/checklist` with `items`: several at the end, in order (a pasted list). */
+export const addChecklistItemsSchema = z.object({
+  items: z
+    .array(z.object({ text: checklistText, done: z.boolean().optional() }))
+    .min(1)
+    .max(TASK_CHECKLIST_MAX),
+})
+
+/** `PATCH …/checklist/[itemId]`. */
+export const updateChecklistItemSchema = z
+  .object({ text: checklistText, done: z.boolean() })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+/** `POST …/checklist/[itemId]/move`: put the item after `afterItemId`, or first with null. */
+export const moveChecklistItemSchema = z.object({ afterItemId: z.string().min(1).max(200).nullable() })
+
+/** Several checklist changes at once (MCP `update_task`); items are named by id or by their text. */
+export const checklistChangesSchema = z
+  .object({
+    add: z.array(checklistText).max(TASK_CHECKLIST_MAX).optional(),
+    check: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+    uncheck: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+    remove: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+  })
+  .refine(
+    (changes) =>
+      Boolean(changes.add?.length || changes.check?.length || changes.uncheck?.length || changes.remove?.length),
+    'Nothing to change in the checklist'
+  )
+
+export type AddChecklistItemInput = z.infer<typeof addChecklistItemSchema>
+export type UpdateChecklistItemInput = z.infer<typeof updateChecklistItemSchema>
+export type ChecklistChangesInput = z.infer<typeof checklistChangesSchema>
+
 export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
@@ -716,3 +776,41 @@ export const dismissPlanProposalSchema = z
 export const listPlanProposalsQuerySchema = z.object({ status: z.enum(['open', 'all']).default('open') })
 
 export const projectPlanQuerySchema = z.object({ epic: z.string().trim().min(1).max(200).optional() })
+
+/**
+ * `POST /api/tasks/sort-suggestions` (Stage 12D): the round to suggest, the project, and its cards with the earlier
+ * rounds' decisions.
+ */
+export const taskSortSuggestionsSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(200),
+    round: z.enum(SORT_ROUNDS),
+    today: calendarDate.optional(),
+    tasks: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(200),
+            priority: z.enum(TASK_PRIORITIES).optional(),
+            start: z.enum(SORT_STARTS).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Each task may appear only once'),
+  })
+  .strict()
+
+export type TaskSortSuggestionsInput = z.infer<typeof taskSortSuggestionsSchema>
+
+/** `POST /api/tasks/projects/[projectId]/sort/reviewed`: tasks a sort placed without changing them. */
+export const taskSortReviewedSchema = z
+  .object({
+    taskIds: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each task may appear only once'),
+  })
+  .strict()

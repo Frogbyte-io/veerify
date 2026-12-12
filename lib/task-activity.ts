@@ -1,3 +1,4 @@
+import { describeChecklistChange } from '~/lib/task-checklist'
 import { describeRecurrence, parseRecurrence, sameRecurrence } from '~/lib/task-recurrence'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from '~/lib/tasks'
 
@@ -26,6 +27,7 @@ export const TASK_ACTIVITY_KINDS = [
   'deleted',
   'restored',
   'handed_to_agent',
+  'checklist_changed',
   // Stage 12A: `data.key` of the other task as it was then, when both are in one project (else no key).
   'dependency_added',
   'dependency_removed',
@@ -34,6 +36,7 @@ export const TASK_ACTIVITY_KINDS = [
   'dependencies_dropped',
   // Stage 12G: the task's own area changed (`to` null: it takes its epic's again).
   'area_changed',
+  'sort_reviewed',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -250,6 +253,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return entry.data.agent
         ? `handed the task to an agent (${String(entry.data.agent)})`
         : 'handed the task to an agent'
+    case 'checklist_changed':
+      return describeChecklistChange(entry.data)
     case 'dependency_added':
       return `made it need ${String(entry.data.key ?? 'a task in another project')}`
     case 'dependency_removed':
@@ -262,6 +267,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       const count = Number(entry.data.count) || 0
       return `dropped ${count === 1 ? '1 dependency' : `${count} dependencies`} when it moved`
     }
+    case 'sort_reviewed':
+      return 'sorted the task and kept it as it was'
     default:
       return 'changed the task'
   }

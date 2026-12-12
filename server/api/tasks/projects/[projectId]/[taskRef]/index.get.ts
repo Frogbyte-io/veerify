@@ -9,7 +9,8 @@
  *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks
  *       setting do not apply. Every task response carries `needs` and `unlocks` (linked tasks you can open: id, key,
  *       title, status, readiness), `needsHidden`, the computed `readiness` (ready, blocked or null) and `waiting` (reason,
- *       until, since; null unless the status is waiting). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
+ *       until, since; null unless the status is waiting). `summary` (text, generatedAt) is an AI summary of a long
+ *       description, written in the background with the workspace's AI key; null without one or while out of date. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
  *       vfy_usr_...`).
  *     operationId: getTask
  *     security:
