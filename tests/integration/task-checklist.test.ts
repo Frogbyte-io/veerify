@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { task, taskChecklistItem } from '../../server/database/schema/tasks'
+import { positionBetween } from '../../lib/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import {
   addChecklistItem,
@@ -221,5 +222,17 @@ describe('task checklists (real Postgres)', () => {
       .where(eq(taskChecklistItem.id, b.id))
     await addChecklistItem(f.proj.id, t.id, f.ownerId, { text: 'Between', afterItemId: a.id })
     expect(await texts(f.proj.id, t.id)).toEqual(['A', 'Between', 'B'])
+    // The old items are spread out again (1×, 2× the step); the new one went between them.
+    const rows = await db
+      .select({ text: taskChecklistItem.text, position: taskChecklistItem.position })
+      .from(taskChecklistItem)
+      .where(eq(taskChecklistItem.taskId, t.id))
+      .orderBy(asc(taskChecklistItem.position))
+    const step = positionBetween(null, null)
+    expect(rows.map((row) => row.text)).toEqual(['A', 'Between', 'B'])
+    expect(rows[0]!.position).toBe(step)
+    expect(rows[2]!.position).toBe(2 * step)
+    expect(rows[1]!.position).toBeGreaterThan(step)
+    expect(rows[1]!.position).toBeLessThan(2 * step)
   })
 })
