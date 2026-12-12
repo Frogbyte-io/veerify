@@ -108,7 +108,7 @@ describe('session', () => {
     expect(placeCard(s, '9', 'high', columns('priority'))).toBe(s)
   })
 
-  it('drops Won’t do from later rounds and Later from Who, ordered by priority', () => {
+  it('drops Won’t do and Later from Who, ordered by priority', () => {
     let s = createSortSession(['1', '2', '3', '4'])
     s = placeCards(
       s,
@@ -124,6 +124,8 @@ describe('session', () => {
     s = placeCard(s, '1', 'wontdo', columns('start'))
     s = placeCard(s, '3', 'later', columns('start'))
     expect(roundTaskIds(s, 'who')).toEqual(['2', '4'])
+    // The Start round keeps showing them in their columns.
+    expect(roundTaskIds(s)).toEqual(['2', '3', '1', '4'])
     s = advance(s)
     expect(unsortedIds(s)).toEqual(['2', '4'])
     expect(advance(s).finished).toBe(true)

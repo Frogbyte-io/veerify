@@ -152,14 +152,13 @@ export function currentRound(session: SortSession): SortRound {
 const PRIORITY_RANK: Record<TaskPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
 /**
- * The cards a round shows: every task for Priority; Start leaves out Won't do; Who also leaves out Later. After the
+ * The cards a round shows: every task for Priority and Start; Who leaves out Won't do and Later. After the
  * first round they are ordered by the priority chosen (stable otherwise).
  */
 export function roundTaskIds(session: SortSession, round: SortRound = currentRound(session)): string[] {
   const { start, priority } = session.decisions
   let ids = session.taskIds
-  if (round !== 'priority') ids = ids.filter((id) => start[id] !== 'wontdo')
-  if (round === 'who') ids = ids.filter((id) => start[id] !== 'later')
+  if (round === 'who') ids = ids.filter((id) => start[id] !== 'wontdo' && start[id] !== 'later')
   if (round !== 'priority') {
     const rank = (id: string) => (priority[id] ? PRIORITY_RANK[priority[id]!] : 5)
     ids = ids
