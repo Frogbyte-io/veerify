@@ -202,22 +202,32 @@ test('desktop: the workspace can hide Sort and the meeting', async ({ page }) =>
   await page.goto('/workspace?tab=general', { waitUntil: 'domcontentloaded' })
   const section = page.getByTestId('workspace-task-planning')
   await expect(section).toBeVisible({ timeout: PAGE_LOAD })
-  await section.getByTestId('workspace-task-planning-sort').click()
-  await expect(page.getByText('Saved').first()).toBeVisible()
-  await section.getByTestId('workspace-task-planning-meeting').click()
-  await expect(section.getByTestId('workspace-task-planning-meeting')).toHaveAttribute('data-state', 'unchecked')
-
-  await page.goto(`/tasks?view=all&project=${projectId}&layout=board`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId(`task-card-${task.key}`)).toBeVisible({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId('tasks-sidebar').getByTestId('task-meeting-card')).toHaveCount(0)
-  await expect(page.getByTestId('tasks-meeting')).toHaveCount(0)
-  await expect(page.getByTestId('tasks-sort-banner')).toHaveCount(0)
-  await expect(page.getByTestId('tasks-sort')).toHaveCount(0)
-
-  // Back on for the other tests of this workspace.
   const org = (await (await page.request.get('/api/projects/active')).json()).data.organization.slug as string
-  const on = await page.request.put(`/api/orgs/${org}`, {
-    data: { settings: { tasksSortEnabled: true, tasksMeetingEnabled: true } },
-  })
-  expect(on.ok(), await on.text()).toBeTruthy()
+  const saved = () =>
+    page.waitForResponse((r) => r.url().endsWith(`/api/orgs/${org}`) && r.request().method() === 'PUT')
+  try {
+    let response = saved()
+    await section.getByTestId('workspace-task-planning-sort').click()
+    expect((await response).ok()).toBeTruthy()
+    response = saved()
+    await section.getByTestId('workspace-task-planning-meeting').click()
+    expect((await response).ok()).toBeTruthy()
+    await expect(section.getByTestId('workspace-task-planning-meeting')).toHaveAttribute('data-state', 'unchecked')
+
+    // The Sort count read carries both switches: once it answered, nothing may show.
+    const counted = page.waitForResponse((r) => r.url().includes(`/api/tasks/projects/${projectId}/sort?count=1`))
+    await page.goto(`/tasks?view=all&project=${projectId}&layout=board`, { waitUntil: 'domcontentloaded' })
+    expect((await counted).ok()).toBeTruthy()
+    await expect(page.getByTestId(`task-card-${task.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId('tasks-sidebar').getByTestId('task-meeting-card')).toHaveCount(0)
+    await expect(page.getByTestId('tasks-meeting')).toHaveCount(0)
+    await expect(page.getByTestId('tasks-sort-banner')).toHaveCount(0)
+    await expect(page.getByTestId('tasks-sort')).toHaveCount(0)
+  } finally {
+    // Back on for the other tests of this workspace, whatever happened above.
+    const on = await page.request.put(`/api/orgs/${org}`, {
+      data: { settings: { tasksSortEnabled: true, tasksMeetingEnabled: true } },
+    })
+    expect(on.ok(), await on.text()).toBeTruthy()
+  }
 })

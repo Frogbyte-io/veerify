@@ -54,7 +54,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 /**
  * The project's weekly meeting in the Tasks views column (Stage 12H): its name, next time, how many items the agenda
  * has now, and Start (Join while one is under way). `reloadToken` re-reads it (after a meeting, on task changes).
- * Hidden when the workspace switched the meeting off; `enabled` tells the page (its Meeting button) after each read.
+ * Hidden when the workspace switched the meeting off (the page also leaves it out then).
  */
 export default {
   name: 'TaskMeetingCard',
@@ -63,7 +63,7 @@ export default {
     canManage: { type: Boolean, default: false },
     reloadToken: { type: Number, default: 0 },
   },
-  emits: ['start', 'enabled'],
+  emits: ['start'],
   data() {
     return { summary: null, loading: true, error: null, request: 0 }
   },
@@ -103,10 +103,7 @@ export default {
       this.error = null
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/meeting`)
-        if (request === this.request) {
-          this.summary = response.data
-          this.$emit('enabled', response.data?.enabled !== false)
-        }
+        if (request === this.request) this.summary = response.data
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Could not load the meeting')
       } finally {

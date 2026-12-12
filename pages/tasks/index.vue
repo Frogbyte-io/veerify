@@ -18,12 +18,11 @@
             @new-view="showSave = true"
           />
           <TaskMeetingCard
-            v-if="singleProjectId"
+            v-if="singleProjectId && meetingEnabled"
             :project-id="singleProjectId"
             :can-manage="Boolean(settingsLink)"
             :reload-token="meetingReload"
             @start="openMeeting"
-            @enabled="meetingEnabled = $event"
           />
         </div>
       </aside>
@@ -591,13 +590,12 @@
           @new-view="pickFromSheet(() => (showSave = true))"
         />
         <TaskMeetingCard
-          v-if="singleProjectId"
+          v-if="singleProjectId && meetingEnabled"
           class="mt-3"
           :project-id="singleProjectId"
           :can-manage="Boolean(settingsLink)"
           :reload-token="meetingReload"
           @start="pickFromSheet(() => openMeeting())"
-          @enabled="meetingEnabled = $event"
         />
       </SheetContent>
     </Sheet>
@@ -711,6 +709,7 @@
       v-if="meetingOpen && singleProjectId"
       :project-id="singleProjectId"
       :project-name="sortProjectName"
+      :sort-enabled="sortEnabled"
       @close="onMeetingClose"
     />
   </PageContainer>
@@ -802,8 +801,13 @@ export default {
       // Meeting mode (Stage 12H): the open meeting view, and a token that re-reads the meeting card.
       meetingOpen: false,
       meetingReload: 0,
-      /** The workspace shows the meeting (Workspace settings → Tasks planning); the meeting card tells. */
-      meetingEnabled: true,
+      /**
+       * The workspace shows the meeting (Workspace settings → Tasks planning), from the Sort count read; null until
+       * known for the project (the button waits, so a switched-off meeting never flashes).
+       */
+      meetingEnabled: null,
+      /** The workspace shows Sort in rounds (also inside the meeting). */
+      sortEnabled: true,
       // Bumped per load: an answer for other filters or another workspace is dropped.
       peopleRequest: 0,
       labelsRequest: 0,
@@ -1557,9 +1561,15 @@ export default {
         // Hidden by the workspace (Workspace settings → Tasks planning): no button, no banner.
         if (request === this.sortCountRequest && !this.left) {
           this.sortCount = response?.data?.enabled === false ? 0 : response?.data?.total || 0
+          this.meetingEnabled = response?.data?.tools?.meeting !== false
+          this.sortEnabled = response?.data?.enabled !== false
         }
       } catch {
-        if (request === this.sortCountRequest) this.sortCount = 0
+        if (request === this.sortCountRequest) {
+          this.sortCount = 0
+          // Unknown: the meeting stays offered (its card shows its own state).
+          this.meetingEnabled = true
+        }
       }
     },
 

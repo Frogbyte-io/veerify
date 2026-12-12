@@ -248,7 +248,7 @@
                   </div>
                   <p v-if="newPatchEmpty" class="text-xs text-muted-foreground">These choices change nothing.</p>
                   <Button
-                    v-if="sortableIds.length > 1"
+                    v-if="sortEnabled && sortableIds.length > 1"
                     variant="outline"
                     size="sm"
                     class="justify-self-start"
@@ -518,6 +518,8 @@ export default {
   props: {
     projectId: { type: String, required: true },
     projectName: { type: String, default: '' },
+    /** The workspace shows Sort in rounds: else no "Sort all on a board" here either. */
+    sortEnabled: { type: Boolean, default: true },
   },
   emits: ['close', 'changed'],
   data() {
@@ -960,19 +962,23 @@ export default {
           body: { taskIds: reviewed },
         }).catch((err) => toast.error(apiErrorMessage(err, 'Could not mark the unchanged tasks as sorted')))
       }
-      if (!items?.length) return
-      const sent = items.map((item) => {
-        const shown = this.taskById.get(item.taskId)
-        return { taskId: item.taskId, patch: item.patch, ...(shown ? { expectUpdatedAt: shown.updatedAt } : {}) }
-      })
-      const decision = await this.decide({ step: 'new', action: 'sort', items: sent }, { advance: false })
-      if (decision) {
-        toast.success(`Sorted ${decision.items.length} new tasks`)
-        // On to the first New card still undecided (the board takes only untouched new tasks).
-        const cards = this.cardsOf('new')
-        const first = cards.findIndex((task) => !this.decided.new.has(task.id))
-        this.cardIndexes.new = first === -1 ? cards.length : first
+      if (items?.length) {
+        const sent = items.map((item) => {
+          const shown = this.taskById.get(item.taskId)
+          return { taskId: item.taskId, patch: item.patch, ...(shown ? { expectUpdatedAt: shown.updatedAt } : {}) }
+        })
+        const decision = await this.decide({ step: 'new', action: 'sort', items: sent }, { advance: false })
+        if (decision) toast.success(`Sorted ${decision.items.length} new tasks`)
       }
+      // The ones the board kept as they are count as decided, like "Leave as it is" on their card.
+      for (const taskId of reviewed || []) {
+        if (this.decided.new.has(taskId)) continue
+        if (!(await this.decide({ step: 'new', action: 'note', taskId, note: 'keep' }, { advance: false }))) break
+      }
+      // On to the first New card still undecided (the board takes only untouched new tasks).
+      const cards = this.cardsOf('new')
+      const first = cards.findIndex((task) => !this.decided.new.has(task.id))
+      this.cardIndexes.new = first === -1 ? cards.length : first
     },
     async onCreated(task) {
       if (!task?.id) return
