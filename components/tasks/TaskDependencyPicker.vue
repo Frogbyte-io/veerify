@@ -24,13 +24,12 @@
     >
       <Command>
         <!-- Which side the picked task goes on; starts on the row's side. -->
-        <div class="flex items-center gap-1 border-b p-1.5" role="radiogroup" aria-label="Link as">
+        <div class="flex items-center gap-1 border-b p-1.5" role="group" aria-label="Link as">
           <button
             v-for="option in sideOptions"
             :key="option.key"
             type="button"
-            role="radio"
-            :aria-checked="chosen === option.key ? 'true' : 'false'"
+            :aria-pressed="chosen === option.key ? 'true' : 'false'"
             :class="[
               'flex-1 rounded px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               chosen === option.key
