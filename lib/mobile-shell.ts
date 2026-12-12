@@ -1,7 +1,11 @@
 import { reactive } from 'vue'
 import type { ActiveProjectContext } from '~/lib/active-project'
 import { isAllProjects, scopeModules } from '~/lib/project-scope'
+import { taskEntryOf } from '~/lib/task-entry'
 import {
+  MY_TASKS_URL,
+  navHref,
+  PROJECT_TASKS_URL,
   showProductSubItems,
   type OrgState,
   type SidebarNavGroup,
@@ -49,7 +53,10 @@ const TAB_LABELS: Record<string, string> = {
 
 export interface MobileTab {
   title: string
+  /** The entry's URL: its preference key. */
   url: string
+  /** Where it links (`navHref`: the project entry with the active project's id). */
+  href: string
   icon: string
 }
 
@@ -124,6 +131,7 @@ export function navVisibilityContext(
     isProjectAdmin: context?.project?.role === 'admin' || orgRole === 'owner' || orgRole === 'admin',
     isAllProjects: isAllProjects(context),
     tasksAnywhere,
+    activeProjectId: isAllProjects(context) ? null : context?.project?.id || null,
   }
 }
 
@@ -131,8 +139,18 @@ function visibleItems(groups: readonly SidebarNavGroup[]): SidebarNavItem[] {
   return groups.flatMap((group) => group.items)
 }
 
-function toTab(item: SidebarNavItem): MobileTab {
-  return { title: TAB_LABELS[item.url] || item.title, url: item.url, icon: item.icon }
+function toTab(item: SidebarNavItem, activeProjectId?: string | null): MobileTab {
+  return {
+    title: TAB_LABELS[item.url] || item.title,
+    url: item.url,
+    href: navHref(item.url, activeProjectId),
+    icon: item.icon,
+  }
+}
+
+/** Entries that can be a tab: no query string (tabs light up by path), or marked `tab`. */
+function isTabbable(item: SidebarNavItem): boolean {
+  return !item.url.includes('?') || Boolean(item.tab)
 }
 
 /**
@@ -140,20 +158,24 @@ function toTab(item: SidebarNavItem): MobileTab {
  * user's own list (`NavPreferences.mobileTabs`): entries that are not available here (tool off, hidden)
  * are skipped, and when none of them is, the automatic choice applies.
  */
-export function pickMobileTabs(groups: readonly SidebarNavGroup[], chosen?: readonly string[] | null): MobileTab[] {
-  const items = visibleItems(groups).filter((item) => !item.url.includes('?'))
+export function pickMobileTabs(
+  groups: readonly SidebarNavGroup[],
+  chosen?: readonly string[] | null,
+  activeProjectId?: string | null
+): MobileTab[] {
+  const items = visibleItems(groups).filter(isTabbable)
   if (chosen?.length) {
     const picked = chosen
       .map((url) => items.find((entry) => entry.url === url))
       .filter((item): item is SidebarNavItem => Boolean(item))
       .slice(0, MAX_MOBILE_TABS)
-      .map(toTab)
+      .map((item) => toTab(item, activeProjectId))
     if (picked.length) return picked
   }
   const tabs: MobileTab[] = []
   for (const candidates of TAB_CANDIDATES) {
     const item = candidates.map((url) => items.find((entry) => entry.url === url)).find(Boolean)
-    if (item) tabs.push(toTab(item))
+    if (item) tabs.push(toTab(item, activeProjectId))
   }
   return tabs
 }
@@ -175,14 +197,33 @@ function pathMatches(path: string, url: string) {
  * deeper entry without a tab matches (e.g. /dashboard/changelog while Roadmap has the tab), no tab is
  * active rather than Overview.
  */
-export function activeTabUrl(path: string, tabs: readonly MobileTab[], navUrls: readonly string[] = []): string | null {
+export function activeTabUrl(
+  path: string,
+  tabs: readonly MobileTab[],
+  navUrls: readonly string[] = [],
+  query: Record<string, unknown> = {}
+): string | null {
+  // Tabs that share a path (the Tasks page's two entries) are told apart by their query (Stage 12E).
+  const tasksEntry = tasksEntryNavUrl(path, query)
+  if (tasksEntry && tabs.some((tab) => tab.url === tasksEntry)) return tasksEntry
   let best: string | null = null
   for (const tab of tabs) {
+    if (tab.url.includes('?')) continue
     if (pathMatches(path, tab.url) && (!best || tab.url.length > best.length)) best = tab.url
   }
   if (!best) return null
   const deeper = navUrls.some((url) => url.length > best!.length && pathMatches(path, url))
   return deeper ? null : best
+}
+
+/**
+ * Which Tasks entry the route belongs to (Stage 12E): the project entry (`/tasks?project=<one project>` without a
+ * view) or My tasks (any other `/tasks` page); null elsewhere.
+ */
+export function tasksEntryNavUrl(path: string, query: Record<string, unknown>): string | null {
+  if (path !== MY_TASKS_URL && !path.startsWith(`${MY_TASKS_URL}/`)) return null
+  if (path !== MY_TASKS_URL) return MY_TASKS_URL
+  return taskEntryOf(query) === 'project' ? PROJECT_TASKS_URL : MY_TASKS_URL
 }
 
 /** Every sidebar entry's path (query strings dropped), for `activeTabUrl`. */
@@ -223,6 +264,8 @@ export function productNavGroup(
  * the most of them wins, so only one is active.
  */
 export function activeNavUrl(urls: readonly string[], path: string, query: Record<string, unknown>): string | null {
+  const tasksEntry = tasksEntryNavUrl(path, query)
+  if (tasksEntry && urls.includes(tasksEntry)) return tasksEntry
   let best: { url: string; params: number } | null = null
   for (const url of urls) {
     const [urlPath, search] = url.split('?')

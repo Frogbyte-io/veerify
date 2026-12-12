@@ -294,6 +294,12 @@ project is a filter (`lib/task-view-config.ts`).
   with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
   panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
   time with a deadline).
+- Two menu entries open it (Stage 12E, `lib/task-entry.ts`): the project group's **Tasks** (`/tasks?project=<id>`, no
+  `view`: project setup, `TaskProjectNav`, board by default, layout remembered in `user.settings.tasks`) and **My
+  tasks** under You (`/tasks`, default view **My focus**, `TaskFocusView`). The menu item's URL and preference key is
+  `/tasks?project=active`; links go through `navHref` (`lib/sidebar-nav.ts`). Picks for a day (`task_day_pick`) and
+  Suggested for you (`server/services/tasks/suggestions.ts`, computed on read, Not now in
+  `task_suggestion_dismissal`) only ever show tasks the person can open now.
 - New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
   (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
   sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.

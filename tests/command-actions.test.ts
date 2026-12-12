@@ -94,7 +94,7 @@ describe('command palette sections', () => {
     const goto = section(getCommandSections(context({ modules: { supportEnabled: true } })), 'goto')!
     const titles = goto.items.map((item) => item.title)
     expect(titles).toEqual(
-      expect.arrayContaining(['Overview', 'Tasks', 'Tasks settings', 'Inbox settings', 'Account settings'])
+      expect.arrayContaining(['Overview', 'My tasks', 'Tasks settings', 'Inbox settings', 'Account settings'])
     )
     expect(titles.filter((title) => title === 'Settings')).toEqual([])
     expect(goto.items.map((item) => item.id)).not.toContain('goto:/project/settings?tab=tools')
@@ -193,5 +193,17 @@ describe('command palette shortcut', () => {
   it('labels the modifier per platform', () => {
     expect(paletteModifierLabel('MacIntel')).toBe('⌘')
     expect(paletteModifierLabel('Win32')).toBe('Ctrl')
+  })
+})
+
+describe('Tasks entries in Go to (Stage 12E)', () => {
+  it('lists the project Tasks with the active project in its link, and My tasks', () => {
+    const goto = section(
+      getCommandSections(context({ modules: { tasksEnabled: true }, visibility: { activeProjectId: 'p1' } })),
+      'goto'
+    )!
+    const project = goto.items.find((item) => item.title === 'Project tasks')
+    expect(project?.run).toEqual({ kind: 'navigate', to: '/tasks?project=p1' })
+    expect(goto.items.find((item) => item.title === 'My tasks')?.run).toEqual({ kind: 'navigate', to: '/tasks' })
   })
 })

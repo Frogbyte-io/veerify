@@ -16,6 +16,7 @@
 import type { PageCommands } from '~/lib/command-palette'
 import {
   getVisibleNavGroups,
+  navHref,
   isNavEntryVisible,
   showProductSubItems,
   SIDEBAR_NAV_GROUPS,
@@ -200,7 +201,7 @@ export function gotoItems(ctx: CommandContext): CommandItem[] {
       icon: entry.icon,
       keywords,
       shortcut: [],
-      run: { kind: 'navigate', to: entry.url },
+      run: { kind: 'navigate', to: navHref(entry.url, ctx.visibility.activeProjectId) },
     })
   }
   const products = showProductSubItems(ctx.visibility) ? (ctx.products ?? []) : []

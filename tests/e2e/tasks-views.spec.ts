@@ -83,8 +83,8 @@ test('saves a private view and a shared one; the URL then names only the view', 
   highKey = (await createTask(page.request, projectA, { title: `High ${RUN}`, priority: 'high' })).key
   bugKey = (await createTask(page.request, projectA, { title: `Bug ${RUN}`, type: 'bug' })).key
 
-  await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId(`task-project-shortcut-${projectA}`).click({ timeout: PAGE_LOAD })
+  await page.goto(`/tasks?view=all&project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await chooseTaskChip(page, 'priority', 'High')
   await expect(page.getByTestId('task-chip-priority-changed')).toBeVisible()
   await expect(page.getByTestId(`task-row-${highKey}`)).toBeVisible({ timeout: PAGE_LOAD })
@@ -196,7 +196,7 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
     await expect(memberPage.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
 
     // A member cannot set the default, only their own.
-    await memberPage.getByTestId('task-view-my').click()
+    await memberPage.getByTestId('task-view-focus').click()
     await memberPage.getByTestId('tasks-layout-board').click()
     await memberPage.getByTestId('tasks-save-view').click()
     await expect(memberPage.getByTestId('task-view-save-default')).toHaveCount(0)
@@ -284,8 +284,9 @@ test('the same link followed inside the app switches too; a switch back drops th
     const active = (await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data
     expect(active.organization.id).toBe(w2.orgId)
 
-    // W2's project shortcut, then another tab switches back to the first workspace.
-    await page.getByTestId(`task-project-shortcut-${w2.projectId}`).click()
+    // W2's project in All tasks, then another tab switches back to the first workspace.
+    await page.goto(`/tasks?view=all&project=${w2.projectId}`, { waitUntil: 'domcontentloaded' })
+    await expect(shown(page, w2.taskKey)).toBeVisible({ timeout: PAGE_LOAD })
     await expect.poll(() => params(page)).toEqual({ view: 'all', project: w2.projectId })
     const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
     expect(back.ok(), await back.text()).toBeTruthy()
@@ -352,6 +353,8 @@ test('a view saved after another tab switched workspace is saved in the workspac
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
     await page.goto('/tasks?view=all&layout=list', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('tasks-view-title')).toContainText('All tasks', { timeout: PAGE_LOAD })
+    // Interactive first: a click on a server-rendered chip before hydration does nothing.
+    await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
     await chooseTaskChip(page, 'priority', 'High')
     const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: w2.orgId } })
     expect(toW2.ok(), await toW2.text()).toBeTruthy()

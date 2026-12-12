@@ -1,0 +1,418 @@
+<template>
+  <!-- My focus (Stage 12E): capture, the summary line, then what to do next, group by group. -->
+  <div class="flex flex-col gap-3" data-testid="task-focus">
+    <form class="flex gap-2" data-testid="task-capture" @submit.prevent="capture">
+      <Input
+        v-model="captureText"
+        class="h-9 min-w-0 flex-1"
+        placeholder="Add a task… try “Order spare boards tuesday”"
+        autocomplete="off"
+        aria-label="Quick add"
+        :disabled="capturing"
+        data-testid="task-capture-input"
+      />
+      <Button type="submit" class="h-9" :disabled="capturing || !captureText.trim()" data-testid="task-capture-add">
+        Add
+      </Button>
+    </form>
+
+    <div
+      class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+      data-testid="task-focus-summary"
+    >
+      <span
+        ><b class="font-semibold text-foreground">{{ summary.inProgress }}</b> in progress</span
+      >
+      <span
+        ><b class="font-semibold text-foreground">{{ summary.ready }}</b> ready</span
+      >
+      <span
+        ><b class="font-semibold text-foreground">{{ summary.waiting }}</b> waiting</span
+      >
+      <span
+        ><b class="font-semibold text-foreground">{{ summary.blocked }}</b> blocked</span
+      >
+      <span
+        ><b class="font-semibold text-foreground">{{ summary.dueThisWeek }}</b> due this week</span
+      >
+      <Button
+        size="sm"
+        variant="outline"
+        class="ml-auto h-7 px-2 text-xs"
+        :disabled="picksLoading"
+        data-testid="task-plan-day-open"
+        @click="openPlanDay"
+      >
+        <Icon name="lucide:list-checks" class="mr-1 h-3.5 w-3.5" />
+        Plan my day
+      </Button>
+    </div>
+    <p v-if="extrasError" class="text-xs text-destructive" data-testid="task-focus-error">
+      {{ extrasError }}
+      <button type="button" class="ml-1 font-medium underline" @click="loadExtras({ suggestions: true })">Retry</button>
+    </p>
+
+    <div class="border-t max-sm:-mx-4" data-testid="task-focus-groups">
+      <template v-for="group in groupsBefore" :key="group.id">
+        <TaskFocusGroupHeader
+          :group="group"
+          :collapsed="Boolean(collapsed[group.id])"
+          @toggle="toggleGroup(group.id)"
+        />
+        <template v-if="!collapsed[group.id]">
+          <p
+            v-if="!group.tasks.length"
+            class="px-4 py-2 text-sm text-muted-foreground"
+            :data-testid="`task-focus-empty-${group.id}`"
+          >
+            Nothing in progress. Pick one from Ready.
+          </p>
+          <TaskGroupedList
+            v-else
+            v-bind="listProps"
+            :groups="[{ id: group.id, label: '', tasks: group.tasks }]"
+            v-on="listEvents"
+          />
+        </template>
+      </template>
+
+      <template v-if="suggestionsLoading && !suggestions.length">
+        <div class="space-y-2 px-4 py-3" data-testid="task-suggestions-loading">
+          <Skeleton v-for="n in 2" :key="n" class="h-10 w-full" />
+        </div>
+      </template>
+      <template v-else-if="suggestions.length">
+        <TaskFocusGroupHeader
+          :group="{ id: 'suggested', label: 'Suggested for you', hint: 'Each one says why', tasks: suggestions }"
+          :collapsed="Boolean(collapsed.suggested)"
+          @toggle="toggleGroup('suggested')"
+        />
+        <TaskSuggestionList
+          v-if="!collapsed.suggested"
+          :suggestions="suggestions"
+          :projects="projects"
+          :busy="busySuggestion"
+          :current-key="currentKey"
+          @open="$emit('open', $event)"
+          @today="addToday"
+          @take="takeIt"
+          @not-now="notNow"
+        />
+      </template>
+
+      <template v-for="group in groupsAfter" :key="group.id">
+        <TaskFocusGroupHeader
+          :group="group"
+          :collapsed="Boolean(collapsed[group.id])"
+          @toggle="toggleGroup(group.id)"
+        />
+        <TaskGroupedList
+          v-if="!collapsed[group.id]"
+          v-bind="listProps"
+          :groups="[{ id: group.id, label: '', tasks: group.tasks }]"
+          v-on="listEvents"
+        />
+      </template>
+    </div>
+
+    <TaskPlanDayDialog
+      v-model:open="planDayOpen"
+      :sections="planSections"
+      :preselected="planPreselected"
+      :saving="planSaving"
+      @set="setToday"
+    />
+  </div>
+</template>
+
+<script>
+import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+import { parseCapture } from '~/lib/task-capture'
+import { doneWeekStart, focusGroups, focusSummary, planDayPreselect, planDaySections } from '~/lib/task-focus'
+import { shortDate } from '~/lib/task-suggestions'
+import { todayInZone } from '~/lib/task-timeline'
+import { PERSONAL_SPACE } from '~/lib/tasks'
+
+/** Groups shown above Suggested for you; the rest (Backlog, Done this week) below it. */
+const BEFORE_SUGGESTED = ['today', 'now', 'ready', 'waiting', 'blocked']
+const EXTRAS_DEBOUNCE_MS = 400
+const SUGGESTIONS_REFRESH_MS = 60_000
+
+/**
+ * My focus, the default view of My tasks (Stage 12E). `tasks` are the page's open tasks (mine, with the view's
+ * filters); this view reads today's picks, Done this week and the suggestions itself, after every list change. Rows
+ * are the page's `TaskGroupedList` rows, so opening, Done, select and the actions work as in any list.
+ */
+export default {
+  name: 'TaskFocusView',
+  props: {
+    tasks: { type: Array, required: true },
+    projects: { type: Array, default: () => [] },
+    /** The view's project filter: Done this week follows it. */
+    projectFilter: { type: String, default: '' },
+    userId: { type: String, default: '' },
+    taskLink: { type: Function, default: null },
+    selectMode: { type: Boolean, default: false },
+    selectedIds: { type: Array, default: () => [] },
+    currentKey: { type: String, default: '' },
+    currentSpace: { type: String, default: '' },
+    rowActions: { type: String, default: 'always' },
+  },
+  emits: ['open', 'open-full', 'toggle-done', 'select', 'actions', 'assign', 'done', 'changed', 'order'],
+  data() {
+    return {
+      captureText: '',
+      capturing: false,
+      picks: [],
+      picksLoading: true,
+      doneThisWeek: [],
+      suggestions: [],
+      suggestionsLoading: true,
+      extrasError: '',
+      extrasRequest: 0,
+      extrasTimer: null,
+      suggestionsAt: 0,
+      busySuggestion: '',
+      collapsed: {},
+      planDayOpen: false,
+      planSaving: false,
+      today: todayInZone(),
+    }
+  },
+  computed: {
+    groups() {
+      return focusGroups(this.tasks, { picks: this.picks, doneThisWeek: this.doneThisWeek })
+    },
+    groupsBefore() {
+      return this.groups.filter((group) => BEFORE_SUGGESTED.includes(group.id))
+    },
+    groupsAfter() {
+      return this.groups.filter((group) => !BEFORE_SUGGESTED.includes(group.id))
+    },
+    summary() {
+      // Picks still count where they belong (a picked task in progress is in progress).
+      const open = [...this.tasks]
+      for (const pick of this.picks) if (pick.status !== 'done' && !open.some((t) => t.id === pick.id)) open.push(pick)
+      return focusSummary(open, this.today)
+    },
+    planSections() {
+      const mine = [...this.tasks, ...this.picks.filter((pick) => !this.tasks.some((t) => t.id === pick.id))]
+      return planDaySections(mine, this.suggestions, this.today, shortDate, this.picks)
+    },
+    planPreselected() {
+      return planDayPreselect(this.planSections, this.picks)
+    },
+    listProps() {
+      return {
+        taskLink: this.taskLink,
+        projects: this.projects,
+        showProject: true,
+        quickDone: true,
+        selectMode: this.selectMode,
+        selectedIds: this.selectedIds,
+        currentKey: this.currentKey,
+        currentSpace: this.currentSpace,
+        rowActions: this.rowActions,
+      }
+    },
+    /** Every row in the order shown (suggestions included). */
+    displayOrder() {
+      return [
+        ...this.groupsBefore.filter((g) => !this.collapsed[g.id]).flatMap((g) => g.tasks),
+        ...(this.collapsed.suggested ? [] : this.suggestions.map((item) => item.task)),
+        ...this.groupsAfter.filter((g) => !this.collapsed[g.id]).flatMap((g) => g.tasks),
+      ]
+    },
+    listEvents() {
+      const pass = (name) => (payload) => this.$emit(name, payload)
+      return {
+        open: pass('open'),
+        'open-full': pass('open-full'),
+        'toggle-done': pass('toggle-done'),
+        select: pass('select'),
+        actions: pass('actions'),
+        assign: pass('assign'),
+        done: pass('done'),
+      }
+    },
+  },
+  watch: {
+    // The page re-read its list (a change here, realtime, another filter): the picks and suggestions follow.
+    tasks() {
+      clearTimeout(this.extrasTimer)
+      this.extrasTimer = setTimeout(() => this.loadExtras(), EXTRAS_DEBOUNCE_MS)
+    },
+    projectFilter() {
+      this.loadExtras()
+    },
+    // The page's arrow keys and the task modal step through the rows in the order shown here.
+    displayOrder: {
+      immediate: true,
+      handler(order) {
+        this.$emit('order', order)
+      },
+    },
+  },
+  mounted() {
+    this.loadExtras()
+  },
+  beforeUnmount() {
+    clearTimeout(this.extrasTimer)
+    this.extrasRequest++
+  },
+  methods: {
+    toggleGroup(id) {
+      this.collapsed = { ...this.collapsed, [id]: !this.collapsed[id] }
+    },
+
+    /**
+     * Today's picks, Done this week and the suggestions; failures keep what is shown and say so. Suggestions are
+     * computed on the server from many tasks: after a list change they are read again at most once a minute, unless
+     * asked (`suggestions: true`, after the person's own actions).
+     */
+    async loadExtras(options = {}) {
+      clearTimeout(this.extrasTimer)
+      const request = ++this.extrasRequest
+      this.today = todayInZone()
+      const today = this.today
+      const withSuggestions =
+        options.suggestions !== false &&
+        (options.suggestions === true || Date.now() - this.suggestionsAt >= SUGGESTIONS_REFRESH_MS)
+      // Midnight here, six days ago, as an instant (Done this week in the person's own days).
+      const weekStart = new Date(`${doneWeekStart(today)}T00:00:00`).toISOString()
+      const doneQuery = {
+        status: 'done',
+        assignee: 'mine',
+        completedFrom: weekStart,
+        sort: 'updated',
+        limit: '50',
+        ...(this.projectFilter ? { project: this.projectFilter } : {}),
+      }
+      const results = await Promise.allSettled([
+        $fetch('/api/tasks/day', { query: { day: today } }),
+        $fetch('/api/tasks/list', { query: doneQuery }),
+        withSuggestions ? $fetch('/api/tasks/suggestions', { query: { today } }) : Promise.resolve(null),
+      ])
+      if (request !== this.extrasRequest) return
+      const [picks, done, suggested] = results
+      if (picks.status === 'fulfilled') this.picks = picks.value?.data?.tasks || []
+      if (done.status === 'fulfilled') this.doneThisWeek = done.value?.data?.tasks || []
+      if (withSuggestions && suggested.status === 'fulfilled') {
+        this.suggestions = suggested.value?.data?.suggestions || []
+        this.suggestionsAt = Date.now()
+      }
+      this.picksLoading = false
+      this.suggestionsLoading = false
+      const failed = results.find((result) => result.status === 'rejected')
+      this.extrasError = failed ? apiErrorMessage(failed.reason, 'Could not load your day') : ''
+    },
+
+    async capture() {
+      const text = this.captureText.trim()
+      if (!text || this.capturing) return
+      const { title, dueDate } = parseCapture(text, todayInZone())
+      this.capturing = true
+      try {
+        const response = await $fetch(`/api/tasks/projects/${PERSONAL_SPACE}`, {
+          method: 'POST',
+          body: { title, status: 'todo', ...(dueDate ? { dueDate } : {}) },
+        })
+        this.captureText = ''
+        const key = response?.data?.key || 'The task'
+        toast.success(`Added ${key} to Personal${dueDate ? ` · due ${shortDate(dueDate)}` : ''}`)
+        this.$emit('changed')
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not add the task'))
+      } finally {
+        this.capturing = false
+      }
+    },
+
+    async pick(taskId) {
+      const response = await $fetch('/api/tasks/day/picks', { method: 'POST', body: { day: todayInZone(), taskId } })
+      this.picks = response?.data?.tasks || this.picks
+      this.suggestions = this.suggestions.filter((item) => item.task.id !== taskId)
+    },
+
+    async addToday(item) {
+      this.busySuggestion = item.task.id
+      try {
+        await this.pick(item.task.id)
+        toast.success(`${item.task.key} is on Today`)
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not add it to Today'))
+      } finally {
+        this.busySuggestion = ''
+      }
+    },
+
+    /** Take it: assign me (only while nobody is on it), then put it on Today. */
+    async takeIt(item) {
+      const task = item.task
+      if (!this.userId || !task.projectId) return
+      this.busySuggestion = task.id
+      try {
+        try {
+          await $fetch(`/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.key)}`, {
+            method: 'PATCH',
+            body: { addAssigneeIds: [this.userId], expectAssigned: 'none' },
+          })
+        } catch (err) {
+          const taken = err?.data?.data?.error?.code === 'ASSIGNEES_CHANGED'
+          toast.error(taken ? 'Someone took it already' : apiErrorMessage(err, 'Could not take the task'))
+          this.loadExtras({ suggestions: true })
+          return
+        }
+        // It is yours now, whatever Today says.
+        this.$emit('changed')
+        try {
+          await this.pick(task.id)
+          toast.success(`${task.key} is yours and on Today`)
+        } catch (err) {
+          toast.error(apiErrorMessage(err, `${task.key} is yours, but could not be added to Today`))
+        }
+      } finally {
+        this.busySuggestion = ''
+      }
+    },
+
+    async notNow(item) {
+      this.busySuggestion = item.task.id
+      try {
+        await $fetch('/api/tasks/suggestions/dismiss', {
+          method: 'POST',
+          body: { taskId: item.task.id, reasonKey: item.reasonKey },
+        })
+        this.suggestions = this.suggestions.filter((entry) => entry.task.id !== item.task.id)
+        toast('Hidden. It comes back if something changes.')
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not hide the suggestion'))
+      } finally {
+        this.busySuggestion = ''
+      }
+    },
+
+    openPlanDay() {
+      this.today = todayInZone()
+      this.planDayOpen = true
+    },
+
+    async setToday(ids) {
+      this.planSaving = true
+      try {
+        const response = await $fetch('/api/tasks/day', { method: 'PUT', body: { day: todayInZone(), taskIds: ids } })
+        this.picks = response?.data?.tasks || []
+        this.collapsed = { ...this.collapsed, today: false }
+        this.planDayOpen = false
+        toast.success(ids.length ? `Today: ${ids.length} task${ids.length === 1 ? '' : 's'}` : 'Today is cleared')
+        this.loadExtras({ suggestions: true })
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not set today'))
+      } finally {
+        this.planSaving = false
+      }
+    },
+  },
+}
+</script>

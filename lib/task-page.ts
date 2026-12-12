@@ -3,6 +3,7 @@
  * where the old Tasks URLs go.
  */
 import { groupTasksByDue } from '~/lib/task-due'
+import { focusGroups, type FocusTask } from '~/lib/task-focus'
 import { ASSIGNEE_FILTER_MINE, listFiltersFromState, PROJECT_FILTER_NONE, type ViewState } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { groupTasksByLabel, groupTasksByProject, groupTasksByStatus, type TaskGroup } from '~/lib/tasks-view'
@@ -17,7 +18,9 @@ export const TASK_PAGE_SIZE = 100
 export const BOARD_TASK_LIMIT = 2000
 
 /** How many tasks a layout loads before Load more: the whole list (up to a cap) for column layouts. */
-export function taskLoadMinimum(layout: string | undefined): number {
+export function taskLoadMinimum(layout: string | undefined, group?: string): number {
+  // My focus (Stage 12E) counts and groups every open task of yours, like the boards.
+  if (layout === 'list' && group === 'focus') return BOARD_TASK_LIMIT
   return layout === 'board' || layout === 'people' ? BOARD_TASK_LIMIT : TASK_PAGE_SIZE
 }
 
@@ -79,6 +82,13 @@ export function groupTasksForView<T extends GroupableTask>(
       ]
       return groups.filter((g) => g.tasks.length > 0)
     }
+    case 'focus':
+      // My focus renders its own sections (TaskFocusView); this is their order for the arrow keys and the modal.
+      return focusGroups(tasks as unknown as (T & FocusTask)[]).map(({ id, label, tasks: list }) => ({
+        id,
+        label,
+        tasks: list as T[],
+      }))
     case 'project':
       return groupTasksByProject(tasks, realProjects)
     case 'status':

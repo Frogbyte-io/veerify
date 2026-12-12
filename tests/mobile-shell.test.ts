@@ -139,3 +139,29 @@ describe('active More entry', () => {
     expect(activeNavUrl(urls, '/inbox', {})).toBeNull()
   })
 })
+
+describe('Tasks entries (Stage 12E)', () => {
+  const groups = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
+    hasActiveOrganization: true,
+    modules: { ...DEFAULT_PROJECT_MODULES, tasksEnabled: true },
+    productCount: 1,
+    isProjectAdmin: false,
+    tasksAnywhere: true,
+  })
+  const tabs = pickMobileTabs(groups, ['/tasks?project=active', '/tasks'], 'p1')
+
+  it('lights the tab of the entry the page is in', () => {
+    const nav = navPaths(SIDEBAR_NAV_GROUPS)
+    expect(activeTabUrl('/tasks', tabs, nav, { project: 'p1' })).toBe('/tasks?project=active')
+    expect(activeTabUrl('/tasks', tabs, nav, { project: 'p1', view: 'all' })).toBe('/tasks')
+    expect(activeTabUrl('/tasks', tabs, nav, {})).toBe('/tasks')
+    expect(activeTabUrl('/tasks/ACME-1', tabs, nav, {})).toBe('/tasks')
+    expect(activeTabUrl('/dashboard', tabs, nav, { project: 'p1' })).toBeNull()
+  })
+
+  it('highlights one entry in the More sheet', () => {
+    const all = ['/tasks?project=active', '/tasks']
+    expect(activeNavUrl(all, '/tasks', { project: 'p1', layout: 'list' })).toBe('/tasks?project=active')
+    expect(activeNavUrl(all, '/tasks', { project: 'personal' })).toBe('/tasks')
+  })
+})

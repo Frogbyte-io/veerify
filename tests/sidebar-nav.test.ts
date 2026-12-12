@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PROJECT_MODULES, type ModuleSettings } from '~/lib/modules'
-import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems, type OrgState } from '~/lib/sidebar-nav'
+import {
+  PROJECT_TASKS_URL,
+  SIDEBAR_NAV_GROUPS,
+  getVisibleNavGroups,
+  navHref,
+  showProductSubItems,
+  type OrgState,
+} from '~/lib/sidebar-nav'
 
 function visible(
   org: OrgState,
@@ -20,7 +27,7 @@ function visible(
 
 describe('sidebar nav visibility', () => {
   it('lists Tasks under You only when Tasks is on in some project the user can open', () => {
-    const tasksOn = ['Tasks', 'My submissions', 'Notifications', 'Settings']
+    const tasksOn = ['My tasks', 'My submissions', 'Notifications', 'Settings']
     expect(visible(true, {}, { tasksAnywhere: true }).you).toEqual(tasksOn)
     // Any workspace counts, not only the active project: the active one may have Tasks off.
     expect(visible(true, { tasksEnabled: false }, { tasksAnywhere: true }).you).toEqual(tasksOn)
@@ -130,17 +137,36 @@ describe('All projects', () => {
   })
 })
 
-describe('Tasks', () => {
-  it('is one item under You (Stage 11), never in the project section', () => {
-    expect(visible(true, { tasksEnabled: true }).project).toEqual(['Overview', 'Feedback'])
-    const you = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
-      hasActiveOrganization: true,
-      modules: { ...DEFAULT_PROJECT_MODULES, tasksEnabled: true },
-      productCount: 1,
-      isProjectAdmin: false,
-      isAllProjects: false,
-      tasksAnywhere: true,
-    }).find((group) => group.id === 'you')
-    expect(you?.items.find((item) => item.title === 'Tasks')?.url).toBe('/tasks')
+describe('Tasks (Stage 12E: two entries)', () => {
+  const ctx = (extra = {}) => ({
+    hasActiveOrganization: true as OrgState,
+    modules: { ...DEFAULT_PROJECT_MODULES, tasksEnabled: true },
+    productCount: 1,
+    isProjectAdmin: false,
+    isAllProjects: false,
+    tasksAnywhere: true,
+    ...extra,
+  })
+
+  it('shows the project Tasks last in the project group when Tasks is on there, and My tasks under You', () => {
+    const groups = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx())
+    const project = groups.find((group) => group.id === 'project')!
+    expect(project.items.at(-1)).toMatchObject({ title: 'Tasks', url: PROJECT_TASKS_URL })
+    const you = groups.find((group) => group.id === 'you')!
+    expect(you.items[0]).toMatchObject({ title: 'My tasks', url: '/tasks' })
+  })
+
+  it('hides the project Tasks when Tasks is off for the active project or in All projects', () => {
+    const off = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx({ modules: DEFAULT_PROJECT_MODULES }))
+    expect(off.find((group) => group.id === 'project')!.items.map((item) => item.title)).not.toContain('Tasks')
+    expect(off.find((group) => group.id === 'you')!.items[0]!.title).toBe('My tasks')
+    const all = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx({ isAllProjects: true }))
+    expect(all.find((group) => group.id === 'project')!.items.map((item) => item.title)).not.toContain('Tasks')
+  })
+
+  it('links the project entry to the active project', () => {
+    expect(navHref(PROJECT_TASKS_URL, 'p 1')).toBe('/tasks?project=p%201')
+    expect(navHref(PROJECT_TASKS_URL, null)).toBe(PROJECT_TASKS_URL)
+    expect(navHref('/feedback', 'p1')).toBe('/feedback')
   })
 })

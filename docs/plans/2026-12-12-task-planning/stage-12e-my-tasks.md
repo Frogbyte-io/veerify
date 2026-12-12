@@ -15,8 +15,14 @@ mock (`renderNav()` both entries, `focusView()`, `suggestions()`, `sugRow()`, `p
 parallel on the same base and edits the same page: the views-column sections and the focus view are new components,
 and `pages/tasks/index.vue` only gains small, additive hooks.
 
-**Architecture:** one branch `agent/TASKS-12E-my-tasks`; split into server and UI PRs only if the diff passes
-~3000 lines (generated files and this plan excluded).
+**Architecture:** two stacked PRs (the stage came to ~3450 changed lines with tests, over the ~3000-line aim):
+
+- **12E-1 — Server** (`agent/TASKS-12E-my-tasks-server`, stacked on #275): schema + migration, day picks,
+  suggestions, task preferences, the My focus built-in and `focus` grouping, `completedFrom` / `projectsMine`, routes +
+  OpenAPI, MCP `get_my_focus` / `plan_my_day`, docs.
+- **12E-2 — UI** (`agent/TASKS-12E-my-tasks`, stacked on 12E-1): the two menu entries (sidebar, phone tabs, More,
+  ⌘K, nav preference migration), the project entry and its views column, My focus, Plan my day, Suggested for you,
+  Playwright.
 
 ---
 

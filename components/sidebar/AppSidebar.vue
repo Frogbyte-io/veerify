@@ -7,7 +7,7 @@ import {
   loadActiveProject as loadSharedActiveProject,
   type ActiveProjectContext,
 } from '~/lib/active-project'
-import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems } from '~/lib/sidebar-nav'
+import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, navHref, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
 import { mobileShell, navVisibilityContext } from '~/lib/mobile-shell'
 import { toast } from 'vue-sonner'
@@ -281,7 +281,7 @@ function productUrl(base: string, product: ProductSummary) {
                     class="group-data-[collapsible=icon]:mx-auto"
                     :class="editing ? ['pr-9', isHidden(item.url) ? 'opacity-50' : ''] : ''"
                   >
-                    <NuxtLink :to="item.url" prefetch-on="interaction">
+                    <NuxtLink :to="navHref(item.url, visibilityContext.activeProjectId)" prefetch-on="interaction">
                       <Icon :name="item.icon" class="size-4 shrink-0" />
                       <span class="group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </NuxtLink>
