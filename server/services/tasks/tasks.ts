@@ -1173,6 +1173,45 @@ export async function countOpenTasksBySpace(params: {
   return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
 }
 
+/**
+ * Stage 12D: a project's new tasks to sort (open, created since `since`, no priority or nobody assigned), newest
+ * first, at most `limit`, and how many there are in all. `limit: 0` only counts.
+ */
+export async function listSortCandidateTasks(
+  projectId: string,
+  since: Date,
+  limit: number
+): Promise<{ tasks: TaskDto[]; total: number }> {
+  const where = and(
+    eq(task.projectId, projectId),
+    isNull(task.deletedAt),
+    ne(task.status, 'done'),
+    gte(task.createdAt, since),
+    or(eq(task.priority, 'none'), notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id))))
+  )
+  const [countRow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(task)
+    .where(where)
+  const total = Number(countRow?.n ?? 0)
+  if (!limit || !total) return { tasks: [], total }
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(where)
+    .orderBy(desc(task.createdAt), desc(task.number))
+    .limit(limit)
+  const key = rows[0]?.key ?? ''
+  return {
+    tasks: await toDtos(
+      rows.map((row) => row.task),
+      () => key
+    ),
+    total,
+  }
+}
+
 /** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */
 export type TaskProjectRef = {
   id: string
