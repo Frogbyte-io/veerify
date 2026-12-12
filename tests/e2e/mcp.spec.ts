@@ -98,6 +98,7 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'mail_verify_domain',
         'search_api',
         'set_context',
+        'sort_tasks',
         'set_project_tools',
         'whoami',
       ].sort()

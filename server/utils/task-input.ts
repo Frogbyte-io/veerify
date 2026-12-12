@@ -1,4 +1,5 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
+import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
@@ -568,3 +569,41 @@ export const taskTitleSuggestionSchema = z.object({
   projectId: z.string().trim().min(1).max(200).optional(),
   organizationId: pageWorkspace,
 })
+
+/**
+ * `POST /api/tasks/sort-suggestions` (Stage 12D): the round to suggest, the project, and its cards with the earlier
+ * rounds' decisions.
+ */
+export const taskSortSuggestionsSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(200),
+    round: z.enum(SORT_ROUNDS),
+    today: calendarDate.optional(),
+    tasks: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(200),
+            priority: z.enum(TASK_PRIORITIES).optional(),
+            start: z.enum(SORT_STARTS).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Each task may appear only once'),
+  })
+  .strict()
+
+export type TaskSortSuggestionsInput = z.infer<typeof taskSortSuggestionsSchema>
+
+/** `POST /api/tasks/projects/[projectId]/sort/reviewed`: tasks a sort placed without changing them. */
+export const taskSortReviewedSchema = z
+  .object({
+    taskIds: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(SORT_MAX_TASKS)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each task may appear only once'),
+  })
+  .strict()
