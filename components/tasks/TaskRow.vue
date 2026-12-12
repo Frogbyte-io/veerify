@@ -108,6 +108,7 @@
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskStateChips :task="task" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
+          <TaskChecklistChip :summary="task.checklist" />
           <!-- The project goes after what matters more, so it is the first to wrap. -->
           <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />

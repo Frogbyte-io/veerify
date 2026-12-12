@@ -25,6 +25,7 @@ export const MCP_INSTRUCTIONS = [
   'To import, call import_get_format, convert the source to that format, create a run, add records in batches of up to 1000, call import_preview and show the user the result, then import_commit.',
   'For project email (custom-domain addresses, catch-alls, forwarding to external mailboxes), use the `mail_*` tools: mail_add_domain, show the user the DNS records, mail_verify_domain once they are published, then show the MX record that appears (warn that it moves all mail for the domain when existingMxHosts is non-empty), then mail_create_address. Ask before deleting or stopping a forward.',
   'For task planning, `list_ready_tasks` lists tasks that can start now (nothing they need is open) and `set_task_dependencies` links tasks ("task needs needs"); run it with dry_run first and show the user the plan.',
+  "To sort a project's new tasks (priority, when to start, who), call `sort_tasks` to list them, then with your `decisions` (or `suggest: true`), show the user the changes and call it again with `apply: true`.",
   'Results are JSON. API failures come back as a tool error whose content is `{ status, body }`, where body is `{ success: false, error: { code, message } }`.',
 ].join('\n')
 
