@@ -167,16 +167,8 @@
           @changed="refreshActivity"
         />
         <TaskLinks ref="links" :api="taskApi" />
-        <!-- Stage 12A: what a Waiting task waits on, and what it needs / unlocks. -->
+        <!-- Stage 12A: what a Waiting task waits on (what it needs / unlocks is in the sidebar). -->
         <TaskWaitingBox v-if="task.status === 'waiting'" :task="task" :disabled="busy" @save="save" />
-        <TaskDependencies
-          :task="task"
-          :api="taskApi"
-          :personal="isPersonal"
-          :disabled="busy"
-          @changed="onDependenciesChanged"
-          @open="openDependency"
-        />
         <TaskComments
           ref="comments"
           :api="taskApi"
@@ -293,6 +285,16 @@
             />
           </div>
         </div>
+        <!-- Stage 12A: Needs / Unlocks as compact chip rows, like Labels. -->
+        <TaskDependencies
+          layout="stacked"
+          :task="task"
+          :api="taskApi"
+          :personal="isPersonal"
+          :disabled="busy"
+          @changed="onDependenciesChanged"
+          @open="openDependency"
+        />
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
