@@ -167,7 +167,7 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
       title: 'Weekly',
       areaId: fw!.id,
       dueDate: '2026-12-14',
-      recurrence: { freq: 'weekly' },
+      recurrence: { freq: 'weekly', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
     })
     const counted = await listAreas(f.proj.id, { counts: true })
     expect(counted.find((a) => a.id === hw!.id)).toMatchObject({ epicCount: 1, taskCount: 1 })
