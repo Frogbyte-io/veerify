@@ -154,6 +154,8 @@ async function summaryWithAgenda(proj: ProjectRow, now: Date) {
       .where(and(eq(taskMeeting.projectId, proj.id), isNull(taskMeeting.endedAt)))
       .limit(1),
   ])
+  // A recap End held back for a decision that never finished (a crash) goes out late rather than never.
+  if (last?.inFlight.length) await flushHeldRecap(proj, last.id, now)
   const since = meetingSince(last, now)
   const agenda = await buildMeetingAgenda(proj.id, agendaContext(since, now, settings.timeZone))
   const summary = {
@@ -332,7 +334,8 @@ export async function startMeeting(
     }
     await db
       .update(taskMeeting)
-      .set({ endedAt: lastActivityAt(open) })
+      // Closed without a recap: entries still in flight must not post one when they finish.
+      .set({ endedAt: lastActivityAt(open), inFlight: [] })
       .where(and(eq(taskMeeting.id, open.id), isNull(taskMeeting.endedAt)))
   }
   const settings = await getMeetingSettings(proj)
@@ -392,6 +395,10 @@ export type DecisionFailure = { taskId: string; key: string; statusCode: number;
  */
 export const MEETING_IN_FLIGHT_STALE_MS = 2 * 60_000
 
+/** How long End's answer waits for decisions still writing their tasks. */
+const END_WAIT_MS = 3_000
+const END_WAIT_STEP_MS = 100
+
 /** Whether End (at `endedAt`) waits for this in-flight entry before posting the recap. */
 function heldBack(entry: { at: string }, endedAt: Date): boolean {
   return Date.parse(entry.at) > endedAt.getTime() - MEETING_IN_FLIGHT_STALE_MS
@@ -429,9 +436,10 @@ async function releaseSlot(
   meetingId: string,
   slot: string,
   change?: (decisions: MeetingDecision[]) => MeetingDecision[]
-): Promise<TaskMeetingRow> {
+): Promise<{ row: TaskMeetingRow; view: MeetingView | null }> {
   const { row, postRecap } = await db.transaction(async (tx) => {
     const [locked] = await tx.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId)).for('update')
+    if (!locked) fail(404, ErrorCode.NOT_FOUND, 'Meeting not found')
     const own = locked.inFlight.find((entry) => entry.id === slot)
     const inFlight = locked.inFlight.filter((entry) => entry.id !== slot)
     const [updated] = await tx
@@ -445,8 +453,28 @@ async function releaseSlot(
       postRecap: Boolean(endedAt && own && heldBack(own, endedAt) && !inFlight.some((e) => heldBack(e, endedAt))),
     }
   })
-  if (postRecap) queueMeetingRecap(proj, row, await viewOf(proj, row, { suggestOwners: false }))
-  return row
+  if (!postRecap) return { row, view: null }
+  const view = await viewOf(proj, row, { suggestOwners: false })
+  queueMeetingRecap(proj, row, view)
+  return { row, view }
+}
+
+/**
+ * Posts the recap of an ended meeting whose End held it back for entries that are now older than
+ * `MEETING_IN_FLIGHT_STALE_MS` (their decision never finished), and clears them. Once: under the row lock.
+ */
+async function flushHeldRecap(proj: ProjectRow, meetingId: string, now: Date) {
+  const cutoff = now.getTime() - MEETING_IN_FLIGHT_STALE_MS
+  const row = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId)).for('update')
+    const endedAt = locked?.endedAt
+    if (!endedAt || !locked.inFlight.length) return null
+    if (locked.inFlight.some((entry) => Date.parse(entry.at) > cutoff)) return null
+    await tx.update(taskMeeting).set({ inFlight: [] }).where(eq(taskMeeting.id, meetingId))
+    // End held the recap back only for entries that were recent at that time.
+    return locked.inFlight.some((entry) => heldBack(entry, endedAt)) ? locked : null
+  })
+  if (row) queueMeetingRecap(proj, row, await viewOf(proj, row, { suggestOwners: false }))
 }
 
 /** Releases a slot after a failure, without hiding the failure. */
@@ -487,8 +515,9 @@ export async function recordMeetingDecision(
     throw error
   }
   const { decision, failed, people } = result
-  const updated = await releaseSlot(proj, row.id, slot, (decisions) => [...decisions, decision])
-  return { decision, failed, view: await viewOf(proj, updated, { suggestOwners: false, people }) }
+  const released = await releaseSlot(proj, row.id, slot, (decisions) => [...decisions, decision])
+  const view = released.view ?? (await viewOf(proj, released.row, { suggestOwners: false, people }))
+  return { decision, failed, view }
 }
 
 /** Writes the tasks of one decision (the meeting is held open by the caller's slot) and builds the decision. */
@@ -626,7 +655,7 @@ export async function undoMeetingDecision(
   }
   const { reverted, failed } = outcome
   let undone: MeetingDecision | undefined
-  const updated = await releaseSlot(proj, row.id, slot, (decisions) =>
+  const released = await releaseSlot(proj, row.id, slot, (decisions) =>
     decisions.map((d) => {
       if (d.id !== decisionId) return d
       const items = d.items.map((item) => (reverted.has(item.taskId) ? { ...item, undone: true } : item))
@@ -634,7 +663,8 @@ export async function undoMeetingDecision(
       return undone
     })
   )
-  return { decision: undone!, failed, view: await viewOf(proj, updated, { suggestOwners: false }) }
+  const view = released.view ?? (await viewOf(proj, released.row, { suggestOwners: false }))
+  return { decision: undone!, failed, view }
 }
 
 /** Writes back the tasks of one decision (the meeting is held open by the caller's slot). */
@@ -727,7 +757,6 @@ export async function endMeeting(
   meetingId: string,
   now: Date = new Date()
 ): Promise<{ view: MeetingView; ended: boolean }> {
-  await loadMeeting(proj.id, meetingId)
   const { ended, postRecap } = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select()
@@ -739,7 +768,18 @@ export async function endMeeting(
     // A decision or undo still writing its tasks (#281): the last of them posts the recap, with its change in it.
     return { ended: row, postRecap: !locked.inFlight.some((entry) => heldBack(entry, now)) }
   })
-  const view = await viewOf(proj, ended ?? (await loadMeeting(proj.id, meetingId)))
-  if (ended && postRecap) queueMeetingRecap(proj, ended, view)
-  return { view, ended: Boolean(ended) }
+  if (ended && postRecap) {
+    const view = await viewOf(proj, ended)
+    queueMeetingRecap(proj, ended, view)
+    return { view, ended: true }
+  }
+  // Decisions still writing (or a second End): show the meeting once they are recorded, so this screen's recap is
+  // the one that goes to Discord. They take milliseconds; after END_WAIT_MS the meeting is shown as it is.
+  let row = ended ?? (await loadMeeting(proj.id, meetingId))
+  for (let waited = 0; row.inFlight.some((e) => heldBack(e, row.endedAt ?? now)) && waited < END_WAIT_MS; ) {
+    await new Promise((resolve) => setTimeout(resolve, END_WAIT_STEP_MS))
+    waited += END_WAIT_STEP_MS
+    row = await loadMeeting(proj.id, meetingId)
+  }
+  return { view: await viewOf(proj, row), ended: Boolean(ended) }
 }

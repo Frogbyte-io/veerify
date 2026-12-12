@@ -278,12 +278,20 @@ describe('meeting mode (real Postgres)', () => {
         patch: { assigneeIds: [f.memberId] },
       })
       await writing
-      // End while the decision writes its task: the meeting ends, the recap waits.
-      expect((await endMeeting(proj, meetingId)).ended).toBe(true)
+      // End while the decision writes its task: the meeting ends, the recap waits (and so does End's answer).
+      const ending = endMeeting(proj, meetingId)
+      await vi.waitFor(async () => {
+        const [current] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+        expect(current.endedAt).not.toBeNull()
+      })
       expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
       release()
       const decided = await deciding
       expect(decided.decision.who).toBe(f.memberId)
+      const endedView = await ending
+      expect(endedView.ended).toBe(true)
+      // End's screen shows the same recap that went to Discord.
+      expect(endedView.view.meeting.decisions).toHaveLength(1)
     } finally {
       bulkGate.hold = null
     }
@@ -317,6 +325,29 @@ describe('meeting mode (real Postgres)', () => {
       .where(eq(taskMeeting.id, meetingId))
     expect((await endMeeting(proj, meetingId)).ended).toBe(true)
     expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a recap held back for a decision that never finished goes out with the next summary, once', async () => {
+    const { view } = await startMeeting(proj, actor)
+    const meetingId = view.meeting.id
+    await db
+      .update(taskMeeting)
+      .set({ inFlight: [{ id: 'crashed', at: new Date().toISOString() }] })
+      .where(eq(taskMeeting.id, meetingId))
+    expect((await endMeeting(proj, meetingId)).ended).toBe(true)
+    expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
+    // Not yet stale: still waiting.
+    await meetingSummary(proj)
+    expect(discord.queueDiscordEvent).not.toHaveBeenCalled()
+    await db
+      .update(taskMeeting)
+      .set({ inFlight: [{ id: 'crashed', at: new Date(Date.now() - 1000).toISOString() }] })
+      .where(eq(taskMeeting.id, meetingId))
+    await meetingSummary(proj, { now: new Date(Date.now() + 5 * 60_000) })
+    await meetingSummary(proj, { now: new Date(Date.now() + 5 * 60_000) })
+    expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
+    const [row] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
+    expect(row.inFlight).toEqual([])
   })
 
   it('closes a stale open meeting quietly when the next one starts', async () => {

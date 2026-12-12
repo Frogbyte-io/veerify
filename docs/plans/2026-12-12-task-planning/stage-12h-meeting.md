@@ -175,7 +175,10 @@ be in the project; `sort` takes up to 100 `{ taskId, patch }` (the sort view's `
     `UPDATE … WHERE ended_at IS NULL`), writes its tasks, then removes itself and appends the decision under the row
     lock. End ends the meeting under the same lock; while entries are in flight it does not post the recap, and the
     last of them to finish posts it, with its change in it. Entries older than 2 minutes at End are treated as left
-    behind by a crash and not waited for. New migration (0123, one column).
+    behind by a crash and not waited for; if End held the recap for an entry that never finishes, the next meeting
+    summary read (the card) posts it once the entry is 2 minutes old. End's own answer waits up to 3 s for the
+    entries, so the end screen shows the recap Discord gets. A stale meeting closed by the next Start clears its
+    entries (no recap, as before). New migration (0123, one column).
 16. **Workspace switch for Sort and Meeting (#273).** Owners and admins can hide each tool in Workspace settings →
     General → Tasks planning (`organization.settings.tasksSortEnabled` / `tasksMeetingEnabled`, on by default, no
     migration). Off hides the buttons, the Sort banner and the meeting card; `GET …/sort` and `GET …/meeting` say
