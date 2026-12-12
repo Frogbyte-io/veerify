@@ -29,6 +29,7 @@ import { validateQuery } from '~/server/utils/validation'
 import { resolvePublicProject, requirePublicProduct } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, vote } from '~/server/database/schema/feedback'
+import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
 
 const querySchema = z.object({
   status: z.enum(['open', 'in_progress', 'planned', 'completed', 'closed', 'declined']).optional(),
@@ -50,6 +51,7 @@ export default defineEventHandler(async (event) => {
   const query = validateQuery(event, querySchema)
 
   const { project: proj } = await resolvePublicProject(orgSlug!, projectSlug!)
+  requirePublicFeedbackBoard(proj)
   const prod = await requirePublicProduct(proj, productSlug!)
 
   const conditions = [eq(feedback.projectId, proj.id), eq(feedback.productId, prod.id), eq(feedback.isHidden, false)]

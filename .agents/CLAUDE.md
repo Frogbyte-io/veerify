@@ -623,7 +623,18 @@ The hierarchy is **Organization (UI: "workspace") → Project → Product**. The
   public/private flag (`feedback.productId` is required); roadmap and changelog are project-wide and filter/tag by
   product. A project always has ≥ 1 product; with exactly one, the UI hides the product layer.
 - Tools are switched per project only, in `project.settings` (`feedbackEnabled`, `roadmapEnabled`,
-  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`, `newsletterEnabled`; see `lib/modules.ts`).
+  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`, `newsletterEnabled`, `tasksEnabled`; see
+  `lib/modules.ts`).
+- New projects start with no tools: the New project dialog and onboarding ask which tools to switch on
+  (`ProjectToolSetup`), and `POST /api/projects` stores every switch (`tools` on, the rest off,
+  `projectModulesFromTools`). A module's `default` only fills unset keys of older projects (Feedback stays on for them).
+  Feedback, Roadmap and Changelog are the public-site tools (`publicSite`, `hasPublicSiteTool`): the visibility question
+  (`ProjectVisibilityChoice`) appears only with one of them, and a project without one starts private.
+- Switch tools with `PATCH /api/projects/[slug]/tools` (`server/services/project-tools.ts`): it merges under a row lock,
+  so the Tools tab and agents (MCP `list_project_tools` / `set_project_tools`) never undo each other. `PUT
+/api/projects/[slug]` keeps any tool switch its `settings` leaves out.
+- UI and endpoints that belong to a tool follow its switch: hide them (or say the tool is off) for projects where it is
+  off, including public pages (`requirePublicFeedbackBoard`; the public site opens on the first tool that is on).
 - Each tool with settings has exactly one settings page, `<tool route>/settings` (`settingsUrl` in `lib/modules.ts`):
   `/feedback/settings`, `/inbox/settings`, `/marketing/settings`, `/dashboard/status/settings`, `/newsletter/settings`.
   It uses `SettingsTabs` and is linked from Project settings → Tools, from the tool's sidebar group when it has one
@@ -673,6 +684,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `GET /api/dashboard/overview`                                                                          | Required | Overview for the scope (`requireScopedProjects`, `?projects=`); only tools on, inboxes you can work in                                                                                                                 |
 | `POST /api/v1/feedback`                                                                                | App key  | Creates feedback on the key's product (key is the authorization; bypasses public checks)                                                                                                                               |
 | `/api/projects/[slug]/api-keys`                                                                        | Required | Project admins: server keys (`?kind=server`, Project settings → API keys) and app keys (Feedback settings)                                                                                                             |
+| `GET`/`PATCH /api/projects/[slug]/tools`                                                               | Required | Members read the tools (on/off, `requires`, first step); project admins switch them (merge), keys too                                                                                                                  |
 | `POST /api/v1/forms/[formSlug]/submissions`                                                            | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`                                                                                                             |
 | `POST /api/public/forms/[publicId]/submissions`                                                        | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`                                                                                                            |
 | `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                              | Required | Project admins manage website forms (Inbox settings → Website forms)                                                                                                                                                   |

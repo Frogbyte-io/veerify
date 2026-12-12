@@ -583,7 +583,7 @@ test.describe('Anonymous feedback sessions', () => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/project/settings#appearance')
-    await expect(page.getByRole('heading', { name: 'Board Appearance' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Public site appearance' })).toBeVisible()
 
     const poweredByToggle = page.locator('[data-testid="appearance-toggle-powered-by"]')
     const githubFooterToggle = page.locator('[data-testid="appearance-toggle-github-footer"]')
@@ -626,7 +626,7 @@ test.describe('Anonymous feedback sessions', () => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/project/settings#appearance')
-    await expect(page.getByRole('heading', { name: 'Board Appearance' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Public site appearance' })).toBeVisible()
 
     const customFooterToggle = page.locator('[data-testid="appearance-toggle-custom-footer"]')
     const customFooterBranding = page.locator('[data-testid="appearance-custom-footer-branding"]')
@@ -689,7 +689,7 @@ test.describe('Anonymous feedback sessions', () => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/project/settings#appearance')
-    await expect(page.getByRole('heading', { name: 'Board Appearance' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Public site appearance' })).toBeVisible()
 
     const logoInput = page.locator('[data-testid="appearance-logo-upload-input"]')
     const bannerInput = page.locator('[data-testid="appearance-banner-upload-input"]')

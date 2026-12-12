@@ -113,7 +113,7 @@
               <span :data-testid="`project-switcher-item-${project.id}`" class="flex-1 truncate">
                 {{ project.name }}
               </span>
-              <Badge variant="muted" class="text-[10px]">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
+              <Badge variant="muted" class="text-[10px]">{{ publicSiteLabel(project) }}</Badge>
               <kbd v-if="allProjectsAvailable && index < 9" :class="kbdClass">{{ shortcutPrefix }}{{ index + 1 }}</kbd>
               <Icon
                 v-if="!isAllProjects && activeProject?.id === project.id"
@@ -194,14 +194,17 @@
   </SidebarMenu>
 
   <Dialog v-model:open="createDialogOpen">
-    <DialogContent class="sm:max-w-md" data-testid="project-create-dialog">
+    <DialogContent :class="createStep === 'tools' ? 'sm:max-w-xl' : 'sm:max-w-md'" data-testid="project-create-dialog">
       <DialogHeader>
-        <DialogTitle>New project</DialogTitle>
+        <DialogTitle>{{ createStep === 'tools' ? `Set up ${newProjectName.trim()}` : 'New project' }}</DialogTitle>
         <DialogDescription>
-          A project is a brand or product line with its own feedback, tools and public site.
+          <template v-if="createStep === 'tools'"
+            >Pick the tools this project needs. Nothing is on until you pick it.</template
+          >
+          <template v-else>A project is a brand or product line with its own tools, people and public site.</template>
         </DialogDescription>
       </DialogHeader>
-      <form class="space-y-3" @submit.prevent="createProject">
+      <form v-if="createStep === 'name'" class="space-y-3" @submit.prevent="goToToolStep">
         <div class="space-y-1.5">
           <Label for="new-project-name">Project name</Label>
           <Input
@@ -210,7 +213,6 @@
             data-testid="project-create-name"
             placeholder="e.g. Acme"
             maxlength="80"
-            :disabled="isCreating"
           />
         </div>
         <div class="space-y-1.5">
@@ -221,25 +223,40 @@
             data-testid="project-create-slug"
             placeholder="acme"
             maxlength="100"
-            :disabled="isCreating"
             @input="newProjectSlugEdited = true"
           />
           <p class="text-xs text-muted-foreground" data-testid="project-create-url-preview">
-            Public site: {{ newProjectUrlPreview }}
+            Address: {{ newProjectUrlPreview }}
           </p>
         </div>
-        <p v-if="createError" class="text-sm text-destructive" data-testid="project-create-error">{{ createError }}</p>
         <DialogFooter>
-          <Button type="button" variant="outline" :disabled="isCreating" @click="createDialogOpen = false">
-            Cancel
-          </Button>
+          <Button type="button" variant="outline" @click="createDialogOpen = false">Cancel</Button>
           <Button
             type="submit"
-            data-testid="project-create-submit"
-            :disabled="isCreating || !newProjectName.trim() || !newProjectSlug.trim()"
+            data-testid="project-create-next"
+            :disabled="!newProjectName.trim() || !newProjectSlug.trim()"
           >
+            Next
+            <Icon name="lucide:arrow-right" class="size-4" />
+          </Button>
+        </DialogFooter>
+      </form>
+      <form v-else class="space-y-4" @submit.prevent="createProject">
+        <ProjectToolSetup
+          v-model="newProjectTools"
+          v-model:is-public="newProjectIsPublic"
+          :public-url="newProjectUrlPreview"
+          :disabled="isCreating"
+        />
+        <p v-if="createError" class="text-sm text-destructive" data-testid="project-create-error">{{ createError }}</p>
+        <DialogFooter>
+          <Button type="button" variant="outline" :disabled="isCreating" @click="createStep = 'name'">
+            <Icon name="lucide:arrow-left" class="size-4" />
+            Back
+          </Button>
+          <Button type="submit" data-testid="project-create-submit" :disabled="isCreating">
             <Icon v-if="isCreating" name="lucide:loader-2" class="size-4 animate-spin" />
-            Create project
+            {{ newProjectTools.length ? 'Create project' : 'Create without tools' }}
           </Button>
         </DialogFooter>
       </form>
@@ -249,6 +266,7 @@
 
 <script>
 import { mobileShell } from '~/lib/mobile-shell'
+import { hasPublicSiteTool, projectModulesFromTools, publicSiteLabel } from '~/lib/modules'
 import { authClient } from '~/lib/auth-client'
 import { projectShortcutIndex } from '~/lib/project-scope'
 import { shouldLeaveRouteOnOrgSwitch } from '~/lib/org-switch'
@@ -340,6 +358,9 @@ export default {
       // Follows the name until the user edits it.
       newProjectSlug: '',
       newProjectSlugEdited: false,
+      newProjectTools: [],
+      newProjectIsPublic: true,
+      createStep: 'name',
       isCreating: false,
       createError: null,
     }
@@ -396,7 +417,7 @@ export default {
       const orgName = this.activeOrganization?.name || 'Workspace'
       if (this.isAllProjects) return `${this.projects.length} projects · ${orgName}`
       if (!this.activeProject) return orgName
-      return `${orgName} · ${this.activeProject.isPublic ? 'Public' : 'Private'}`
+      return `${orgName} · ${publicSiteLabel(this.activeProjectListed || this.activeProject)}`
     },
     newProjectUrlPreview() {
       const appDomain = useRuntimeConfig().public.appDomain || 'localhost'
@@ -411,6 +432,9 @@ export default {
         this.newProjectName = ''
         this.newProjectSlug = ''
         this.newProjectSlugEdited = false
+        this.newProjectTools = []
+        this.newProjectIsPublic = true
+        this.createStep = 'name'
         this.createError = null
       }
     },
@@ -670,6 +694,14 @@ export default {
       }
     },
 
+    publicSiteLabel,
+
+    goToToolStep() {
+      if (!this.newProjectName.trim() || !this.newProjectSlug.trim()) return
+      this.createError = null
+      this.createStep = 'tools'
+    },
+
     openCreateDialog() {
       this.createError = null
       this.createDialogOpen = true
@@ -683,7 +715,16 @@ export default {
       this.createError = null
       try {
         const slug = slugifyProjectName(this.newProjectSlug) || undefined
-        const response = await $fetch('/api/projects', { method: 'POST', body: { name, slug } })
+        const response = await $fetch('/api/projects', {
+          method: 'POST',
+          body: {
+            name,
+            slug,
+            tools: this.newProjectTools,
+            // Without a public-site tool there is nothing public yet: start private, and ask again when one is on.
+            isPublic: hasPublicSiteTool(projectModulesFromTools(this.newProjectTools)) && this.newProjectIsPublic,
+          },
+        })
         const created = response?.data?.project
         if (created?.id) {
           await $fetch('/api/projects/active', { method: 'POST', body: { projectId: created.id } })
