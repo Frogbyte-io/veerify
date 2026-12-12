@@ -862,6 +862,13 @@
       "when": 1797034777682,
       "tag": "0122_strong_microchip",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1797040817933,
+      "tag": "0123_stale_the_stranger",
+      "breakpoints": true
     }
   ]
 }

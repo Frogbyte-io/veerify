@@ -72,6 +72,57 @@ async function listReady(
   }
 }
 
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .optional()
+  .describe("The user's calendar date today (YYYY-MM-DD); defaults to today in UTC")
+
+function utcToday(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+type FocusTask = {
+  id: string
+  key: string
+  title: string
+  status: string
+  dueDate: string | null
+  projectId: string | null
+}
+
+function focusTask(task: FocusTask) {
+  return {
+    key: task.key,
+    title: task.title,
+    status: task.status,
+    dueDate: task.dueDate,
+    project: task.projectId ?? 'personal',
+  }
+}
+
+/** Stage 12E: today's picks and Suggested for you, as My focus shows them. */
+async function myFocus(ctx: McpToolContext, today: string) {
+  const [picks, suggested] = await Promise.all([
+    getData<{ tasks: FocusTask[] }>(ctx, { method: 'GET', path: `/api/tasks/day?day=${today}` }),
+    getData<{ suggestions: { task: FocusTask; kind: string; reason: string; action: string }[] }>(ctx, {
+      method: 'GET',
+      path: `/api/tasks/suggestions?today=${today}`,
+    }),
+  ])
+  return {
+    day: today,
+    today: picks.tasks.map(focusTask),
+    todayDone: picks.tasks.filter((task) => task.status === 'done').length,
+    suggestions: suggested.suggestions.map((s) => ({
+      ...focusTask(s.task),
+      why: s.reason,
+      kind: s.kind,
+      action: s.action,
+    })),
+  }
+}
+
 export const taskTools: VeerifyTool[] = [
   defineTool({
     name: 'set_task_dependencies',
@@ -107,5 +158,47 @@ export const taskTools: VeerifyTool[] = [
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async (ctx, input) => listReady(ctx, input),
+  }),
+
+  defineTool({
+    name: 'get_my_focus',
+    title: 'Get my focus',
+    description:
+      "The user's plan for today in the active workspace: the tasks they picked for today (Plan my day; todayDone counts the finished ones) and up to 6 suggestions, each with why (kind waited_on: someone else's open task needs it; back: back from Waiting soon; due: due soon and not started; grab: ready with nobody on it, action take = assign yourself). Use list_ready_tasks for everything that can start.",
+    inputSchema: { today: day },
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    handler: async (ctx, input) => myFocus(ctx, input.today ?? utcToday()),
+  }),
+
+  defineTool({
+    name: 'plan_my_day',
+    title: 'Plan my day',
+    description:
+      "Sets the tasks the user picked for today (keys like VEER-12 or ME-3, in order, at most 20; an empty list clears the day). Replaces the day's picks; picks are never carried over to the next day. Show the user the plan before setting it. Returns the day's picks.",
+    inputSchema: {
+      tasks: z.array(z.string().trim().min(1).max(40)).max(20).describe('Task keys for today, in order'),
+      today: day,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    handler: async (ctx, input) => {
+      const ids = await Promise.all(
+        input.tasks.map(
+          async (key) =>
+            (
+              await getData<{ taskId: string }>(ctx, {
+                method: 'GET',
+                path: `/api/tasks/resolve/${encodeURIComponent(key)}`,
+              })
+            ).taskId
+        )
+      )
+      const today = input.today ?? utcToday()
+      const data = await getData<{ tasks: FocusTask[] }>(ctx, {
+        method: 'PUT',
+        path: '/api/tasks/day',
+        body: { day: today, taskIds: ids },
+      })
+      return { day: today, today: data.tasks.map(focusTask) }
+    },
   }),
 ]

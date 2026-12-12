@@ -22,7 +22,7 @@ export const MCP_INSTRUCTIONS = [
   'If the MCP connection sends X-Veerify-Organization / X-Veerify-Project headers, those headers fix the workspace/project for every call (`whoami` shows `contextPinned: true`) and `set_context` is unavailable; `list_projects` still accepts another workspace.',
   'To import, call import_get_format, convert the source to that format, create a run, add records in batches of up to 1000, call import_preview and show the user the result, then import_commit.',
   'For project email (custom-domain addresses, catch-alls, forwarding to external mailboxes), use the `mail_*` tools: mail_add_domain, show the user the DNS records, mail_verify_domain once they are published, then show the MX record that appears (warn that it moves all mail for the domain when existingMxHosts is non-empty), then mail_create_address. Ask before deleting or stopping a forward.',
-  'For task planning, `list_ready_tasks` lists tasks that can start now (nothing they need is open) and `set_task_dependencies` links tasks ("task needs needs"); run it with dry_run first and show the user the plan.',
+  'For task planning, `list_ready_tasks` lists tasks that can start now (nothing they need is open) and `set_task_dependencies` links tasks ("task needs needs"); run it with dry_run first and show the user the plan. `get_my_focus` shows what the user picked for today and what is suggested to them; `plan_my_day` sets today\'s picks.',
   'Results are JSON. API failures come back as a tool error whose content is `{ status, body }`, where body is `{ success: false, error: { code, message } }`.',
 ].join('\n')
 

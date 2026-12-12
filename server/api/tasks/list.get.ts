@@ -69,6 +69,9 @@
  *       - in: query
  *         name: readiness
  *         schema: { type: string, enum: [ready, blocked], description: "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)" }
+ *       - in: query
+ *         name: completedFrom
+ *         schema: { type: string, description: "Only tasks completed on or after this date (YYYY-MM-DD, UTC midnight) or ISO date-time; use with status=done" }
  *     responses:
  *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
@@ -112,6 +115,7 @@ export default defineEventHandler(async (event) => {
         q: query.q,
         readiness: query.readiness,
         board: query.board === '1',
+        completedFrom: query.completedFrom,
       },
       sort: query.sort,
       limit: query.limit,

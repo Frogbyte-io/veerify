@@ -1101,6 +1101,10 @@ export type AcrossFilters = {
   q?: string
   /** Computed Ready / Blocked (Stage 12A). */
   readiness?: TaskReadinessFilter
+  /** Only these task ids (Stage 12E: a day's picks). */
+  ids?: string[]
+  /** Done on or after this calendar date (`YYYY-MM-DD`, UTC midnight) or ISO instant (Stage 12E: Done this week). */
+  completedFrom?: string
 }
 
 /** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
@@ -1162,6 +1166,17 @@ function acrossConditions(params: AcrossScope): SQL | null {
     )
   }
   if (filters.readiness) conditions.push(readinessCondition(filters.readiness))
+  if (filters.ids) {
+    if (!filters.ids.length) return null
+    conditions.push(inArray(task.id, filters.ids))
+  }
+  if (filters.completedFrom) {
+    // Stored timestamps are UTC wall times: an instant is compared in UTC.
+    const from = new Date(
+      /T/.test(filters.completedFrom) ? filters.completedFrom : `${filters.completedFrom}T00:00:00Z`
+    )
+    conditions.push(isNotNull(task.completedAt), sql`${task.completedAt} >= ${from.toISOString()}::timestamp`)
+  }
   if (filters.q) {
     const text = filters.q.trim()
     const pattern = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
@@ -1252,6 +1267,8 @@ export async function countTasksAcross(params: AcrossScope): Promise<number> {
 export async function countOpenTasksBySpace(params: {
   projectIds: string[]
   personalOwnerId: string | null
+  /** Only project tasks assigned to this user (personal tasks always count; Stage 12E: "yours" per project). */
+  assignedTo?: string
 }): Promise<Record<string, number>> {
   const spaces: SQL[] = []
   if (params.projectIds.length) spaces.push(inArray(task.projectId, params.projectIds))
@@ -1260,7 +1277,24 @@ export async function countOpenTasksBySpace(params: {
   const rows = await db
     .select({ projectId: task.projectId, n: sql<number>`count(*)::int` })
     .from(task)
-    .where(and(or(...spaces), isNull(task.deletedAt), ne(task.status, 'done')))
+    .where(
+      and(
+        or(...spaces),
+        isNull(task.deletedAt),
+        ne(task.status, 'done'),
+        params.assignedTo
+          ? or(
+              isNull(task.projectId),
+              exists(
+                db
+                  .select()
+                  .from(taskAssignee)
+                  .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, params.assignedTo)))
+              )
+            )
+          : undefined
+      )
+    )
     .groupBy(task.projectId)
   return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
 }

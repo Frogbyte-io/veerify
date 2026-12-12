@@ -23,7 +23,7 @@
  *         name: today
  *         schema: { type: string, format: date, description: "The viewer's calendar date due filters are measured from" }
  *     responses:
- *       200: { description: "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`" }
+ *       200: { description: "`{ views: { focus, my, all, waiting, [viewId]: number }, projects: { [projectId or personal]: number }, projectsMine: { [projectId or personal]: number } }` (`projectsMine`: open tasks assigned to the caller per project)" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       409: { description: No workspace yet }
@@ -94,7 +94,13 @@ export default defineEventHandler(async (event) => {
     }),
   ])
   for (const entry of counted) if (entry) views[entry[0]] = entry[1]
-  const projects = await countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId })
-  for (const id of [...all.projectIds, 'personal']) projects[id] ??= 0
-  return createSuccessResponse({ views, projects })
+  const [projects, projectsMine] = await Promise.all([
+    countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId }),
+    countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId, assignedTo: userId }),
+  ])
+  for (const id of [...all.projectIds, 'personal']) {
+    projects[id] ??= 0
+    projectsMine[id] ??= 0
+  }
+  return createSuccessResponse({ views, projects, projectsMine })
 })
