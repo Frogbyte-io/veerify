@@ -82,7 +82,9 @@ test.afterAll(async ({ browser }) => {
 test('an admin sees the workspace’s GitHub installations and disconnects one', async ({ page }) => {
   test.slow()
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-  const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks GitHub ${RUN}`, slug: SLUG } })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['feedbackEnabled'], name: `E2E Tasks GitHub ${RUN}`, slug: SLUG },
+  })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })

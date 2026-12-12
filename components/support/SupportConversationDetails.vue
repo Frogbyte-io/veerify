@@ -222,8 +222,8 @@
           </dl>
         </section>
 
-        <!-- Feedback bridge -->
-        <section class="border-b px-4 py-3">
+        <!-- Feedback bridge (only while the conversation's project has Feedback on) -->
+        <section v-if="feedbackEnabled" class="border-b px-4 py-3">
           <h3 :class="headingClass">Feedback</h3>
           <a
             v-if="conversation.linkedFeedbackId"
@@ -286,6 +286,7 @@ export default {
 
   props: {
     conversation: { type: Object, default: null },
+    feedbackEnabled: { type: Boolean, default: true },
     currentUserId: { type: String, default: '' },
     members: { type: Array, default: () => [] },
     isUpdating: { type: Boolean, default: false },

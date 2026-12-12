@@ -22,7 +22,11 @@ async function createActiveProject(
   input: { name: string; slug: string; description?: string | null }
 ) {
   const createResponse = await request.post('/api/projects', {
-    data: { ...input, description: input.description ?? null },
+    data: {
+      tools: ['feedbackEnabled'],
+      ...input,
+      description: input.description ?? null,
+    },
   })
   const createPayload = await createResponse.json()
   expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201)
@@ -42,6 +46,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
   const createResponse = await request.post('/api/projects', {
     headers: withAuthHeaders(sessionCookie),
     data: {
+      tools: ['feedbackEnabled'],
       name: 'E2E Project',
       slug: uniqueSlug,
       description: 'Created by Playwright API test',
@@ -77,6 +82,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
     const duplicateResponse = await request.post('/api/projects', {
       headers: withAuthHeaders(sessionCookie),
       data: {
+        tools: ['feedbackEnabled'],
         name: 'E2E Project Duplicate',
         slug: uniqueSlug,
         description: null,
@@ -96,7 +102,7 @@ test('project API flow persists custom domains and enforces URL conflicts', asyn
     const otherSlug = `${uniqueSlug}-domain-conflict`
     const otherResponse = await request.post('/api/projects', {
       headers: withAuthHeaders(sessionCookie),
-      data: { name: 'E2E Duplicate Domain Project', slug: otherSlug, description: null },
+      data: { tools: ['feedbackEnabled'], name: 'E2E Duplicate Domain Project', slug: otherSlug, description: null },
     })
     expect(otherResponse.status()).toBe(201)
     try {
@@ -162,6 +168,7 @@ test('new project statuses tab shows the default starting workflow without decli
   const projectSlug = `e2e-statuses-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Statuses Project',
       slug: projectSlug,
       description: null,
@@ -215,6 +222,7 @@ test('feedback settings categories tab reorders categories through drag and drop
   const projectSlug = `e2e-categories-ui-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Categories UI Project',
       slug: projectSlug,
       description: null,
@@ -282,6 +290,7 @@ test('custom domain dns setup hides duplicate cname targets for the same host', 
   const projectSlug = `e2e-domain-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Domain Project',
       slug: projectSlug,
       description: null,
@@ -350,6 +359,7 @@ test('custom domain status downgrades from stored verified state after a failed 
   const projectSlug = `e2e-domain-status-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Domain Status Project',
       slug: projectSlug,
       description: null,
@@ -463,6 +473,7 @@ test('project categories API supports create/update/reorder/delete with reassign
   const createProjectResponse = await request.post('/api/projects', {
     headers: withAuthHeaders(sessionCookie),
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Categories Project',
       slug: projectSlug,
       description: null,
