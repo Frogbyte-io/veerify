@@ -68,7 +68,11 @@ export default {
   computed: {
     since() {
       const since = this.task.waiting?.since
-      return since ? formatCalendarDate(since.slice(0, 10)) : ''
+      if (!since) return ''
+      // The viewer's own calendar day.
+      const at = new Date(since)
+      const pad = (n) => String(n).padStart(2, '0')
+      return formatCalendarDate(`${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`)
     },
     until() {
       return formatCalendarDate(this.task.waiting?.until)

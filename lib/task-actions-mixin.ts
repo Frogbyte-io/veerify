@@ -254,6 +254,12 @@ const taskActionsMixin = {
       this.actionsTaskId = null
     },
 
+    /** The tasks as the list shows them now (those it no longer shows as they were). */
+    currentTasks(this: Host, tasks: Task[]): Task[] {
+      const shown = new Map(this.taskActionsList().map((task: Task) => [task.id, task]))
+      return tasks.map((task) => (shown.get(task.id) as Task | undefined) || task)
+    },
+
     /** Marks tasks as being written; returns those that were not already (one write per task at a time). */
     claimTasks(this: Host, tasks: Task[]): Task[] {
       if (tasks.some((task) => this.uncertainTasks[task.id])) void this.resolveUncertainTasks()
@@ -389,6 +395,9 @@ const taskActionsMixin = {
         const answer = await this.askTaskWaiting(tasks.length)
         if (!answer) return
         patch = { ...patch, ...answer }
+        // Tasks already Waiting keep what they wait on; the rest are taken as the list shows them now (the dialog
+        // may have been open while they changed).
+        tasks = this.currentTasks(tasks).filter((task: Task) => task.status !== 'waiting')
       }
       const claimed: Task[] = this.claimTasks(tasks)
       if (!claimed.length) return
@@ -431,7 +440,14 @@ const taskActionsMixin = {
         // Stage 12A: what the completion made ready.
         const readyNow =
           patch.status === 'done'
-            ? [...new Set(changed.flatMap((task) => nowReady(task as never)).map((ref) => ref.key))]
+            ? [
+                ...new Set(
+                  changed
+                    .filter((task) => byId.get(task.id)?.status !== 'done')
+                    .flatMap((task) => nowReady(task as never))
+                    .map((ref) => ref.key)
+                ),
+              ]
             : []
         if (done.length) this.offerTaskUndo(action, done, patch, stamps, options.undo !== false, readyNow)
       } catch (err) {
@@ -626,6 +642,8 @@ const taskActionsMixin = {
       let waiting: Pick<BulkPatch, 'waitingReason' | 'waitingUntil'> = {}
       if (status === 'waiting' && task.status !== 'waiting' && typeof this.askTaskWaiting === 'function') {
         const answer = await this.askTaskWaiting(1)
+        // As the list shows it now: the dialog may have been open while it changed.
+        task = this.currentTasks([task])[0] || task
         if (!answer) {
           this.taskActionsReplace([{ ...task }])
           return

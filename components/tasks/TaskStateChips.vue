@@ -64,9 +64,11 @@ export default {
   },
   methods: {
     chipClass(kind) {
-      if (kind === 'blocked') return 'max-w-40 border-dashed font-normal text-muted-foreground'
-      if (kind === 'waiting') return 'max-w-52 border-transparent bg-task-waiting-soft text-task-waiting'
-      return 'max-w-40'
+      // As tall as the line it sits on (rows stay one line high).
+      const base = 'h-4 py-0 leading-4'
+      if (kind === 'blocked') return `${base} max-w-40 border-dashed font-normal text-muted-foreground`
+      if (kind === 'waiting') return `${base} max-w-52 border-transparent bg-task-waiting-soft text-task-waiting`
+      return `${base} max-w-40`
     },
   },
 }

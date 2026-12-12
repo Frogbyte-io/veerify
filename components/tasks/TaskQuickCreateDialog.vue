@@ -431,7 +431,11 @@ export default {
       viewport: null,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
-      statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      // Waiting needs a reason and a date: set it on the task once it exists (Stage 12A).
+      statuses: TASK_STATUSES.filter((value) => value !== 'waiting').map((value) => ({
+        value,
+        label: TASK_STATUS_LABELS[value],
+      })),
     }
   },
   computed: {
