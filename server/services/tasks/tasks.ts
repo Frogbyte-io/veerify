@@ -159,6 +159,8 @@ export type TaskDto = {
   readiness: TaskReadiness
   /** While Waiting: why, the date it comes back to To do (`YYYY-MM-DD`) and since when; null for any other status. */
   waiting: { reason: string | null; until: string | null; since: string | null } | null
+  /** The task library blueprint it was added from or saved as (Stage 12F); null otherwise. */
+  blueprintId: string | null
 }
 
 const POSITION_STEP = 1024
@@ -421,7 +423,13 @@ async function toDtos(
             since: row.waitingSince?.toISOString() ?? null,
           }
         : null,
+    blueprintId: row.blueprintId ?? null,
   }))
+}
+
+/** DTOs for rows of one space whose key prefix is `key` (VEER, ME), in the given order, as `viewerUserId` sees them. */
+export async function taskRowsToDtos(key: string, rows: TaskRow[], viewerUserId?: string | null): Promise<TaskDto[]> {
+  return toDtos(rows, () => key, viewerUserId)
 }
 
 /**

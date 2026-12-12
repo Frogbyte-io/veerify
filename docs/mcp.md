@@ -67,6 +67,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `get_my_focus`          | Today's picks (Plan my day) and Suggested for you, each with why     |
 | `plan_my_day`           | Set today's picks by task key (replaces the day)                     |
 | `sort_tasks`            | Sort a project's new tasks: priority, when to start, who (see below) |
+| `library_*`             | The task library: list kits and blueprints, add tasks from a kit     |
 
 ### What `call_api` refuses, and why
 
@@ -317,6 +318,24 @@ Tasks carry a checklist (Stage 12B): short items in order, each open or done. Ev
 
 Each change (not a reorder) is written to the task's activity. On an OAuth connection, `get_task` returns the items and
 `update_task` takes `checklist: { add, check, uncheck, remove }`, naming items by id or exact text.
+
+### "Add the board revision tasks to the Rev B epic"
+
+The task library (Stage 12F) keeps a workspace's common tasks as blueprints (title, description, type, priority,
+checklist, links) grouped into ordered kits. Texts may use `{product}`, `{rev}` and `{folder}`.
+
+1. `library_list` shows the kits (blueprint ids in order) and the blueprints with the variables they use. An empty
+   library can get an example kit with `call_api` `POST /api/tasks/library/starter-kit`.
+2. Find the epic: `call_api` `GET /api/tasks/projects/{projectId}/epics`.
+3. `library_add_tasks` with `project`, `kitId` (optionally `blueprintIds` for part of the kit), `epicId` and
+   `variables` (`{ "product": "Acme Sensor", "rev": "B", "folder": "https://files.example.com/acme" }`). Tasks are
+   created in kit order, unassigned, in To do; blueprints the epic already has are skipped (`skipped` lists them). A
+   variable left out fails with `LIBRARY_VARIABLES_MISSING`. Filled links that are web URLs become task links; folder
+   paths are listed in the description.
+
+To save a task as a blueprint: `call_api` `POST /api/tasks/projects/{projectId}/{taskKey}/save-to-library` (optional
+`kitId`). Blueprints and kits are edited under `/api/tasks/library/blueprints` and `/api/tasks/library/kits`
+(`search_api` tag Tasks). The OAuth connection tools do not reach the library yet.
 
 ### "Plan the order of this work, then pick up what is ready"
 

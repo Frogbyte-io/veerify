@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { fetchImportFormat, IMPORT_SCHEMA_RESOURCE_URI, importTools } from './tools/imports'
+import { libraryTools } from './tools/library'
 import { mailTools } from './tools/mail'
 import { projectToolTools } from './tools/project-tools'
 import { taskTools } from './tools/tasks'
@@ -26,6 +27,7 @@ export const MCP_INSTRUCTIONS = [
   'For project email (custom-domain addresses, catch-alls, forwarding to external mailboxes), use the `mail_*` tools: mail_add_domain, show the user the DNS records, mail_verify_domain once they are published, then show the MX record that appears (warn that it moves all mail for the domain when existingMxHosts is non-empty), then mail_create_address. Ask before deleting or stopping a forward.',
   'For task planning, `list_ready_tasks` lists tasks that can start now (nothing they need is open) and `set_task_dependencies` links tasks ("task needs needs"); run it with dry_run first and show the user the plan. `get_my_focus` shows what the user picked for today and what is suggested to them; `plan_my_day` sets today\'s picks.',
   "To sort a project's new tasks (priority, when to start, who), call `sort_tasks` to list them, then with your `decisions` (or `suggest: true`), show the user the changes and call it again with `apply: true`.",
+  'For the task library (kits of common tasks), call library_list, then library_add_tasks with the project, kit, epic and the variables the blueprints use.',
   'Results are JSON. API failures come back as a tool error whose content is `{ status, body }`, where body is `{ success: false, error: { code, message } }`.',
 ].join('\n')
 
@@ -48,7 +50,14 @@ export function createVeerifyMcpServer(ctx: McpToolContext): McpServer {
     { instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } }
   )
 
-  for (const tool of [...universalTools, ...importTools, ...mailTools, ...projectToolTools, ...taskTools]) {
+  for (const tool of [
+    ...universalTools,
+    ...importTools,
+    ...mailTools,
+    ...projectToolTools,
+    ...taskTools,
+    ...libraryTools,
+  ]) {
     server.registerTool(
       tool.name,
       {
