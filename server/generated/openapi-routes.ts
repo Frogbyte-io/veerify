@@ -7198,7 +7198,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7271,6 +7271,10 @@ export const openapiPaths = {
                 "githubSync": {
                   "type": "boolean",
                   "description": "GitHub issues imported as your tasks, and sync conflicts on your tasks"
+                },
+                "taskPlanSuggestions": {
+                  "type": "boolean",
+                  "description": "Plan changes an agent or a teammate proposed in a project you administer"
                 },
                 "taskReminderHour": {
                   "type": "integer",
@@ -24259,6 +24263,511 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Read a project's plan in one call",
+      "description": "The whole project for planning (Stage 12I, the `get_project_plan` MCP tool): areas, open epics (area, parent, done/total) and tasks (open ones first, then those done in the last 14 days; at most 400, `truncated` when there are more) with status, priority, effective area, epic key, assignees, needs / unlocks keys (links to tasks you can open), readiness, due date and waiting. `outline` has one line per task: `KEY | status | area | epic | needs A,B | title` (status `todo/ready` or `todo/blocked` for To do). `epic` (an epic key or id) narrows the tasks to that epic and its child epics. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskProjectPlan",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "epic",
+          "schema": {
+            "type": "string",
+            "description": "Epic key (ACME-E3) or id"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ project, areas, epics, tasks, outline, counts, truncated }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan-proposals": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List plan suggestions",
+      "description": "Plan suggestions of the project (Stage 12I), newest first: open ones (default) or the last 50 of any status (`status=all`). Each has its `source` (`ai`: Plan with AI on the workspace key; `agent`: sent over MCP or the API), `tasksRead`, `summary` and `changes`. A change has `id`, `kind` (`add_dependency`, `remove_dependency`, `set_area`, `set_parent_epic`, `similar_tasks`, `risk`, `missing_tasks`), `reason`, `state` (open, applied, dismissed), `error` (why the last Apply refused it), its refs resolved to current keys and titles (`task`, `needs`, `other`, `epic`, `parent`, `area`) and `stale` when one is gone. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskPlanProposals",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "open",
+              "all"
+            ],
+            "default": "open"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The proposals"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Propose plan changes for people to review",
+      "description": "Stores changes to the project's structure as a plan suggestion (`source: agent`, Stage 12I, the `propose_plan_changes` MCP tool). Nothing changes until a person applies them in Tasks → Map → Plan with AI. Each change has a `kind` and a one-line `reason`, and names tasks by key (ACME-12) or id, epics by key (ACME-E3) or id and areas by name or id, all of this project: `add_dependency` / `remove_dependency` (`task`, `needs`), `set_area` (`task` or `epic`, `area`; null clears), `set_parent_epic` (`task` moves into the `parent` epic, or `epic` nests under the top-level `parent`; null takes it out), `similar_tasks` (`a`, `b`), `risk` (`task`, `text`) and `missing_tasks` (`epic`, `titles`). Every change is checked now: unknown refs, changes that change nothing, repeats and dependency changes refused by a dry run (cycles, no access, the needs cap) are dropped and listed in `dropped` with a sentence; at most 100 are kept. Any project member; the Tasks tool must be on; 30 per minute per user; 20 open proposals per project. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "proposeTaskPlanChanges",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "changes"
+              ],
+              "properties": {
+                "changes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "reason"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "add_dependency",
+                          "remove_dependency",
+                          "set_area",
+                          "set_parent_epic",
+                          "similar_tasks",
+                          "risk",
+                          "missing_tasks"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "description": "One line, why (cut at 300 characters)"
+                      },
+                      "task": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "needs": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "epic": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "area": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "parent": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "a": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "b": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "text": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "titles": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "nullable": true
+                      }
+                    }
+                  }
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "One line about the whole proposal (cut at 500 characters)"
+                },
+                "tasksRead": {
+                  "type": "integer",
+                  "description": "How many tasks the plan you read had"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ proposal, dropped }`"
+        },
+        "400": {
+          "description": "Invalid body, or NO_VALID_CHANGES with `error.details.dropped`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "PLAN_PROPOSAL_LIMIT (20 open proposals)"
+        },
+        "429": {
+          "description": "Too many proposals"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan-proposals/{proposalId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Read one plan suggestion",
+      "description": "One plan suggestion of the project with its changes resolved to current keys and titles (see `GET …/plan-proposals`). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskPlanProposal",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "proposalId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The proposal"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or proposal not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan-proposals/{proposalId}/apply": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Apply plan suggestions",
+      "description": "Writes the chosen open changes of a plan suggestion (Stage 12I) as you, through the same rules as the direct routes: dependencies as `POST /api/tasks/dependencies` (cycles and access checked again), areas and parent epics as the task and epic PATCH routes. Only `add_dependency`, `remove_dependency`, `set_area` and `set_parent_epic` are written; the informational kinds are dismissed instead. Each change answers `applied`, `refused` (it stays open with its `error`) or `skipped` (not open, not actionable or unknown). The proposal is `applied` or `dismissed` once no change is open. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "applyTaskPlanProposal",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "proposalId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "changeIds"
+              ],
+              "properties": {
+                "changeIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ results: [{ id, outcome, error? }], proposal }`"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or proposal not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan-proposals/{proposalId}/dismiss": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Dismiss plan suggestions",
+      "description": "Dismisses the given open changes of a plan suggestion, or every open change (the whole proposal) without `changeIds` (Stage 12I). Nothing else changes. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "dismissTaskPlanProposal",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "proposalId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "changeIds": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The proposal"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or proposal not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/plan-proposals/generate": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Plan with AI",
+      "description": "Asks the workspace's own AI key (Workspace settings → AI keys; its monthly budget applies) to read the project's plan (as `GET …/plan`, with the start of each open task's description) and suggest changes with reasons (Stage 12I). Valid suggestions are stored as an `ai` proposal for review, replacing the project's older open AI proposals; nothing changes until someone applies them. `proposal` is null when there was no valid suggestion. Descriptions are sent to the provider and not stored or logged. 409 when the workspace has no usable key or the budget is reached, 504 `PLAN_TIMEOUT` after 25 seconds. Any project member; the Tasks tool must be on; 5 runs per 10 minutes per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "generateTaskPlanProposal",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ proposal, tasksRead, dropped }` (`dropped`: how many suggestions were not valid)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "No usable AI key",
+          "budget reached": null,
+          "or PLAN_PROPOSAL_LIMIT": null
+        },
+        "429": {
+          "description": "Too many runs"
+        },
+        "502": {
+          "description": "The provider failed"
+        },
+        "504": {
+          "description": "PLAN_TIMEOUT"
         }
       }
     }

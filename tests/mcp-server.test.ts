@@ -123,6 +123,8 @@ describe('createVeerifyMcpServer', () => {
         'set_project_tools',
         'set_task_dependencies',
         'list_ready_tasks',
+        'get_project_plan',
+        'propose_plan_changes',
       ].sort()
     )
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]))

@@ -62,6 +62,8 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `mail_*`                | Email domains, addresses and forwarding for a project (see below)    |
 | `list_ready_tasks`      | Tasks that can start now (To do, nothing they need is open)          |
 | `set_task_dependencies` | Link tasks ("task needs needs"), with `dry_run` (see below)          |
+| `get_project_plan`      | A whole project in one call: outline, epics, areas (see below)       |
+| `propose_plan_changes`  | Suggest plan changes for people to review; applies nothing           |
 
 ### What `call_api` refuses, and why
 
@@ -329,6 +331,29 @@ null }`).
 4. `GET …/map` (epics with progress, the suggested order between epics, tasks without an epic per area) and
    `GET …/epics/{epicKey}/map` (the epic's tasks, linked tasks outside it and the dependency edges) are what the Map
    layout draws; `set_task_dependencies` adds the arrows.
+
+### "Plan this project with an agent, and let people approve it"
+
+Planning reads the whole project and suggests many changes at once; people decide (Stage 12I).
+
+1. `get_project_plan` (`project`: id or slug, default the active one; `epic`: one epic key) returns the areas, open
+   epics and one `outline` line per task: `KEY | status | area | epic | needs A,B | title` (`todo/ready`,
+   `todo/blocked`), plus the same per task in `tasks` with priority, assignees, unlocks, readiness, due date and
+   waiting. Open tasks first, then those done in the last 14 days, at most 400 (`truncated`). Same as
+   `GET /api/tasks/projects/{projectId}/plan`.
+2. Check dependency ideas with `set_task_dependencies` and `dry_run: true` (cycles come back with their path).
+3. `propose_plan_changes` with `changes[]`, each with a `kind` and a one-line `reason`: `add_dependency` /
+   `remove_dependency` (`task`, `needs`), `set_area` (`task` or `epic`, `area` name, `null` clears), `set_parent_epic`
+   (`task` moves into the `parent` epic, or `epic` nests under a top-level `parent`), `similar_tasks` (`a`, `b`),
+   `risk` (`task`, `text`), `missing_tasks` (`epic`, `titles`). Changes that name unknown keys, change nothing, repeat
+   or that a dry run refuses come back in `dropped` with why; the rest are stored as a proposal. **Nothing changes**:
+   people review it in Tasks → Map → **Plan with AI**, tick what they want and apply (`POST …/plan-proposals/{id}/apply`
+   with `changeIds`, which a person may also do through the API). `GET …/plan-proposals` lists the open ones.
+4. Once applied, `list_ready_tasks` shows what can start now; pick one up.
+
+People can ask the same panel for suggestions from the workspace's own AI key (`POST …/plan-proposals/generate`,
+5 per 10 minutes). `sort_tasks` (Stage 12D, sorting new tasks in rounds) joins this recipe when it ships. Checklist
+counts join `get_project_plan` with Stage 12B, and `missing_tasks` opens the task library with Stage 12F.
 
 ## 6. Importing feedback from another tool
 

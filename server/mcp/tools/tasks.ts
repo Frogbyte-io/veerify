@@ -1,11 +1,13 @@
 /**
- * Task planning tools (Stage 12A): dependencies and ready work. Thin wrappers over `POST /api/tasks/dependencies` and
- * `GET /api/tasks/list?readiness=ready`, acting as the key's owner in the active workspace. Later planning tools
- * (12D `sort_tasks`, 12I `get_project_plan`, `propose_plan_changes`) join this file.
+ * Task planning tools: dependencies and ready work (Stage 12A, thin wrappers over `POST /api/tasks/dependencies` and
+ * `GET /api/tasks/list?readiness=ready`) and the project plan (Stage 12I, `GET …/plan` and `POST …/plan-proposals`),
+ * acting as the key's owner in the active workspace. 12D's `sort_tasks` joins this file.
  */
 import { z } from 'zod'
 import { isOpenStatus, TASK_DEPENDENCY_CHANGES_MAX, type TaskDependencyRef } from '~/lib/task-dependencies'
 import type { McpToolContext, VeerifyTool } from '../types'
+import { PLAN_CHANGE_KINDS, PLAN_CHANGES_IN_MAX } from '~/lib/task-plan'
+import { resolveProject } from './mail'
 import { defineTool, getData } from './universal'
 
 const pair = z
@@ -72,6 +74,31 @@ async function listReady(
   }
 }
 
+/** The project a planning tool works on: `project` (slug or id), else the active one. */
+async function planProjectId(ctx: McpToolContext, project?: string): Promise<string> {
+  return (await resolveProject(ctx, project)).id
+}
+
+const planRef = z.string().trim().min(1).max(200).nullable().optional()
+
+const planChange = z
+  .object({
+    kind: z.enum(PLAN_CHANGE_KINDS),
+    reason: z.string().trim().min(1).max(300).describe('One line: why'),
+    task: planRef.describe('Task key (ACME-12): add/remove_dependency, set_area, set_parent_epic, risk'),
+    needs: planRef.describe('Task key it needs done first: add/remove_dependency'),
+    epic: planRef.describe('Epic key (ACME-E3): set_area or set_parent_epic on an epic, missing_tasks'),
+    area: planRef.describe('Area name: set_area (null clears)'),
+    parent: planRef.describe(
+      'Epic key: set_parent_epic (the task moves into it, or the epic nests under it; null: out)'
+    ),
+    a: planRef.describe('similar_tasks: first task key'),
+    b: planRef.describe('similar_tasks: second task key'),
+    text: z.string().trim().max(300).nullable().optional().describe('risk: the risk'),
+    titles: z.array(z.string().trim().min(1).max(200)).max(10).nullable().optional().describe('missing_tasks'),
+  })
+  .strict()
+
 export const taskTools: VeerifyTool[] = [
   defineTool({
     name: 'set_task_dependencies',
@@ -107,5 +134,49 @@ export const taskTools: VeerifyTool[] = [
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async (ctx, input) => listReady(ctx, input),
+  }),
+
+  defineTool({
+    name: 'get_project_plan',
+    title: 'Get project plan',
+    description:
+      'The whole project for planning in one call: areas, open epics (area, parent, done/total) and tasks (open first, then done in the last 14 days; at most 400, truncated says when there are more). outline has one line per task: KEY | status | area | epic | needs A,B | title (status todo/ready or todo/blocked for To do). tasks carry the same with priority, assignees, unlocks, readiness, due date and waiting. project: slug or id (list_projects); omitted means the active project. epic: an epic key to read only that epic and its child epics.',
+    inputSchema: {
+      project: z.string().trim().min(1).max(200).optional(),
+      epic: z.string().trim().min(1).max(200).optional().describe('Epic key, e.g. ACME-E3'),
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    handler: async (ctx, input) => {
+      const projectId = await planProjectId(ctx, input.project)
+      const query = input.epic ? `?epic=${encodeURIComponent(input.epic)}` : ''
+      return getData(ctx, { method: 'GET', path: `/api/tasks/projects/${encodeURIComponent(projectId)}/plan${query}` })
+    },
+  }),
+
+  defineTool({
+    name: 'propose_plan_changes',
+    title: 'Propose plan changes',
+    description: `Sends changes to a project's structure for people to review: they land in Tasks → Map → Plan with AI and NOTHING changes until a person applies them there (use set_task_dependencies to edit links directly). Read the plan first with get_project_plan and use its keys. Kinds: add_dependency / remove_dependency (task, needs), set_area (task or epic, area name; null clears), set_parent_epic (task moves into the parent epic, or epic nests under a top-level parent; null takes it out), similar_tasks (a, b), risk (task, text), missing_tasks (epic, titles). Every change needs a one-line reason. Each is checked now: unknown keys, changes that change nothing, repeats and dependency changes a dry run refuses (cycles, access) are dropped and listed in dropped with why. Returns the stored proposal. At most ${PLAN_CHANGES_IN_MAX} changes per call; project: slug or id, omitted means the active project.`,
+    inputSchema: {
+      project: z.string().trim().min(1).max(200).optional(),
+      changes: z.array(planChange).min(1).max(PLAN_CHANGES_IN_MAX),
+      summary: z.string().trim().max(500).optional().describe('One line about the whole proposal'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    handler: async (ctx, input) => {
+      const projectId = await planProjectId(ctx, input.project)
+      const data = await getData<{
+        proposal: { id: string; changes: unknown[]; status: string }
+        dropped: { index: number; kind: string; message: string }[]
+      }>(ctx, {
+        method: 'POST',
+        path: `/api/tasks/projects/${encodeURIComponent(projectId)}/plan-proposals`,
+        body: { changes: input.changes, ...(input.summary ? { summary: input.summary } : {}) },
+      })
+      return {
+        ...data,
+        note: 'Stored for review. Nothing changes until a person applies it in Tasks → Map → Plan with AI.',
+      }
+    },
   }),
 ]

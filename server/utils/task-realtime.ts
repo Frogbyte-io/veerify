@@ -192,3 +192,11 @@ export async function publishTasksChanged(ref: SpaceRef): Promise<void> {
     await publishRealtime(userChannel(space.userId), { type: 'tasks.changed', userId: space.userId })
   }
 }
+
+/**
+ * Tells open Plan suggestions panels of the project to read their proposals again (Stage 12I, #289): a proposal was
+ * added, applied or dismissed. Only the project id travels; the panel refetches through the authorized route.
+ */
+export async function publishPlanChanged(projectId: string): Promise<void> {
+  await publishRealtime(projectChannel(projectId), { type: 'plan.changed', projectId })
+}
