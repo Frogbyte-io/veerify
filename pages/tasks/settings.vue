@@ -2,7 +2,7 @@
   <PageContainer width="narrow" data-testid="tasks-settings-page">
     <PageHeader
       title="Tasks settings"
-      description="Task keys, Done retention, labels, areas and GitHub"
+      description="Task keys, Done retention, labels, areas, the task library and GitHub"
       back-to="/tasks"
       back-label="Back to tasks"
     />
@@ -101,6 +101,11 @@
           :project-id="project.id"
           :is-admin="isAdmin"
         />
+        <TaskLibrarySettings
+          v-if="warm.includes('library')"
+          v-show="active === 'library'"
+          :organization-id="project.organizationId || ''"
+        />
         <div v-if="warm.includes('github')" v-show="active === 'github'" class="space-y-6">
           <TaskGithubStatus :project-id="project.id" />
           <TaskGithubRepos :project-id="project.id" />
@@ -130,6 +135,7 @@ export default {
         { id: 'general', label: 'General', icon: 'lucide:settings' },
         { id: 'labels', label: 'Labels', icon: 'lucide:tags' },
         { id: 'areas', label: 'Areas', icon: 'lucide:layout-grid' },
+        { id: 'library', label: 'Library', icon: 'lucide:library' },
         { id: 'github', label: 'GitHub', icon: 'lucide:github' },
       ],
     }

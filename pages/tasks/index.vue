@@ -42,6 +42,7 @@
             @select="selectTaskView"
             @select-project="selectProject"
             @new-view="showSave = true"
+            @open-library="openLibrary"
           />
         </div>
       </aside>
@@ -220,15 +221,30 @@
             >
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
-            <Button
-              class="ml-1 shrink-0 max-sm:hidden"
-              :disabled="!hydrated"
-              data-testid="tasks-new"
-              @click="showCreate = true"
-            >
-              <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-              New task
-            </Button>
+            <div class="ml-1 flex shrink-0 items-center max-sm:hidden">
+              <Button class="rounded-r-none" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
+                <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+                New task
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger as-child>
+                  <Button
+                    class="rounded-l-none border-l border-primary-foreground/25 px-2"
+                    :disabled="!hydrated"
+                    aria-label="More ways to add tasks"
+                    data-testid="tasks-new-menu"
+                  >
+                    <Icon name="lucide:chevron-down" class="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem data-testid="tasks-new-from-library" @select="openLibrary">
+                    <Icon name="lucide:library" class="mr-2 h-4 w-4" />
+                    From library…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </header>
 
@@ -715,6 +731,7 @@
           @select="pickFromSheet((key) => selectTaskView(key), $event)"
           @select-project="pickFromSheet((id) => selectProject(id), $event)"
           @new-view="pickFromSheet(() => (showSave = true))"
+          @open-library="pickFromSheet(() => openLibrary())"
         />
       </SheetContent>
     </Sheet>
@@ -854,6 +871,14 @@
       @close="sortOpen = false"
       @applied="onSortApplied"
     />
+    <TaskLibraryDialog
+      v-model:open="showLibrary"
+      :projects="realProjects"
+      :default-project-id="libraryProjectId"
+      :default-epic-id="libraryEpicId"
+      :organization-id="listOrganizationId || ''"
+      @added="onLibraryAdded"
+    />
   </PageContainer>
 </template>
 
@@ -979,6 +1004,7 @@ export default {
       routeSearch: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
+      showLibrary: false,
       // What the new task's description starts with (`?text=`, the command palette's "Create task" from a search).
       createText:
         this.$route.query.new === '1' && typeof this.$route.query.text === 'string' ? this.$route.query.text : '',
@@ -1404,6 +1430,14 @@ export default {
       if (isProjectIdFilter(this.state.project)) return this.state.project
       if (this.state.project === PERSONAL_SPACE || this.state.assignee === 'mine') return PERSONAL_SPACE
       return this.workspaceProject?.id || PROJECT_FILTER_NONE
+    },
+    /** The library dialog's project: the one in view, else the first real project. */
+    libraryProjectId() {
+      return this.singleProjectId || ''
+    },
+    libraryEpicId() {
+      const epic = this.state.epic
+      return this.singleProjectId && epic && epic !== 'none' ? epic : ''
     },
     createChoices() {
       const real = this.realProjects.filter((project) => !project.isWorkspace)
@@ -2299,6 +2333,25 @@ export default {
       this.createOverride = destination
       this.createText = typeof text === 'string' ? text : ''
       this.showCreate = true
+    },
+
+    /** New task ▾ From library (Stage 12F): opens on the project and epic in view. */
+    openLibrary() {
+      this.showLibrary = true
+    },
+
+    /** After adding from the library: show where the tasks went (the project, and the epic when one was picked). */
+    onLibraryAdded({ projectId, epicId }) {
+      const workspace = this.workspaceProject
+      const project = workspace && workspace.id === projectId ? PROJECT_FILTER_NONE : projectId
+      const next = { ...this.state, project, epic: epicId || '' }
+      if (JSON.stringify(next) === JSON.stringify(this.state)) {
+        this.refresh()
+        return
+      }
+      this.state = next
+      this.writeViewState(next)
+      this.load()
     },
 
     onCreated() {
