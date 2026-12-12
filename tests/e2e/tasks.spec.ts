@@ -359,6 +359,8 @@ test('moves still pending when the project filter changes never show on the new 
   await expect.poll(() => held.length).toBe(1)
   // Let the first drop settle (Sortable animates it) before starting the next drag.
   await expect(page.getByTestId('task-cross-column-in_progress').getByTestId(`task-card-${first.key}`)).toBeVisible()
+  // No copy of the dropped card stays behind in the column it left (it made the next drag there take the wrong card).
+  await expect(page.getByTestId('task-cross-column-backlog').getByTestId(`task-card-${first.key}`)).toHaveCount(0)
   await page.waitForTimeout(300)
   // Todo: on screen at 1280 px (Review sits past the Waiting column, off the board's right edge).
   await dragCard(page, page.getByTestId(`task-card-${second.key}`), page.getByTestId('task-cross-column-todo'))
