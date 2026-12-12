@@ -122,9 +122,13 @@ async function usage(projectId: string, areaIds: string[]) {
   }
 }
 
-/** The project's areas in lane order, each with how many epics chose it and how many live tasks it covers. */
-export async function listAreas(projectId: string): Promise<TaskAreaDto[]> {
+/**
+ * The project's areas in lane order. With `counts`, each with how many epics chose it and how many live tasks it
+ * covers (a scan of the project's tasks: only the settings tab asks); otherwise both are 0.
+ */
+export async function listAreas(projectId: string, options: { counts?: boolean } = {}): Promise<TaskAreaDto[]> {
   const rows = await listAreaRows(projectId)
+  if (!options.counts) return rows.map((row) => toDto(row, 0, 0))
   const used = await usage(
     projectId,
     rows.map((row) => row.id)
@@ -235,7 +239,7 @@ export async function addDefaultAreas(projectId: string, actorUserId: string | n
     if (isUniqueViolation(error, 'task_area_project_name_idx')) nameTaken()
     throw error
   }
-  return listAreas(projectId)
+  return listAreas(projectId, { counts: true })
 }
 
 /** Renames, recolours and / or moves an area (project admins). */
@@ -414,7 +418,8 @@ export async function areasOfTasks(
 /**
  * The `area` filter on a task query: `none` → no effective area; an area id → tasks whose effective area has the
  * same name (ignoring case) as that area, in any of `projectIds` (areas belong to projects; names line up across
- * them, as labels do). An id that is not an area of those projects matches nothing.
+ * them, as labels do). The chosen area may belong to a project no longer in view (a filter kept while the project
+ * filter changed): only its name is used, and only tasks in view are matched. An unknown id matches nothing.
  */
 export function areaFilterCondition(filter: string, projectIds: string[]): SQL {
   if (filter === 'none') return sql`${effectiveTaskAreaId} is null`
@@ -423,10 +428,6 @@ export function areaFilterCondition(filter: string, projectIds: string[]): SQL {
     select same_name.id from ${taskArea} chosen
     join ${taskArea} same_name on lower(same_name.name) = lower(chosen.name)
     where chosen.id = ${filter}
-      and chosen.project_id in (${sql.join(
-        projectIds.map((id) => sql`${id}`),
-        sql`, `
-      )})
       and same_name.project_id in (${sql.join(
         projectIds.map((id) => sql`${id}`),
         sql`, `

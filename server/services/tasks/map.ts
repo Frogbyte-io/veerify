@@ -123,7 +123,8 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
       if (!inside.has(ref.id)) outside.set(ref.id, { ...ref, epicId: null, area: null, assignees: [] })
     }
   }
-  // External nodes' epic and area, in one read (a few queries for their areas).
+  // External nodes' epic and area, in one read (a few queries for their areas). A task of this epic cut off by the
+  // limit is not external: it is left out, with its links.
   if (outside.size) {
     const rows = await db
       .select({ id: task.id, projectId: task.projectId, areaId: task.areaId, epicId: task.epicId })
@@ -131,6 +132,10 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
       .where(inArray(task.id, [...outside.keys()]))
     const areaOf = await areasOfTasks(rows)
     for (const row of rows) {
+      if (row.epicId && epicIds.includes(row.epicId)) {
+        outside.delete(row.id)
+        continue
+      }
       const node = outside.get(row.id)!
       node.epicId = row.epicId
       node.area = areaOf.get(row.id) ?? null

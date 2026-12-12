@@ -142,7 +142,7 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
         .sort()
     expect(await across(hwP!.id)).toEqual([inherited.id, own.id].sort())
     expect(await across('none')).toEqual([none.id])
-    // An id of a project not in view matches nothing.
+    // An area of a project no longer in view still filters by its name (a filter kept across a project change).
     expect(
       (
         await listTasksAcross({
@@ -153,10 +153,33 @@ describe('task areas, nested epics and map reads (real Postgres)', () => {
           limit: 200,
           offset: 0,
         })
-      ).tasks
-    ).toEqual([])
+      ).tasks.map((t) => t.id)
+    ).toEqual([inherited.id])
     const board = await listTasks(f.proj.id, f.ownerId, { area: hwP!.id })
     expect(board.map((t) => t.id)).toEqual([inherited.id])
+  })
+
+  it('counts epics and tasks per area on request, and repeats the own area with the next occurrence', async () => {
+    const [hw, fw] = await addDefaultAreas(f.proj.id, f.ownerId)
+    const e = await createEpic(f.proj, f.ownerId, { title: 'E', areaId: hw!.id })
+    await createTask(f.proj, f.ownerId, { title: 'In epic', epicId: e.id })
+    const repeating = await createTask(f.proj, f.ownerId, {
+      title: 'Weekly',
+      areaId: fw!.id,
+      dueDate: '2026-12-14',
+      recurrence: { freq: 'weekly' },
+    })
+    const counted = await listAreas(f.proj.id, { counts: true })
+    expect(counted.find((a) => a.id === hw!.id)).toMatchObject({ epicCount: 1, taskCount: 1 })
+    expect(counted.find((a) => a.id === fw!.id)).toMatchObject({ epicCount: 0, taskCount: 1 })
+    expect((await listAreas(f.proj.id))[0]!.taskCount).toBe(0)
+
+    await updateTask(f.proj.id, repeating.id, f.ownerId, { status: 'done' })
+    const [next] = await db
+      .select()
+      .from(taskTable)
+      .where(inArray(taskTable.previousTaskId, [repeating.id]))
+    expect(next!.areaId).toBe(fw!.id)
   })
 
   it('clears the own area when a task moves to another project', async () => {

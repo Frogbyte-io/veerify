@@ -49,6 +49,8 @@ export async function createNextOccurrence(
       ownerUserId: completed.ownerUserId,
       number,
       epicId: completed.epicId,
+      // Stage 12G: the area chosen on the task itself repeats with it.
+      areaId: completed.areaId,
       type: completed.type,
       status: 'todo',
       priority: completed.priority,

@@ -22128,7 +22128,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task areas",
-      "description": "The project's areas (Hardware, Firmware, Software…) in lane order, each with how many epics chose it and how many live tasks it covers (their own area, else their epic's, else the epic's parent's). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's areas (Hardware, Firmware, Software…) in lane order. With `counts=1`, each with how many epics chose it and how many live tasks it covers (their own area, else their epic's, else the epic's parent's); without it both are 0. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskAreas",
       "security": [
         {
@@ -22145,6 +22145,17 @@ export const openapiPaths = {
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "counts",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ],
+            "description": "Add epicCount and taskCount"
           }
         }
       ],

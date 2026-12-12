@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
 vi.stubGlobal('getRouterParam', (_event: unknown, name: string) => state.params[name])
 vi.stubGlobal('setResponseStatus', mocks.setResponseStatus)
+vi.stubGlobal('getQuery', () => ({ counts: '1' }))
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
   Object.assign(new Error(input.statusMessage), input)
 )
@@ -59,6 +60,7 @@ describe('area routes', () => {
       data: [{ id: 'a1' }],
     })
     expect(mocks.requireTasksAccess).toHaveBeenCalledWith(event)
+    expect(mocks.listAreas).toHaveBeenCalledWith('p1', { counts: true })
   })
 
   it('writes need project admins and publish the change', async () => {
