@@ -60,6 +60,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `call_api`        | Call an operation: `method`, `path`, optional `query` and `body`     |
 | `import_*`        | Move feedback from another tool into a project (see section 6)       |
 | `mail_*`          | Email domains, addresses and forwarding for a project (see below)    |
+| `sort_tasks`      | Sort a project's new tasks: priority, when to start, who (see below) |
 
 ### What `call_api` refuses, and why
 
@@ -279,6 +280,24 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
    otherwise); each assignee must also be able to open it (400 otherwise). `GET /api/tasks/list?people=1&project=none` lists who can be assigned there.
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
+
+### "Sort this week's new tasks"
+
+`sort_tasks` does what Sort in rounds does on the Tasks board. New tasks are a project's open tasks created in the
+last 14 days that have no priority or nobody assigned (the newest 100).
+
+1. `sort_tasks` with no arguments (the active project, or `project`: id or slug) lists them and the `people` who can
+   be assigned. Nothing changes.
+2. Call it again with `decisions`: one entry per task (`task`: key or id) with any of `priority` (`urgent` … `none`),
+   `start` (`now` / `next`: To do, Now above Next; `later`: Backlog; `wontdo`: closed as done) and `assignee` (a
+   `userId` from `people`, or `up_for_grabs` to clear the assignees). `suggest: true` fills what you left out with the
+   board's Suggest (workspace AI key, rules without one), each with `reasons`. It returns `changes`: only what would
+   really change, in words and as the patch.
+3. Show the user the changes. Then call it once more with the same arguments and `apply: true`: the changes go out
+   as one `POST /api/tasks/bulk`, and `succeeded`, `failed` and `errors` come back.
+
+The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`
+and `POST /api/tasks/bulk`.
 
 ## 6. Importing feedback from another tool
 

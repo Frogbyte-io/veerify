@@ -119,6 +119,7 @@ describe('createVeerifyMcpServer', () => {
         'mail_delete_address',
         'mail_resend_forward_confirmation',
         'mail_stop_forwarding',
+        'sort_tasks',
       ].sort()
     )
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]))
