@@ -30,6 +30,7 @@ export const PANE_PARTS = [
   { key: 'due', label: 'Due' },
   { key: 'labels', label: 'Labels' },
   { key: 'epic', label: 'Epic' },
+  { key: 'area', label: 'Area' },
   { key: 'github', label: 'GitHub' },
   { key: 'dependencies', label: 'Dependencies' },
   { key: 'description', label: 'Description' },

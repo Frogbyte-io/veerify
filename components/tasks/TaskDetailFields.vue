@@ -240,6 +240,27 @@
       </dd>
     </template>
 
+    <template v-if="!personal && shows('area')">
+      <dt :class="dtClass('area')">
+        <TaskPanePartSwitch
+          v-if="customize"
+          part="area"
+          label="Area"
+          :on="!isOff('area')"
+          @toggle="$emit('toggle-part', $event)"
+        />Area
+      </dt>
+      <dd :class="ddClass('area')">
+        <TaskAreaMenu
+          :task="task"
+          :areas="areas"
+          :disabled="disabled || busy.area"
+          :chip-class="chipClass"
+          @save="change($event)"
+        />
+      </dd>
+    </template>
+
     <template v-if="task.github && shows('github')">
       <dt :class="dtClass('github')">
         <TaskPanePartSwitch
@@ -273,6 +294,8 @@ export default {
     members: { type: Array, default: () => [] },
     labels: { type: Array, default: () => [] },
     epics: { type: Array, default: () => [] },
+    /** The project's areas (Stage 12G), in lane order. */
+    areas: { type: Array, default: () => [] },
     /** The project's Tasks API base (label creation). */
     api: { type: String, default: '' },
     disabled: { type: Boolean, default: false },

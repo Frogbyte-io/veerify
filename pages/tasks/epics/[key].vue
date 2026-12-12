@@ -67,11 +67,57 @@
             Target date
             <Input v-model="form.targetDate" type="date" />
           </label>
+          <label class="space-y-1 text-xs text-muted-foreground">
+            Area
+            <select v-model="form.areaId" :class="selectClass" data-testid="epic-area">
+              <option value="">{{ parentAreaName ? `From parent (${parentAreaName})` : 'No area' }}</option>
+              <option v-for="area in areas" :key="area.id" :value="area.id">{{ area.name }}</option>
+            </select>
+          </label>
+          <label class="space-y-1 text-xs text-muted-foreground">
+            Inside epic
+            <select
+              v-model="form.parentEpicId"
+              :class="selectClass"
+              :disabled="Boolean(epic.children.length)"
+              :title="epic.children.length ? 'This epic has epics inside it' : ''"
+              data-testid="epic-parent"
+            >
+              <option value="">None (top level)</option>
+              <option v-for="choice in parentChoices" :key="choice.id" :value="choice.id">
+                {{ choice.key }} {{ choice.title }}
+              </option>
+            </select>
+          </label>
           <Button type="submit" :disabled="busy || !dirty || !form.title.trim()" data-testid="epic-save">Save</Button>
         </div>
       </form>
 
       <TaskEpicProgress :counts="epic.counts" :total="epic.total" />
+
+      <p v-if="epic.parent" class="text-sm text-muted-foreground" data-testid="epic-parent-link">
+        Inside
+        <NuxtLink
+          :to="{ path: `/tasks/epics/${epic.parent.key}`, query: projectQuery }"
+          class="font-medium text-primary hover:underline"
+          >{{ epic.parent.key }} {{ epic.parent.title }}</NuxtLink
+        >
+      </p>
+
+      <section v-if="epic.children.length" class="space-y-2" data-testid="epic-children">
+        <h2 class="text-sm font-semibold">Epics inside</h2>
+        <NuxtLink
+          v-for="child in epic.children"
+          :key="child.id"
+          :to="{ path: `/tasks/epics/${child.key}`, query: projectQuery }"
+          class="flex items-center gap-3 rounded-lg border p-3 text-sm hover:border-primary/50"
+          :data-testid="`epic-child-${child.key}`"
+        >
+          <span class="font-mono text-xs text-muted-foreground">{{ child.key }}</span>
+          <span class="truncate">{{ child.title }}</span>
+          <Badge v-if="child.status === 'closed'" variant="muted" class="ml-auto shrink-0">Closed</Badge>
+        </NuxtLink>
+      </section>
 
       <section class="space-y-2" data-testid="epic-tasks">
         <h2 class="text-sm font-semibold">Tasks</h2>
@@ -137,7 +183,11 @@ const formOf = (epic) => ({
   description: epic.description,
   status: epic.status,
   targetDate: epic.targetDate || '',
+  areaId: epic.areaId || '',
+  parentEpicId: epic.parentEpicId || '',
 })
+
+const EMPTY_FORM = { title: '', description: '', status: 'open', targetDate: '', areaId: '', parentEpicId: '' }
 
 /** One epic of the active project: edit it and see its tasks. */
 export default {
@@ -147,7 +197,7 @@ export default {
     return {
       bootstrapOnProjectQuery: true,
       epic: null,
-      form: { title: '', description: '', status: 'open', targetDate: '' },
+      form: { ...EMPTY_FORM },
       tasks: [],
       // The epic as the form last took it: edits are what differs from this, and only they are sent.
       synced: null,
@@ -166,6 +216,21 @@ export default {
       const query = new URLSearchParams({ ...location.query, epic: this.epic?.id || '' })
       return `${location.path}?${query}`
     },
+    /** Top-level epics of the project this one can go inside (one level of nesting, Stage 12G). */
+    parentChoices() {
+      if (!this.epic) return []
+      return this.epics.filter(
+        (choice) =>
+          choice.id !== this.epic.id &&
+          !choice.parentEpicId &&
+          (choice.status === 'open' || choice.id === this.epic.parentEpicId)
+      )
+    },
+    /** The area the epic takes when it has none of its own: the chosen parent's. */
+    parentAreaName() {
+      const parent = this.epics.find((choice) => choice.id === this.form.parentEpicId)
+      return parent?.areaId ? this.areas.find((area) => area.id === parent.areaId)?.name || '' : ''
+    },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
     },
@@ -181,7 +246,7 @@ export default {
     resetForProjectQuery() {
       this.request++
       this.epic = null
-      this.form = { title: '', description: '', status: 'open', targetDate: '' }
+      this.form = { ...EMPTY_FORM }
       this.synced = null
       this.tasks = []
       this.notFound = false
@@ -189,7 +254,7 @@ export default {
       this.refreshPending = false
     },
     async loadTasksData() {
-      await this.fetchEpic()
+      await Promise.all([this.fetchEpic(), this.loadAreas(), this.loadEpics()])
     },
     /** Reads the epic and its tasks. A form with unsaved edits keeps them. */
     async fetchEpic() {
@@ -228,7 +293,7 @@ export default {
         return
       }
       try {
-        await this.fetchEpic()
+        await Promise.all([this.fetchEpic(), this.loadEpics(), this.loadAreas()])
       } catch {
         // Keep what is shown; the next change tries again.
       }
@@ -271,6 +336,8 @@ export default {
       const body = { ...sent }
       if ('title' in body) body.title = body.title.trim()
       if ('targetDate' in body) body.targetDate = body.targetDate || null
+      if ('areaId' in body) body.areaId = body.areaId || null
+      if ('parentEpicId' in body) body.parentEpicId = body.parentEpicId || null
       this.busy = true
       // A save that ends after the page moved to another project changes nothing shown there.
       const run = this.bootstrapRun
@@ -285,6 +352,8 @@ export default {
         }
         this.synced = saved
         this.epic = response.data
+        // Parent choices and the parent's area follow the change (one level of nesting).
+        this.loadEpics()
         toast.success('Epic saved')
       } catch (err) {
         if (run === this.bootstrapRun) toast.error(apiErrorMessage(err, 'Could not save the epic'))
