@@ -25,7 +25,7 @@
  *         schema: { type: string, description: "A project id, or personal" }
  *       - in: query
  *         name: status
- *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
+ *         schema: { type: string, description: "backlog, todo, in_progress, waiting, review or done; comma separated" }
  *       - in: query
  *         name: board
  *         schema: { type: string, enum: ['1'], description: "Leave out Done tasks past each project's Done retention (14 days for personal tasks), as a board does" }

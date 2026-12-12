@@ -94,8 +94,13 @@ export const task = pgTable(
     epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     // 'bug' | 'story' | 'task'
     type: text('type').notNull().default('task'),
-    // 'backlog' | 'todo' | 'in_progress' | 'review' | 'done'
+    // 'backlog' | 'todo' | 'in_progress' | 'waiting' | 'review' | 'done'
     status: text('status').notNull().default('backlog'),
+    // Waiting (Stage 12A): why, and the date it comes back to To do by itself (`tasks:due-reminders` job). Meaningful
+    // only while `status = 'waiting'`: our writers clear them on leaving, readers ignore them for any other status.
+    waitingReason: text('waiting_reason'),
+    waitingUntil: date('waiting_until', { mode: 'string' }),
+    waitingSince: timestamp('waiting_since'),
     // 'none' | 'low' | 'medium' | 'high' | 'urgent'
     priority: text('priority').notNull().default('none'),
     title: text('title').notNull(),
@@ -136,12 +141,44 @@ export const task = pgTable(
     previousTaskIdx: uniqueIndex('task_previous_task_idx').on(table.previousTaskId),
     inboxConversationIdx: index('task_inbox_conversation_idx').on(table.inboxConversationId),
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
-    statusCheck: check('task_status_check', sql`${table.status} in ('backlog','todo','in_progress','review','done')`),
+    statusCheck: check(
+      'task_status_check',
+      sql`${table.status} in ('backlog','todo','in_progress','waiting','review','done')`
+    ),
+    waitingUntilIdx: index('task_waiting_until_idx')
+      .on(table.waitingUntil)
+      .where(sql`${table.status} = 'waiting' and ${table.deletedAt} is null`),
     priorityCheck: check('task_priority_check', sql`${table.priority} in ('none','low','medium','high','urgent')`),
     datesCheck: check(
       'task_dates_check',
       sql`${table.startDate} is null or ${table.dueDate} is null or ${table.startDate} <= ${table.dueDate}`
     ),
+  })
+)
+
+/**
+ * Task dependencies (Stage 12A): `taskId` needs `needsTaskId` done first ("Needs" / "Unlocks"). Both tasks are in
+ * projects of one workspace, or both personal tasks of one owner; no self-links, no cycles
+ * (`server/services/tasks/dependencies.ts`, which also decides who sees which link). Ready / Blocked is computed.
+ */
+export const taskDependency = pgTable(
+  'task_dependency',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references((): AnyPgColumn => task.id, { onDelete: 'cascade' }),
+    needsTaskId: text('needs_task_id')
+      .notNull()
+      .references((): AnyPgColumn => task.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.needsTaskId] }),
+    needsIdx: index('task_dependency_needs_idx').on(table.needsTaskId),
+    selfCheck: check('task_dependency_self_check', sql`${table.taskId} <> ${table.needsTaskId}`),
   })
 )
 
@@ -520,7 +557,7 @@ export const taskViewBuiltin = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    // 'my' | 'all'
+    // 'my' | 'all' | 'waiting'
     builtin: text('builtin').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
     config: jsonb('config').$type<Record<string, unknown>>().notNull(),
@@ -532,7 +569,7 @@ export const taskViewBuiltin = pgTable(
     oneEach: unique('task_view_builtin_one_idx')
       .on(table.organizationId, table.builtin, table.userId)
       .nullsNotDistinct(),
-    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all')`),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting')`),
   })
 )
 

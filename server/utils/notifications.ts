@@ -32,6 +32,8 @@ export type NotificationType =
   | 'task_activity'
   /** A task of theirs is due today (`server/services/tasks/reminders.ts`). */
   | 'task_due'
+  /** A Waiting task of theirs came back to To do on its date (`server/services/tasks/waiting.ts`). */
+  | 'task_waiting_back'
   /** A reminder the user set on a task (`server/services/tasks/custom-reminders.ts`); no toggle: they asked for it. */
   | 'task_reminder'
   /** A GitHub issue assigned to the user became a task (`server/services/github/sync-inbound.ts`). */

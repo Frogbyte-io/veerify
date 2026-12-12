@@ -5,7 +5,7 @@
  *     tags: [Tasks]
  *     summary: List tasks
  *     description: >
- *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
+ *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, waiting, review, done) and
  *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
  *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `labels` (`none`, or up to 20
  *       comma-separated label ids: tasks with any of them), `due` (a due bucket,
@@ -24,7 +24,7 @@
  *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: query
  *         name: status
- *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
+ *         schema: { type: string, description: "backlog, todo, in_progress, waiting, review or done; comma separated" }
  *       - in: query
  *         name: assignee
  *         schema: { type: string, description: "A user id, me or none" }
@@ -52,6 +52,9 @@
  *       - in: query
  *         name: today
  *         schema: { type: string, format: date, description: "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing" }
+ *       - in: query
+ *         name: readiness
+ *         schema: { type: string, enum: [ready, blocked], description: "Computed: ready (todo, nothing open it needs) or blocked (todo or backlog needing an open task)" }
  *     responses:
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }

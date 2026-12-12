@@ -234,7 +234,17 @@ describe('saved task views, one kind (real Postgres)', () => {
       layout: 'list',
       grouping: 'none',
       sort: 'due',
-      filters: { project: '', assignee: '', status: 'open', labels: '', type: '', priority: '', due: '', epic: '' },
+      filters: {
+        project: '',
+        assignee: '',
+        status: 'open',
+        labels: '',
+        type: '',
+        priority: '',
+        due: '',
+        readiness: '',
+        epic: '',
+      },
       properties: [],
       timeline: { scale: 'week', lanes: 'project' },
     })
