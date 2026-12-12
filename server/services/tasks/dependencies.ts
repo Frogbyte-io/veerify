@@ -14,8 +14,7 @@
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member } from '~/server/database/schema/auth'
-import { project, projectMember } from '~/server/database/schema/feedback'
+import { project } from '~/server/database/schema/feedback'
 import { task, taskDependency, taskProjectSettings, type TaskRow } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import {
@@ -28,7 +27,7 @@ import {
 } from '~/lib/task-dependencies'
 import { formatTaskKey, PERSONAL_TASK_KEY, type TaskStatus } from '~/lib/tasks'
 import { ErrorCode } from '~/server/utils/response'
-import { isOrganizationAdminRole } from '~/server/utils/project-access'
+import { openableTaskProjectIds } from '~/server/utils/project-access'
 import { lockAccessSnapshot, roleIn } from './access-lock'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
@@ -66,52 +65,6 @@ const linkedColumns = {
   number: task.number,
   title: task.title,
   status: task.status,
-}
-
-/**
- * Projects among `projectIds` whose tasks the viewer can open now: workspace member, project access (as
- * `resolveProjectRole`) and Tasks on. Three queries whatever the number of projects.
- */
-export async function openableTaskProjectIds(
-  viewerUserId: string,
-  projectIds: string[],
-  executor: Pick<typeof db, 'select'> = db
-): Promise<Set<string>> {
-  const ids = [...new Set(projectIds)]
-  if (!ids.length) return new Set()
-  const projects = await executor
-    .select({
-      id: project.id,
-      organizationId: project.organizationId,
-      accessMode: project.accessMode,
-      settings: project.settings,
-    })
-    .from(project)
-    .where(inArray(project.id, ids))
-  const orgIds = [...new Set(projects.map((row) => row.organizationId))]
-  const [roles, memberships] = await Promise.all([
-    orgIds.length
-      ? executor
-          .select({ organizationId: member.organizationId, role: member.role })
-          .from(member)
-          .where(and(eq(member.userId, viewerUserId), inArray(member.organizationId, orgIds)))
-      : Promise.resolve([]),
-    executor
-      .select({ projectId: projectMember.projectId })
-      .from(projectMember)
-      .where(and(eq(projectMember.userId, viewerUserId), inArray(projectMember.projectId, ids))),
-  ])
-  const roleByOrg = new Map(roles.map((row) => [row.organizationId, row.role || 'member']))
-  const explicit = new Set(memberships.map((row) => row.projectId))
-  const open = new Set<string>()
-  for (const row of projects) {
-    const role = roleByOrg.get(row.organizationId)
-    if (role === undefined) continue
-    if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) continue
-    if (row.accessMode === 'restricted' && !isOrganizationAdminRole(role) && !explicit.has(row.id)) continue
-    open.add(row.id)
-  }
-  return open
 }
 
 async function keysOfProjects(projectIds: string[], executor: Pick<typeof db, 'select'> = db) {
@@ -476,19 +429,33 @@ async function keysOfPath(tx: Tx, path: string[], known: Map<string, string>): P
 
 /**
  * Drops every link of a task (needs and unlocks), inside a move to or from personal tasks (Stage 10 rules: a personal
- * task links only to its owner's personal tasks). Returns how many were dropped; records it on the task.
+ * task links only to its owner's personal tasks). Records it on the task. Returns the spaces of the tasks it was linked
+ * to: their readiness may change, so pass them to `publishTaskSpaces` after commit.
  */
-export async function dropTaskDependencies(tx: Tx, taskId: string, actorUserId: string | null): Promise<number> {
+export async function dropTaskDependencies(tx: Tx, taskId: string, actorUserId: string | null): Promise<TaskSpace[]> {
   const dropped = await tx
     .delete(taskDependency)
     .where(or(eq(taskDependency.taskId, taskId), eq(taskDependency.needsTaskId, taskId)))
-    .returning({ taskId: taskDependency.taskId })
-  if (dropped.length) {
-    await recordTaskActivity(tx, taskId, actorUserId, [
-      { kind: 'dependencies_dropped', data: { count: dropped.length } },
-    ])
+    .returning({ taskId: taskDependency.taskId, needsTaskId: taskDependency.needsTaskId })
+  if (!dropped.length) return []
+  await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'dependencies_dropped', data: { count: dropped.length } }])
+  const otherIds = [...new Set(dropped.map((link) => (link.taskId === taskId ? link.needsTaskId : link.taskId)))]
+  const others = await tx
+    .selectDistinct({ projectId: task.projectId, ownerUserId: task.ownerUserId })
+    .from(task)
+    .where(inArray(task.id, otherIds))
+  return others.map((row) => (row.projectId ? projectSpace(row.projectId) : personalSpace(row.ownerUserId!)))
+}
+
+/** Tells each space to read again (after commit, best effort). */
+export async function publishTaskSpaces(spaces: TaskSpace[]): Promise<void> {
+  for (const space of spaces) {
+    try {
+      await publishTasksChanged(space)
+    } catch (error) {
+      createLogger('tasks').warn('Could not tell linked tasks about a change', safeErrorFields(error))
+    }
   }
-  return dropped.length
 }
 
 /** How many links a move to or from personal tasks would drop (the move preview). */

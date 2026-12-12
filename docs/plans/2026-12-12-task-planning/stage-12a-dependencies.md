@@ -282,3 +282,10 @@ KEY2, KEY3 now ready` from the response's `unlocks` with readiness `ready`.
 7. **`set_task_dependencies` / `list_ready_tasks` are personal-key MCP tools** (agents act with keys); the OAuth
    connection gets the read fields only.
 8. **Links survive moves between projects, are dropped on moves to or from personal** (recorded in the activity).
+9. **The picker searches the task's own workspace** (#276): `GET /api/tasks/list` takes `workspace` (an organization
+   id the caller belongs to, 403 otherwise) instead of a new search route, so a task of another workspace opened
+   through a link finds its own workspace's tasks.
+10. **`openableTaskProjectIds` lives in `server/utils/project-access.ts`** next to `resolveProjectRole`, the one place
+    the "who can open a project" rule is written down (batch form, plus Tasks on).
+11. **A move to or from personal tasks tells the dropped links' spaces to refresh**: `dropTaskDependencies` returns
+    their spaces and the transfer publishes them after commit.
