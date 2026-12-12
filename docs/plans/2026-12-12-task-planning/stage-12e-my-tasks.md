@@ -15,8 +15,14 @@ mock (`renderNav()` both entries, `focusView()`, `suggestions()`, `sugRow()`, `p
 parallel on the same base and edits the same page: the views-column sections and the focus view are new components,
 and `pages/tasks/index.vue` only gains small, additive hooks.
 
-**Architecture:** one branch `agent/TASKS-12E-my-tasks`; split into server and UI PRs only if the diff passes
-~3000 lines (generated files and this plan excluded).
+**Architecture:** two stacked PRs (the stage came to ~3450 changed lines with tests, over the ~3000-line aim):
+
+- **12E-1 — Server** (`agent/TASKS-12E-my-tasks-server`, stacked on #275): schema + migration, day picks,
+  suggestions, task preferences, the My focus built-in and `focus` grouping, `completedFrom` / `projectsMine`, routes +
+  OpenAPI, MCP `get_my_focus` / `plan_my_day`, docs.
+- **12E-2 — UI** (`agent/TASKS-12E-my-tasks`, stacked on 12E-1): the two menu entries (sidebar, phone tabs, More,
+  ⌘K, nav preference migration), the project entry and its views column, My focus, Plan my day, Suggested for you,
+  Playwright.
 
 ---
 
@@ -219,3 +225,20 @@ and only picks made in a workspace of a granted project; dependency keys outside
 - Fix round: Suggested for you never offers Waiting, blocked or done tasks (`isSuggestable`, applied to every
   source). The **back** kind ("Back from Waiting") is gone: a Waiting task comes back by itself on its date and already
   shows in the Waiting group.
+- Fix round: a picked task still shows only in Today (as in the mock), and the summary still counts every open task
+  of yours. Now says where started tasks went instead of "Nothing in progress": hint "In progress · n more on Today",
+  empty text "The n tasks in progress are on Today." ("Pick one from Ready" only while Ready has tasks).
+- Fix round: My focus shows each task once. A suggestion whose task already shows in a group (Today, Now, Ready,
+  Waiting, Blocked, Backlog, Done) is left out of Suggested for you there (`focusSuggestions`); Plan my day keeps
+  them (its sections already show each task once).
+- Fix round: layout and the timeline's scale and lanes are display choices, not filters: they no longer show
+  "Filters changed / Save as view" (`unsavedViewKeys`). A view still saves them through the views column's dialog.
+- Fix round: the desktop sidebar marks the entry of the current page (longest matching path; the two Tasks entries
+  told apart by the query, like the phone tab bar).
+- Fix round: suggestions are read again after every list change (own writes and realtime), at most every 10 s, with
+  a trailing read at the end of the window instead of dropping the change (was: at most once a minute, no retry).
+- Stack refresh: the Tasks header title and its crumb keep their full text. The title group no longer shrinks to an
+  8rem basis (12A's header); when it and the toolbar do not fit on one line, the toolbar moves under it. The title
+  truncates only when it alone is wider than the row, the crumb first, with the full "crumb › title" as its tooltip.
+- Stack refresh: a project's own Tasks pages (`/tasks/settings`, `/tasks/epics…`, `/tasks/github…`, `/tasks/meetings`)
+  light the project's Tasks entry in the sidebar and tab bar; a task's own page (`/tasks/ACME-12`) stays on My tasks.

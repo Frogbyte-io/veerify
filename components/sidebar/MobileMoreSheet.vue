@@ -55,7 +55,7 @@
             <ul v-if="!editing && isExpanded(group)" class="ml-5 border-l pl-2">
               <li v-for="item in group.items" :key="item.url">
                 <NuxtLink
-                  :to="item.url"
+                  :to="href(item.url)"
                   prefetch-on="interaction"
                   :data-testid="`mobile-more-link-${item.url}`"
                   :aria-current="activeUrl === item.url ? 'page' : undefined"
@@ -84,7 +84,7 @@
                 </div>
                 <NuxtLink
                   v-else
-                  :to="item.url"
+                  :to="href(item.url)"
                   prefetch-on="interaction"
                   :data-testid="`mobile-more-link-${item.url}`"
                   :aria-current="activeUrl === item.url ? 'page' : undefined"
@@ -111,7 +111,7 @@ import { toast } from 'vue-sonner'
 import { cn } from '~/lib/utils'
 import { activeProjectStore } from '~/lib/active-project'
 import { tasksPresence } from '~/lib/tasks-presence'
-import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
+import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, navHref } from '~/lib/sidebar-nav'
 import {
   activeNavUrl,
   mobileShell,
@@ -155,7 +155,7 @@ export default {
       return applyNavPreferences(this.allowedGroups, this.navPrefs)
     },
     tabs() {
-      return pickMobileTabs(this.shownGroups, this.navPrefs?.mobileTabs)
+      return pickMobileTabs(this.shownGroups, this.navPrefs?.mobileTabs, this.context.activeProjectId)
     },
     groups() {
       // Editing lists every page, tabs and hidden ones too, so any page can be hidden or shown again.
@@ -176,6 +176,10 @@ export default {
     },
   },
   methods: {
+    /** Where an entry links (the project's Tasks: with the active project's id). */
+    href(url) {
+      return navHref(url, this.context.activeProjectId)
+    },
     setOpen(value) {
       mobileShell.moreOpen = value
       if (!value) mobileShell.navEditing = false

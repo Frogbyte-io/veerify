@@ -88,10 +88,9 @@ test('old Tasks URLs open the matching view', async ({ page }) => {
 
 test('No project: a task created there gets its own key; settings have no GitHub tab', async ({ page }) => {
   await login(page)
-  await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
-  // Interactive first: a click on the server-rendered shortcut before hydration does nothing.
+  // All tasks filtered to No project (the views column's No project opens its Tasks since Stage 12E).
+  await page.goto('/tasks?view=all&project=none', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('tasks-page')).toHaveAttribute('data-hydrated', 'true', { timeout: PAGE_LOAD })
-  await page.getByTestId('task-project-shortcut-none').click({ timeout: PAGE_LOAD })
   await expect.poll(() => params(page)).toEqual({ view: 'all', project: 'none' })
   await expect(page.getByTestId('tasks-empty')).toBeVisible({ timeout: PAGE_LOAD })
 
@@ -214,7 +213,7 @@ test('New task on an epic filter starts in that epic, so it stays in view', asyn
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test('the view name opens the views sheet; a project shortcut filters', async ({ page }) => {
+  test("the view name opens the views sheet; a project opens that project's Tasks", async ({ page }) => {
     await login(page)
     await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
     // Interactive first: a tap on the server-rendered view name before hydration does nothing.
@@ -224,8 +223,8 @@ test.describe('on a phone', () => {
     await expect(sheet).toBeVisible()
     await sheet.getByTestId(`task-project-shortcut-${projectId}`).click()
     await expect(sheet).toBeHidden()
-    await expect.poll(() => params(page)).toEqual({ view: 'all', project: projectId })
-    await expect(page.getByTestId('tasks-view-title')).toContainText(`E2E One Page ${RUN}`)
+    await expect.poll(() => params(page)).toEqual({ project: projectId })
+    await expect(page.getByTestId('tasks-view-title')).toContainText('Tasks')
     // The chips stay one sideways row.
     const sizes = await page.getByTestId('tasks-filters').evaluate((element) => ({
       scroll: element.scrollWidth,

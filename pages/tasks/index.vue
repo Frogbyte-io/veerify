@@ -1,12 +1,37 @@
 <template>
   <!-- data-hydrated: end-to-end tests wait for it before clicking server-rendered controls. -->
-  <PageContainer width="full" data-testid="tasks-page" :data-hydrated="hydrated ? 'true' : 'false'">
+  <!-- max-sm:pb-16: room under the last row for the phone's floating New task button, so nothing sits under it. -->
+  <PageContainer
+    width="full"
+    class="max-sm:pb-16"
+    data-testid="tasks-page"
+    :data-hydrated="hydrated ? 'true' : 'false'"
+  >
     <div ref="columns" class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
       <aside ref="viewsSidebar" class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
         <div class="sticky top-0 space-y-3">
+          <TaskProjectNav
+            v-if="taskEntry === 'project'"
+            :project-id="singleProjectId || entryProjectId"
+            :project-name="entryProjectName"
+            :preset="projectPreset"
+            :views="taskViews"
+            :counts="counts"
+            :epics="epics"
+            :epics-loading="epicsLoading"
+            :epics-error="epicsError"
+            testid="tasks-project-nav"
+            @preset="selectProjectPreset"
+            @select-view="selectTaskView"
+            @new-view="showSave = true"
+            @retry-epics="loadEpics"
+          />
           <TaskViewsNav
-            heading="Tasks"
+            v-else
+            heading="My tasks"
+            subheading="Every project and Personal"
+            project-links
             :builtin-views="builtinViews"
             :views="taskViews"
             :projects="projects"
@@ -23,22 +48,29 @@
 
       <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
         <!--
-          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with the
-          project menu) truncates down to an 8rem basis; below that (docked pane, more tools) the buttons wrap under it
-          instead of being cut off, and wrap among themselves if one line cannot hold them: New task and search stay
-          visible.
+          Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with its
+          crumb and the project menu) keeps its full text: when it and the toolbar do not fit on one line, the toolbar
+          moves under it and wraps among itself, so New task and search never leave the screen. The title truncates
+          only when it alone is wider than the row (the full text is its tooltip); the crumb gives way first.
         -->
         <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
-          <div class="flex min-w-0 shrink grow basis-32 items-center gap-2">
+          <div class="flex min-w-0 max-w-full shrink-0 items-center gap-2" data-testid="tasks-title-group">
             <button
               type="button"
-              class="flex min-w-0 items-center gap-1.5 rounded-md text-left sm:max-w-80 md:pointer-events-none"
+              class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
+              :title="headerCrumb ? `${headerCrumb} › ${headerTitle}` : headerTitle"
               data-testid="tasks-view-title"
               @click="showViews = true"
             >
-              <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
               <span
-                v-if="changedKeys.length"
+                v-if="headerCrumb"
+                class="hidden min-w-0 shrink-[4] truncate text-xl font-normal tracking-tight text-muted-foreground sm:inline"
+                data-testid="tasks-crumb"
+                >{{ headerCrumb }} ›</span
+              >
+              <h1 class="min-w-0 truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+              <span
+                v-if="unsavedKeys.length"
                 class="h-2 w-2 shrink-0 rounded-full bg-primary"
                 title="Filters changed"
                 data-testid="tasks-view-changed-dot"
@@ -327,7 +359,7 @@
         </div>
 
         <div
-          v-if="changedKeys.length"
+          v-if="unsavedKeys.length"
           class="flex items-center gap-3 text-xs text-muted-foreground"
           data-testid="tasks-changed"
         >
@@ -363,6 +395,28 @@
               <Button variant="outline" size="sm" data-testid="tasks-retry" @click="load()">Retry</Button>
             </CardContent>
           </Card>
+          <TaskFocusView
+            v-else-if="showFocus"
+            :tasks="tasks"
+            :projects="realProjects"
+            :project-filter="state.project"
+            :user-id="userId || ''"
+            :task-link="taskLink"
+            :select-mode="selectMode"
+            :selected-ids="selectedTaskIds"
+            :current-key="openTaskKey"
+            :current-space="openTaskProject"
+            :row-actions="paneDocked ? 'hover' : 'always'"
+            @open="openTaskFromRow"
+            @open-full="openTaskFull"
+            @toggle-done="toggleTaskDone"
+            @select="toggleTaskSelected"
+            @actions="openTaskActions"
+            @assign="openTaskAssign"
+            @done="markTasksDone([$event])"
+            @changed="refresh"
+            @order="focusOrder = $event"
+          />
           <Card v-else-if="!tasks.length && state.layout === 'list'">
             <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="tasks-empty">
               {{ emptyText }}
@@ -547,10 +601,28 @@
         data-testid="tasks-views-sheet"
       >
         <SheetHeader class="p-0 text-left">
-          <SheetTitle>Views</SheetTitle>
+          <SheetTitle>{{ taskEntry === 'project' ? entryProjectName || 'Tasks' : 'My tasks' }}</SheetTitle>
           <SheetDescription class="sr-only">Pick a view or a project</SheetDescription>
         </SheetHeader>
+        <TaskProjectNav
+          v-if="taskEntry === 'project'"
+          :project-id="singleProjectId || entryProjectId"
+          :project-name="entryProjectName"
+          :preset="projectPreset"
+          :views="taskViews"
+          :counts="counts"
+          :epics="epics"
+          :epics-loading="epicsLoading"
+          :epics-error="epicsError"
+          testid="tasks-project-sheet-nav"
+          @preset="pickFromSheet(selectProjectPreset, $event)"
+          @select-view="pickFromSheet((key) => selectTaskView(key), $event)"
+          @new-view="pickFromSheet(() => (showSave = true))"
+          @retry-epics="loadEpics"
+        />
         <TaskViewsNav
+          v-else
+          project-links
           testid="tasks-views-sheet-nav"
           :builtin-views="builtinViews"
           :views="taskViews"
@@ -692,7 +764,15 @@ import {
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
-import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
+import {
+  defaultViewState,
+  isProjectIdFilter,
+  PROJECT_FILTER_NONE,
+  STATUS_FILTERS,
+  unsavedViewKeys,
+} from '~/lib/task-view-config'
+import { ACTIVE_PROJECT_PARAM } from '~/lib/sidebar-nav'
+import { isViewLayout, projectPresetOf, projectPresetQuery } from '~/lib/task-entry'
 import {
   PERSONAL_SPACE,
   TASK_PRIORITIES,
@@ -812,6 +892,8 @@ export default {
       paneRoom: 0,
       paneHeight: 0,
       paneDrag: null,
+      // My focus's rows in display order (Stage 12E), for the arrow keys and the task modal.
+      focusOrder: [],
       paneMinWidth: PANE_MIN_WIDTH,
       paneMaxWidth: PANE_MAX_WIDTH,
       layouts: [
@@ -859,6 +941,38 @@ export default {
     changedKeys() {
       return this.changedViewKeys(this.state)
     },
+    /**
+     * A project's Tasks (Stage 12E): which of its views column's presets shows (All tasks, Assigned to me, an epic),
+     * or null for other changes.
+     */
+    projectPreset() {
+      if (this.taskEntry !== 'project') return null
+      return projectPresetOf(this.state, unsavedViewKeys(this.changedKeys))
+    },
+    /**
+     * Changes that are not saved in a view: the project entry's presets are not, and neither are display choices
+     * (layout, timeline scale and lanes), which are not filters.
+     */
+    unsavedKeys() {
+      return this.projectPreset ? [] : unsavedViewKeys(this.changedKeys)
+    },
+    /** My focus shows as its own sections (Stage 12E), in the list layout. */
+    showFocus() {
+      return this.state.layout === 'list' && this.state.group === 'focus'
+    },
+    entryProjectName() {
+      const id = this.singleProjectId || this.entryProjectId
+      return this.projects.find((project) => project.id === id)?.name || ''
+    },
+    /** What the title stands under: the project of its Tasks, or My tasks. */
+    headerCrumb() {
+      if (this.taskEntry === 'project') return this.entryProjectName
+      return 'My tasks'
+    },
+    pageTitle() {
+      if (this.taskEntry === 'project') return this.entryProjectName ? `Tasks · ${this.entryProjectName}` : 'Tasks'
+      return 'My tasks'
+    },
     /** The filter's project when it names one project (No project included): epics, settings and its ⋯ menu. */
     singleProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
@@ -898,9 +1012,18 @@ export default {
     /** A project shortcut is open: All tasks with only a project filter on top. */
     projectShortcut() {
       if (this.activeViewKey !== 'all') return ''
-      return this.changedKeys.length === 1 && this.changedKeys[0] === 'project' ? this.state.project : ''
+      const keys = this.unsavedKeys
+      return keys.length === 1 && keys[0] === 'project' ? this.state.project : ''
     },
     headerTitle() {
+      if (this.taskEntry === 'project') {
+        if (this.projectPreset?.kind === 'mine') return 'Assigned to me'
+        if (this.projectPreset?.kind === 'epic') {
+          const epic = this.epics.find((item) => item.id === this.projectPreset.epicId)
+          if (epic) return epic.title
+        }
+        return 'Tasks'
+      }
       if (this.projectShortcut) return projectFilterLabel(this.projectShortcut, this.projects)
       return this.activeViewName
     },
@@ -984,6 +1107,7 @@ export default {
     groupOptions() {
       return [
         { value: 'none', label: 'None' },
+        { value: 'focus', label: 'My focus' },
         { value: 'mine', label: 'Assigned / Personal' },
         { value: 'project', label: 'Project' },
         { value: 'status', label: 'Status' },
@@ -1019,6 +1143,8 @@ export default {
       return this.state.lanes === 'epic' ? 'project' : this.state.lanes
     },
     groups() {
+      // My focus: its rows in the order it shows them (Today first, suggestions, Done this week).
+      if (this.showFocus) return [{ id: 'focus', label: '', tasks: this.focusOrder }]
       const assignee = this.state.assignee || ''
       const assigneeName = this.people.find((person) => person.id === assignee)?.name || ''
       return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), { assignee, assigneeName })
@@ -1028,8 +1154,10 @@ export default {
       return `${n}${this.hasMore ? '+' : ''} ${n === 1 && !this.hasMore ? 'task' : 'tasks'}`
     },
     emptyText() {
-      if (this.changedKeys.length || this.currentSearch()) return 'No tasks match these filters.'
-      if (this.activeViewKey === 'my') return 'Nothing assigned to you and no personal tasks. Press N to add one.'
+      if (unsavedViewKeys(this.changedKeys).length || this.currentSearch()) return 'No tasks match these filters.'
+      if (this.activeViewKey === 'my' || this.activeViewKey === 'focus') {
+        return 'Nothing assigned to you and no personal tasks. Press N to add one.'
+      }
       return 'No tasks here yet. Press N to add one.'
     },
     /** The task open in the detail panel (`?task=<key>`), and its row when the list has it. */
@@ -1145,6 +1273,11 @@ export default {
       // A label filter's names are needed for the new task's default labels.
       else if (this.createDefaultsLoading && !this.labelsLoading) this.loadLabels()
     },
+    // Another entry (the views sheet's links): the sheet closes; a project's Tasks reads its remembered layout.
+    taskEntry(entry) {
+      this.showViews = false
+      if (entry === 'project' && this.projectLayout === null && this.started) this.loadProjectLayout()
+    },
     '$route.query'(next, previous) {
       // Another view picked (or navigation to one): a search still being typed for the old one is dropped.
       if ((next?.view || '') !== (previous?.view || '')) {
@@ -1167,7 +1300,7 @@ export default {
     },
   },
   created() {
-    useHead({ title: 'Tasks' })
+    useHead({ title: () => this.pageTitle })
     this.state = this.viewStateFromRoute()
   },
   async mounted() {
@@ -1198,6 +1331,9 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    // The menu's project Tasks before the active project was known (`project=active`), and the layout it opens with.
+    await Promise.all([this.resolveActiveProjectParam(), this.loadProjectLayout()])
+    if (this.left) return
     // A saved view of another workspace: switch there first, then load that workspace's views.
     if (!this.isBuiltinKey(this.activeViewKey)) await this.followViewWorkspace()
     if (this.left) return
@@ -1235,6 +1371,11 @@ export default {
 
     /** Applies a filter now and records it in the URL; reloads only when the request changes. */
     setFilter(name, value) {
+      // A project's Tasks remembers its layout for the person (Stage 12E): the base follows, so the URL stays short.
+      if (name === 'layout' && this.taskEntry === 'project' && isViewLayout(value) && value !== this.projectLayout) {
+        this.projectLayout = value
+        $fetch('/api/tasks/preferences', { method: 'PUT', body: { projectLayout: value } }).catch(() => {})
+      }
       const next = { ...this.state, [name]: value }
       if (name === 'project') next.epic = ''
       if (JSON.stringify(next) === JSON.stringify(this.state)) return
@@ -1247,6 +1388,10 @@ export default {
     /** The URL's view or filters changed (a view picked, back/forward, a link). */
     syncViewState() {
       if (this.$route.path !== '/tasks' || !this.started) return
+      if (this.$route.query.project === ACTIVE_PROJECT_PARAM) {
+        this.resolveActiveProjectParam()
+        return
+      }
       // A saved view this workspace does not list (a link followed inside the app): find its workspace first,
       // instead of loading the fallback filters.
       if (this.taskViewsLoaded && !this.isBuiltinKey(this.activeViewKey) && !this.activeTaskView) {
@@ -1265,8 +1410,44 @@ export default {
       if (reload) this.load()
     },
 
+    /** My tasks' project links (Stage 12E): that project's Tasks; Personal stays a filter of All tasks. */
     selectProject(projectId) {
-      this.selectTaskView('all', { project: projectId })
+      if (projectId === PERSONAL_SPACE) {
+        this.selectTaskView('all', { project: projectId })
+        return
+      }
+      const id = projectId === PROJECT_FILTER_NONE ? this.workspaceProject?.id || PROJECT_FILTER_NONE : projectId
+      this.$router.push({ path: '/tasks', query: { project: id } })
+    },
+
+    /** A project's Tasks: All tasks, Assigned to me or an epic from its views column. */
+    selectProjectPreset(preset) {
+      const id = this.singleProjectId || this.entryProjectId
+      if (!id) return
+      this.$router.replace({ query: projectPresetQuery(id, preset) })
+    },
+
+    /** `project=active` (the menu's link before the active project was known): the active project's id. */
+    async resolveActiveProjectParam() {
+      if (this.$route.query.project !== ACTIVE_PROJECT_PARAM) return
+      const context = await loadActiveProject().catch(() => null)
+      if (this.left || this.$route.query.project !== ACTIVE_PROJECT_PARAM) return
+      const id = context?.scope === 'all' ? '' : context?.project?.id || ''
+      const query = { ...this.$route.query }
+      if (id) query.project = id
+      else delete query.project
+      await this.$router.replace({ query })
+    },
+
+    /** The layout a project's Tasks opens with (the person's last one; the board until then). */
+    async loadProjectLayout() {
+      // Read whatever the entry: a later move to a project's Tasks then opens in that layout at once.
+      try {
+        const response = await $fetch('/api/tasks/preferences')
+        if (!this.left) this.projectLayout = response?.data?.projectLayout || null
+      } catch {
+        // The board.
+      }
     },
 
     pickFromSheet(action, value) {
@@ -1315,6 +1496,11 @@ export default {
     async onWorkspaceChanged(event) {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
+      // A project's Tasks follows the project switcher (Stage 12E); My tasks stays as it is.
+      const switchedTo = event?.detail?.projectId
+      if (this.taskEntry === 'project' && switchedTo && switchedTo !== this.state.project) {
+        await this.$router.replace({ query: { project: switchedTo } })
+      }
       const generation = ++this.workspaceGeneration
       const stale = () => generation !== this.workspaceGeneration || this.left
       // Announced at once, before the new context is known, unless the event says it stays in this workspace (a project
@@ -1385,7 +1571,7 @@ export default {
               ...(offset === 0 ? { onResponse: noteServerClock } : {}),
             }).then((r) => r.data),
           0,
-          taskLoadMinimum(this.state.layout)
+          taskLoadMinimum(this.state.layout, this.state.group)
         )
         if (request !== this.request) return
         this.apply(data)
@@ -1441,7 +1627,7 @@ export default {
         const data = await rereadTaskPages(
           (offset, limit) => $fetch('/api/tasks/list', { query: this.listQuery(offset, limit) }).then((r) => r.data),
           this.tasks.length,
-          taskLoadMinimum(this.state.layout)
+          taskLoadMinimum(this.state.layout, this.state.group)
         )
         if (request !== this.request) return
         if (this.taskWritesInFlight) {
@@ -1476,6 +1662,8 @@ export default {
       this.pruneTaskSelection()
       this.startRealtime()
       this.loadNamedChoices()
+      // A project's Tasks lists its open epics in the views column.
+      if (this.taskEntry === 'project' && this.singleProjectId) this.loadEpics()
     },
 
     /** A filter naming a label, person or epic (a view, a link) shows its name, so its choices load now. */

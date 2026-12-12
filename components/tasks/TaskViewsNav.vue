@@ -1,6 +1,9 @@
 <template>
   <nav class="flex flex-col gap-4 text-sm" aria-label="Task views" :data-testid="testid">
-    <p v-if="heading" class="px-2 text-base font-bold">{{ heading }}</p>
+    <div v-if="heading" class="px-2">
+      <p class="text-base font-bold">{{ heading }}</p>
+      <p v-if="subheading" class="text-xs text-muted-foreground">{{ subheading }}</p>
+    </div>
     <section>
       <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Views</h2>
       <ul class="space-y-0.5">
@@ -53,10 +56,17 @@
             <span class="h-2 w-2 shrink-0 rounded-[2px]" :class="entry.color" aria-hidden="true" />
             <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
             <span
-              v-if="counts.projects && counts.projects[entry.countKey] !== undefined"
+              v-if="projectCount(entry) !== undefined"
               class="shrink-0 tabular-nums text-xs text-muted-foreground"
-              >{{ counts.projects[entry.countKey] }}</span
+              :title="projectLinks && entry.link ? 'Yours, open' : undefined"
+              >{{ projectCount(entry) }}</span
             >
+            <Icon
+              v-if="projectLinks && entry.link"
+              name="lucide:chevron-right"
+              class="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
           </button>
         </li>
       </ul>
@@ -69,8 +79,16 @@ import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
 /** Project squares: the theme's chart colours, by the project's place in the list. */
-/** Built-in views' icons (Stage 12A adds Waiting). */
-const BUILTIN_ICONS = { my: 'lucide:circle-user', all: 'lucide:list-todo', waiting: 'lucide:clock' }
+/** Built-in views' icons (Stage 12A adds Waiting, 12E My focus). */
+const BUILTIN_ICONS = {
+  focus: 'lucide:target',
+  my: 'lucide:circle-user',
+  all: 'lucide:list-todo',
+  waiting: 'lucide:clock',
+}
+
+/** My tasks lists these built-ins in this order (Stage 12E); `my` only while it is the open view (old links). */
+const LISTED_BUILTINS = ['focus', 'waiting', 'all']
 
 const PROJECT_COLORS = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5']
 
@@ -87,23 +105,33 @@ export default {
     /** `{ id, name, isWorkspace?, isPersonal? }` from the task list (No project only once it exists). */
     projects: { type: Array, default: () => [] },
     counts: { type: Object, default: () => ({}) },
-    activeKey: { type: String, default: 'my' },
+    activeKey: { type: String, default: 'focus' },
     /** The project filter when the page shows a project shortcut (All tasks + that project, nothing else changed). */
     projectShortcut: { type: String, default: '' },
     testid: { type: String, default: 'task-views-nav' },
-    /** A title above the views (the desktop pane). */
+    /** A title above the views (the desktop pane), and a line under it. */
     heading: { type: String, default: '' },
+    subheading: { type: String, default: '' },
+    /**
+     * Stage 12E (My tasks): projects are links to that project's Tasks, counted as your open tasks there
+     * (`counts.projectsMine`); Personal stays a filter.
+     */
+    projectLinks: { type: Boolean, default: false },
   },
   emits: ['select', 'select-project', 'new-view'],
   computed: {
     entries() {
-      const builtins = this.builtinViews.length
+      const known = this.builtinViews.length
         ? this.builtinViews
         : [
+            { key: 'focus', name: 'My focus' },
             { key: 'my', name: 'My tasks' },
             { key: 'all', name: 'All tasks' },
             { key: 'waiting', name: 'Waiting' },
           ]
+      const listed = known.filter((view) => LISTED_BUILTINS.includes(view.key) || view.key === this.activeKey)
+      const rank = (key) => (LISTED_BUILTINS.includes(key) ? LISTED_BUILTINS.indexOf(key) : LISTED_BUILTINS.length)
+      const builtins = [...listed].sort((a, b) => rank(a.key) - rank(b.key))
       return [
         ...builtins.map((view) => ({
           key: view.key,
@@ -129,17 +157,23 @@ export default {
           countKey: workspace ? workspace.id : '',
           name: 'No project',
           color: 'bg-muted-foreground/60',
+          link: true,
         },
         ...real.map((project, index) => ({
           id: project.id,
           countKey: project.id,
           name: project.name,
           color: PROJECT_COLORS[index % PROJECT_COLORS.length],
+          link: true,
         })),
       ]
     },
   },
   methods: {
+    projectCount(entry) {
+      const counts = this.projectLinks && entry.link ? this.counts.projectsMine : this.counts.projects
+      return counts ? counts[entry.countKey] : undefined
+    },
     itemClass(active) {
       return [
         'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
