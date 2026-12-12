@@ -23855,7 +23855,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "New tasks to sort in rounds",
-      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. `enabled` is false when the workspace hid Sort (Workspace settings; the app then shows no Sort button). Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total` is returned. `enabled` is false when the workspace hid Sort (Workspace settings; the app then shows no Sort button); `tools` has both workspace switches (`sort`, `meeting`). Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskSortCandidates",
       "security": [
         {
@@ -23889,7 +23889,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ total, tasks, people, enabled }` (or `{ total, enabled }` with count=1)"
+          "description": "`{ total, tasks, people, enabled, tools }` (or `{ total, enabled, tools }` with count=1)"
         },
         "401": {
           "description": "Not authenticated"
