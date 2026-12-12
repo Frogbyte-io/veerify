@@ -45,7 +45,10 @@ vi.mock('h3', () => ({
   createError: (input: Record<string, unknown>) => Object.assign(new Error(String(input.statusMessage)), input),
   getRouterParam: (_event: unknown, name: string) => state.params[name],
 }))
-vi.mock('~/server/utils/auth-middleware', () => ({ requireAuth: vi.fn(async () => ({ user: { id: 'user-1' } })) }))
+vi.mock('~/server/utils/auth-middleware', () => ({
+  requireAuth: vi.fn(async () => ({ user: { id: 'user-1' } })),
+  isCredentialPrincipal: () => false,
+}))
 vi.mock('~/server/utils/support-access', () => ({
   requireInboxRole: vi.fn(async () => ({ ...state.inbox })),
   requireConversationAccess: vi.fn(async () => ({

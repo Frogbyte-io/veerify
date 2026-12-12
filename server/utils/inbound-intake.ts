@@ -509,6 +509,8 @@ export async function announceInboundMessage(
     await triggerAutomationEvent({
       conversationId: result.conversationId,
       trigger: result.isNewConversation ? 'conversation_created' : 'message_created',
+      // A message event's rules read that message, not whatever is newest by the time they run.
+      ...(result.isNewConversation ? {} : { messageId: result.messageId }),
     })
   }
 

@@ -55,6 +55,7 @@ import { db } from '~/server/database/drizzle'
 import { conversationAttachment, conversationMessage, supportOutboundDelivery } from '~/server/database/schema/support'
 import { MAX_DELIVERY_ATTEMPTS, SENDER_DOMAIN_NOT_AUTHORIZED } from '~/server/utils/outbound-delivery'
 import { classifyDeliveryError } from '~/lib/support-delivery-errors'
+import { visibleWhileHeld } from '~/server/utils/support-held-replies'
 
 const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
@@ -108,7 +109,8 @@ export default defineEventHandler(async (event) => {
       createdAt: conversationMessage.createdAt,
     })
     .from(conversationMessage)
-    .where(eq(conversationMessage.conversationId, conversationId))
+    // A reply held for Undo (#38) shows only to its author until it is released.
+    .where(and(eq(conversationMessage.conversationId, conversationId), visibleWhileHeld(session.user.id)))
     .orderBy(desc(conversationMessage.createdAt), desc(conversationMessage.id))
     .limit(query.limit + 1)
 

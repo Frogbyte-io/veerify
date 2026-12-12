@@ -21,6 +21,7 @@ import { evaluateAutomationConditions, type AutomationConversationContext } from
 import { applyConversationStatusTransition } from '~/server/utils/conversation-activity'
 import { postWebhookJson } from '~/server/utils/webhook-url'
 import { helpdeskAppliesTo, helpdeskConversationFilter } from '~/server/utils/conversation-behaviour'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 
 export const DEFAULT_AUTOMATION_CASCADE_DEPTH = 3
 
@@ -31,6 +32,10 @@ export type AutomationRunInput = {
   maxDepth?: number
   dryRun?: boolean
   actorUserId?: string | null
+  /** The message the event is about (`message_created`): body conditions read it, not the newest message. */
+  messageId?: string
+  /** Run each rule at most once for this event (a reply released after its Undo hold, #38). */
+  eventKey?: string
 }
 
 export type AutomationRuleEvaluation = {
@@ -85,7 +90,10 @@ function actionFailure(message: string) {
   return { success: false, error: message }
 }
 
-async function loadConversationState(conversationId: string): Promise<ConversationAutomationState | null> {
+async function loadConversationState(
+  conversationId: string,
+  messageId?: string
+): Promise<ConversationAutomationState | null> {
   const [row] = await db
     .select({
       id: conversation.id,
@@ -112,7 +120,13 @@ async function loadConversationState(conversationId: string): Promise<Conversati
   const [latestMessage] = await db
     .select({ body: conversationMessage.body })
     .from(conversationMessage)
-    .where(eq(conversationMessage.conversationId, conversationId))
+    .where(
+      and(
+        eq(conversationMessage.conversationId, conversationId),
+        // The event's own message; otherwise the newest one, never a reply still held for Undo (#38).
+        messageId ? eq(conversationMessage.id, messageId) : notHeldForUndo()
+      )
+    )
     .orderBy(desc(conversationMessage.createdAt), desc(conversationMessage.id))
     .limit(1)
   const tags = await db
@@ -263,17 +277,22 @@ async function recordRuleRun(input: {
   matchedConditions: AutomationConditionGroup
   appliedActions: AutomationRuleAction[]
   error?: string
+  eventKey?: string
 }): Promise<void> {
-  await db.insert(automationRuleRun).values({
-    id: randomUUID(),
-    ruleId: input.ruleId,
-    conversationId: input.conversationId,
-    status: input.status,
-    matchedConditions: input.matchedConditions,
-    appliedActions: input.appliedActions,
-    error: input.error ?? null,
-    createdAt: new Date(),
-  })
+  await db
+    .insert(automationRuleRun)
+    .values({
+      id: randomUUID(),
+      ruleId: input.ruleId,
+      conversationId: input.conversationId,
+      status: input.status,
+      matchedConditions: input.matchedConditions,
+      appliedActions: input.appliedActions,
+      error: input.error ?? null,
+      eventKey: input.eventKey ?? null,
+      createdAt: new Date(),
+    })
+    .onConflictDoNothing()
 }
 
 /**
@@ -285,7 +304,7 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
   const depth = input.depth ?? 0
   const maxDepth = input.maxDepth ?? DEFAULT_AUTOMATION_CASCADE_DEPTH
   const dryRun = input.dryRun === true
-  const state = await loadConversationState(input.conversationId)
+  const state = await loadConversationState(input.conversationId, input.messageId)
   const result: AutomationRunResult = {
     conversationId: input.conversationId,
     trigger: input.trigger,
@@ -367,6 +386,27 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
       continue
     }
 
+    if (input.eventKey) {
+      // Once per event: a retried follow-up skips the rules that already ran for it.
+      const [alreadyRan] = await db
+        .select({ id: automationRuleRun.id })
+        .from(automationRuleRun)
+        .where(and(eq(automationRuleRun.ruleId, rule.id), eq(automationRuleRun.eventKey, input.eventKey)))
+        .limit(1)
+      if (alreadyRan) {
+        result.evaluations.push({
+          ruleId: rule.id,
+          ruleName: rule.name,
+          status: 'skipped',
+          matched: true,
+          actions: [],
+          errors: [],
+          cascadeTruncated: false,
+        })
+        continue
+      }
+    }
+
     if (input.trigger === 'time_based') {
       // A threshold remains true on every scheduler tick. Execute it once per
       // conversation activity cycle so notes and webhooks do not repeat until
@@ -427,6 +467,7 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
       matchedConditions: rule.conditions,
       appliedActions,
       error: errors.length > 0 ? errors.join('; ') : undefined,
+      eventKey: input.eventKey,
     })
     await db
       .update(automationRule)

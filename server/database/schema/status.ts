@@ -55,6 +55,9 @@ export const statusMonitor = pgTable(
     // Heartbeat monitors only: the secret part of the ping URL, and when the last ping arrived.
     heartbeatToken: text('heartbeat_token'),
     lastHeartbeatAt: timestamp('last_heartbeat_at'),
+    // Heartbeat monitors only: when the runner last came back after not checking for a while (a deploy or an
+    // outage of Veerify). Pings due before it may have been lost, so they get a fresh window from here.
+    heartbeatResumedAt: timestamp('heartbeat_resumed_at'),
     // Lease taken by a runner tick so two ticks never check the same monitor at once.
     claimedUntil: timestamp('claimed_until'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),

@@ -290,7 +290,11 @@ describe('inbound mail on project addresses (real Postgres)', () => {
     const row = await conversationRow(conversationId)
     expect(row).toMatchObject({ deletedAt: null, status: 'open', mailAddressId: catchAllId, behaviour: 'mail' })
     expect((await messagesOf(conversationId)).filter((m) => m.kind === 'incoming')).toHaveLength(2)
-    expect(automation.triggerAutomationEvent).toHaveBeenLastCalledWith({ conversationId, trigger: 'message_created' })
+    expect(automation.triggerAutomationEvent).toHaveBeenLastCalledWith({
+      conversationId,
+      trigger: 'message_created',
+      messageId: expect.any(String),
+    })
   })
 
   it('keeps a conversation in Spam when the customer replies: appended quietly, not reopened', async () => {
