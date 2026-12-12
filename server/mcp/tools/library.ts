@@ -5,22 +5,14 @@
  */
 import { z } from 'zod'
 import { McpToolError, type McpToolContext, type VeerifyTool } from '../types'
-import { defineTool, getData } from './universal'
-
-type ProjectEntry = { id: string; slug: string; name: string }
+import { defineTool, getData, resolveProject } from './universal'
 
 /** The project id of `ref` (id or slug) in the active workspace, or the active project when omitted. */
 async function resolveProjectId(ctx: McpToolContext, ref?: string): Promise<string> {
-  if (!ref) {
-    const data = await getData<{ project?: { id?: string } }>(ctx, { method: 'GET', path: '/api/projects/active' })
-    if (!data?.project?.id) throw new McpToolError('No active project. Pass `project` (id or slug).')
-    return data.project.id
-  }
-  const projects = await getData<ProjectEntry[]>(ctx, { method: 'GET', path: '/api/projects' })
-  const needle = ref.trim().toLowerCase()
-  const match = projects.find((p) => p.id === ref.trim()) ?? projects.find((p) => p.slug.toLowerCase() === needle)
-  if (!match) throw new McpToolError(`Project "${ref}" not found in the active workspace. Use list_projects.`)
-  return match.id
+  if (ref) return (await resolveProject(ctx, ref)).id
+  const data = await getData<{ project?: { id?: string } }>(ctx, { method: 'GET', path: '/api/projects/active' })
+  if (!data?.project?.id) throw new McpToolError('No active project. Pass `project` (id or slug).')
+  return data.project.id
 }
 
 type LibraryData = {

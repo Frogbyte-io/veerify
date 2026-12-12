@@ -50,7 +50,7 @@ blueprint can be in several kits; the item position is the kit order.
 from the library and on a task saved to the library (without moving `updatedAt`). It is how the picker knows what an
 epic already has.
 
-Limits (`lib/task-library.ts`): 500 blueprints and 50 kits per workspace, 100 blueprints per kit, 50 tasks per add.
+Limits (`lib/task-library.ts`): 500 blueprints and 50 kits per workspace, 100 blueprints per kit, 100 tasks per add (a whole kit).
 
 **Room for areas (12G):** areas are per project, blueprints per workspace, so 12G adds `task_blueprint.area_name`
 (text, matched by name against the target project's areas when adding, ignored when none matches) plus the field in
@@ -185,3 +185,22 @@ connection tools are not extended in 12F (they are scoped to a grant's projects 
 `corepack yarn harness:verify`, typecheck, lint, format:check, unit and integration tests, `openapi:check`,
 `db:check-migrations`, Playwright specs above plus the tasks specs that touch the header and panel. Review with
 `code-review` at high effort (sol-loop is not available here), then ready (not merged).
+
+## Review (built)
+
+No Sol reviewer was available here (Codex CLI not installed), so both PRs were reviewed together with `code-review` at
+high effort. Fixed from it:
+
+- Appending a blueprint to a kit (create with `kitIds`, Save to library with `kitId`) now keeps the 100-blueprint cap.
+- One add takes up to 100 tasks, so a full kit can always be added.
+- Variables are required only for the blueprints that will be created (after skipping what the epic has).
+- Save to library keeps a task's existing `blueprint_id` (one added from a kit still counts for that kit).
+- Saved descriptions drop task image links (`![name](/api/tasks/images/…)`, served only to people who can open the
+  source task) and keep the image name.
+- Blueprints, the kit and its order are read inside the add transaction with `for key share` (current content, no
+  blocking of edits); Save to library reads the task, checklist and links after locking it.
+- `getLibrary` groups kit memberships once (linear).
+- The MCP tool reuses `resolveProject` from `universal.ts`.
+- Delete buttons in Tasks settings → Library follow `canDeleteAll` from the library answer (the role in that
+  workspace), not the active workspace's role.
+- The dialog loads epics when a project is picked after it opened with none.

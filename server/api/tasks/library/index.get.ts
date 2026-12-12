@@ -17,7 +17,7 @@
  *         name: organizationId
  *         schema: { type: string, description: "The workspace (default: the active one; 403 when not a member)" }
  *     responses:
- *       200: { description: "{ blueprints, kits, variables }" }
+ *       200: { description: "{ blueprints, kits, variables, canDeleteAll } (canDeleteAll: the caller may delete what others added)" }
  *       401: { description: Not authenticated }
  *       403: { description: Not a member of the workspace }
  *       409: { description: No workspace yet }
@@ -28,7 +28,12 @@ import { requireLibraryWorkspace } from '~/server/utils/task-library-access'
 import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
-  const { organizationId } = await requireLibraryWorkspace(event)
+  const { organizationId, actor } = await requireLibraryWorkspace(event)
   const library = await getLibrary(organizationId)
-  return createSuccessResponse({ ...library, variables: [...LIBRARY_VARIABLES] })
+  return createSuccessResponse({
+    ...library,
+    variables: [...LIBRARY_VARIABLES],
+    // Whether the caller may delete what others added (workspace owners and admins).
+    canDeleteAll: actor.isAdmin,
+  })
 })

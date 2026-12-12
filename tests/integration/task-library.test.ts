@@ -226,6 +226,52 @@ describe('task library (real Postgres)', () => {
     expect((await db.select().from(taskBlueprint).where(eq(taskBlueprint.id, fromPersonal.id))).length).toBe(1)
   })
 
+  it('asks only for the variables of tasks it creates, and keeps a task’s first blueprint when saved again', async () => {
+    const withFolder = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Upload to {folder}' })
+    const plain = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Plain step' })
+    const kit = await library.createKit(f.orgId, f.ownerId, {
+      name: `Variables ${Date.now()}`,
+      blueprintIds: [withFolder.id, plain.id],
+    })
+    const epic = await createEpic(f.proj, f.ownerId, { title: 'Variables epic' })
+    const first = await addTasksFromLibrary(f.proj, f.ownerId, {
+      blueprintIds: [withFolder.id],
+      epicId: epic.id,
+      variables: { folder: 'x' },
+    })
+    // The epic has the {folder} one: the rest of the kit needs no variables.
+    const rest = await addTasksFromLibrary(f.proj, f.ownerId, { kitId: kit.id, epicId: epic.id })
+    expect(rest.created.map((t) => t.title)).toEqual(['Plain step'])
+
+    const added = first.created[0]!
+    const resaved = await saveTaskToLibrary(f.orgId, f.proj.id, added, f.ownerId, {})
+    expect(resaved.title).toBe('Upload to x')
+    expect((await getTask(f.proj.id, added.id))?.blueprintId).toBe(withFolder.id)
+  })
+
+  it('keeps a kit at 100 blueprints and drops task images from saved descriptions', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 100; i++) {
+      ids.push((await library.createBlueprint(f.orgId, f.ownerId, { title: `Bulk ${i}` })).id)
+    }
+    const kit = await library.createKit(f.orgId, f.ownerId, { name: `Full ${Date.now()}`, blueprintIds: ids })
+    await expectStatus(
+      library.createBlueprint(f.orgId, f.ownerId, { title: 'One more', kitIds: [kit.id] }),
+      400,
+      'LIBRARY_LIMIT'
+    )
+    const whole = await addTasksFromLibrary(f.other, f.ownerId, { kitId: kit.id })
+    expect(whole.created).toHaveLength(100)
+
+    const t = await createTask(f.proj, f.ownerId, {
+      title: 'With a picture',
+      description: 'See ![board.png](/api/tasks/images/abc-123) here.',
+    })
+    const saved = await saveTaskToLibrary(f.orgId, f.proj.id, t, f.ownerId, {})
+    expect(saved.description).toBe('See (image: board.png) here.')
+    for (const id of ids) await library.deleteBlueprint(f.orgId, id, owner())
+  })
+
   it('serves the add route to project members only', async () => {
     const blueprint = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Route task' })
     state.params = { projectId: f.proj.id }

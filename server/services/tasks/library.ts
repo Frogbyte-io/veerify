@@ -17,6 +17,7 @@ import {
 import {
   blueprintVariables,
   LIBRARY_BLUEPRINTS_MAX,
+  LIBRARY_KIT_ITEMS_MAX,
   LIBRARY_KITS_MAX,
   STARTER_KIT_NAME,
   type TaskBlueprintDto,
@@ -111,12 +112,17 @@ async function membershipsOf(executor: Pick<typeof db, 'select'>, organizationId
     .where(eq(taskKit.organizationId, organizationId))
 }
 
-function kitIdsOf(members: KitMembership[], kits: TaskKitRow[], blueprintId: string): string[] {
+/** Each blueprint's kits, in kit order. */
+function kitIdsByBlueprint(members: KitMembership[], kits: TaskKitRow[]): Map<string, string[]> {
   const order = new Map(kits.map((kit, index) => [kit.id, index]))
-  return members
-    .filter((member) => member.blueprintId === blueprintId)
-    .map((member) => member.kitId)
-    .sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+  const byBlueprint = new Map<string, string[]>()
+  for (const member of members) {
+    const list = byBlueprint.get(member.blueprintId) ?? []
+    list.push(member.kitId)
+    byBlueprint.set(member.blueprintId, list)
+  }
+  for (const list of byBlueprint.values()) list.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+  return byBlueprint
 }
 
 /** The workspace's blueprints and kits, each in library order. */
@@ -136,9 +142,12 @@ export async function getLibrary(
       .orderBy(asc(taskKit.position), asc(taskKit.createdAt)),
     membershipsOf(db, organizationId),
   ])
+  const kitIds = kitIdsByBlueprint(members, kits)
+  const byKit = new Map<string, KitMembership[]>()
+  for (const member of members) byKit.set(member.kitId, [...(byKit.get(member.kitId) ?? []), member])
   return {
-    blueprints: blueprints.map((row) => blueprintToDto(row, kitIdsOf(members, kits, row.id))),
-    kits: kits.map((row) => kitToDto(row, members)),
+    blueprints: blueprints.map((row) => blueprintToDto(row, kitIds.get(row.id) ?? [])),
+    kits: kits.map((row) => kitToDto(row, byKit.get(row.id) ?? [])),
   }
 }
 
@@ -257,6 +266,10 @@ async function insertBlueprint(
 async function appendToKits(tx: Tx, organizationId: string, blueprintId: string, kitIds: string[]) {
   for (const kitId of kitIds) {
     await kitRow(tx, organizationId, kitId)
+    const [size] = await tx.select({ value: count() }).from(taskKitItem).where(eq(taskKitItem.kitId, kitId))
+    if ((size?.value ?? 0) >= LIBRARY_KIT_ITEMS_MAX) {
+      fail(400, LibraryErrorCode.LIMIT, `A kit holds up to ${LIBRARY_KIT_ITEMS_MAX} blueprints`)
+    }
     await tx
       .insert(taskKitItem)
       .values({ kitId, blueprintId, position: await nextKitItemPosition(tx, kitId) })

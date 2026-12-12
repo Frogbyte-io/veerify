@@ -10,8 +10,8 @@ export const LIBRARY_BLUEPRINTS_MAX = 500
 export const LIBRARY_KITS_MAX = 50
 /** Blueprints in one kit. */
 export const LIBRARY_KIT_ITEMS_MAX = 100
-/** Tasks one add from the library creates. */
-export const LIBRARY_ADD_MAX = 50
+/** Tasks one add from the library creates (a whole kit). */
+export const LIBRARY_ADD_MAX = 100
 /** Links on one blueprint. */
 export const LIBRARY_LINKS_MAX = 20
 /** Characters in a kit name. */
