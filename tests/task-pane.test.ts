@@ -9,6 +9,8 @@ import {
   PANE_MAX_WIDTH,
   PANE_MIN_WIDTH,
   PANE_DOCK_MIN_ROOM,
+  PANE_PARTS,
+  panePartsFor,
   paneFits,
   parsePanePrefs,
   stepTaskKey,
@@ -24,6 +26,22 @@ describe('task pane prefs', () => {
     ).toEqual({ width: 500, hidden: true, off: ['labels', 'comments'] })
     // Only a real `true` hides it.
     expect(parsePanePrefs(JSON.stringify({ hidden: 'yes' })).hidden).toBe(false)
+  })
+
+  it('carries over parts switched off before the compact panel (Stage 12L)', () => {
+    // Version 1 had a GitHub row; it is gone from the panel, every other choice keeps its meaning.
+    const v1 = { width: 420, hidden: false, off: ['description', 'github', 'priority', 'epic', 'dependencies'] }
+    expect(parsePanePrefs(JSON.stringify(v1)).off).toEqual(['description', 'priority', 'epic', 'dependencies'])
+    expect(parsePanePrefs(JSON.stringify({ v: 2, off: ['due', 'labels'] })).off).toEqual(['due', 'labels'])
+    expect(PANE_PARTS.map((part) => part.key)).not.toContain('github')
+  })
+
+  it('offers no people, epic or labels switches for a personal task', () => {
+    const keys = panePartsFor(true).map((part) => part.key)
+    expect(keys).not.toContain('assignees')
+    expect(keys).not.toContain('labels')
+    expect(keys).toContain('due')
+    expect(panePartsFor(false)).toHaveLength(PANE_PARTS.length)
   })
 
   it('keeps the width inside the limits', () => {

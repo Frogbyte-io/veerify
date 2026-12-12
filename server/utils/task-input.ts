@@ -9,7 +9,9 @@ import {
   type MeetingNote,
 } from '~/lib/task-meeting'
 import { z } from 'zod'
+import { normalizeChecklistText, TASK_CHECKLIST_MAX, TASK_CHECKLIST_TEXT_MAX } from '~/lib/task-checklist'
 import { DUE_FILTERS } from '~/lib/task-due'
+import { AREA_COLORS, AREA_NAME_MAX, normalizeAreaName } from '~/lib/task-areas'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import {
@@ -28,7 +30,10 @@ import {
   TASK_PRIORITIES,
   TASK_STATUSES,
   TASK_TYPES,
+  TASK_WAITING_REASON_MAX,
 } from '~/lib/tasks'
+import { TASK_DEPENDENCY_CHANGES_MAX, TASK_READINESS_FILTERS } from '~/lib/task-dependencies'
+import { PLAN_CHANGES_IN_MAX, PLAN_CHANGES_MAX } from '~/lib/task-plan'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -50,6 +55,9 @@ const calendarDate = z
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
   }, 'Not a valid date')
 
+/** A person's calendar day (Stage 12E: Plan my day, suggestions). */
+export const taskDaySchema = calendarDate
+
 /** A repeat rule (`lib/task-recurrence.ts`), stored in its canonical form. */
 const recurrence = z
   .object({
@@ -69,9 +77,18 @@ const taskFields = {
   assigneeIds,
   labelIds,
   epicId: z.string().min(1).nullable(),
+  // Stage 12G: the task's own area (null: take the epic's).
+  areaId: z.string().min(1).max(200).nullable(),
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
   recurrence: recurrence.nullable(),
+  // Waiting (Stage 12A): only with the Waiting status (the service refuses them otherwise).
+  waitingReason: z
+    .string()
+    .trim()
+    .max(TASK_WAITING_REASON_MAX, `The reason must be ${TASK_WAITING_REASON_MAX} characters or fewer`)
+    .nullable(),
+  waitingUntil: calendarDate.nullable(),
 }
 
 export const TASK_DATES_ORDER_MESSAGE = 'The start date must be on or before the due date'
@@ -150,9 +167,12 @@ const createTaskObject = z.object({
   assigneeIds: taskFields.assigneeIds.optional(),
   labelIds: taskFields.labelIds.optional(),
   epicId: taskFields.epicId.optional(),
+  areaId: taskFields.areaId.optional(),
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
   recurrence: taskFields.recurrence.optional(),
+  waitingReason: taskFields.waitingReason.optional(),
+  waitingUntil: taskFields.waitingUntil.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
   // Links the new task to this Inbox conversation (the route checks access and, for a project task, its project).
@@ -197,6 +217,8 @@ export const updatePersonalTaskSchema = createTaskObject
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
+  waitingReason: taskFields.waitingReason.optional(),
+  waitingUntil: taskFields.waitingUntil.optional(),
   beforeId: z.string().min(1).nullable().optional(),
   afterId: z.string().min(1).nullable().optional(),
 })
@@ -214,6 +236,10 @@ const bulkPatch = z
     dueDate: taskFields.dueDate.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
     ...assigneeDelta,
+    waitingReason: taskFields.waitingReason.optional(),
+    waitingUntil: taskFields.waitingUntil.optional(),
+    // Stage 12G: a task's own area (each item's project is checked).
+    areaId: taskFields.areaId.optional(),
     position: z.number().finite().optional(),
   })
   .strict()
@@ -314,6 +340,10 @@ export const listTasksQuerySchema = z.object({
     .refine((ids) => ids.length <= LABELS_PER_TASK, `Filter by up to ${LABELS_PER_TASK} labels`)
     .refine((ids) => !ids.includes('none') || ids.length === 1, "'none' cannot be combined with labels")
     .optional(),
+  // Computed Ready / Blocked (Stage 12A)
+  readiness: z.enum(TASK_READINESS_FILTERS).optional(),
+  // Stage 12G: an area id or 'none', on the effective area (own, else the epic's)
+  area: z.string().trim().min(1).max(200).optional(),
   ...dueQuery,
 })
 
@@ -335,7 +365,7 @@ export const myTasksQuerySchema = z.object({
 
 /** All projects: the project board filters (no epic or feedback, which belong to one project) and paging. */
 export const allTasksQuerySchema = listTasksQuerySchema
-  .omit({ epic: true, feedback: true, labels: true })
+  .omit({ epic: true, feedback: true, labels: true, area: true })
   .extend(paging)
 
 /** The Tasks page's list (Stage 11): the filters of `lib/task-view-config.ts`, plus search, sort and paging. */
@@ -384,9 +414,19 @@ export const taskListQuerySchema = z
       .optional()
       .transform((value) => value || undefined),
     q: z.string().trim().min(2).max(100).optional(),
+    readiness: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_READINESS_FILTERS).optional()),
+    // Stage 12G: an area id (matched by name across the projects in view) or 'none'.
+    area: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
+    // Stage 12E: Done on or after this date (UTC midnight) or instant (the viewer's own midnight; Done this week).
+    completedFrom: z.union([calendarDate, z.iso.datetime({ offset: true })]).optional(),
   })
   .extend(paging)
 
@@ -441,11 +481,40 @@ export const updateTaskLabelSchema = createTaskLabelSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+/** Stage 12G: a project area (name unique in the project ignoring case, a colour token of `AREA_COLORS`). */
+const areaFields = {
+  name: z
+    .string()
+    .transform(normalizeAreaName)
+    .pipe(
+      z.string().min(1, 'Name the area').max(AREA_NAME_MAX, `Area names must be ${AREA_NAME_MAX} characters or fewer`)
+    ),
+  color: z.enum(AREA_COLORS),
+  position: z.number().finite(),
+}
+
+/** A new area at the end of the lanes; without a colour the first one not used yet. */
+export const createTaskAreaSchema = z.object({
+  name: areaFields.name,
+  color: areaFields.color.optional(),
+})
+
+export const updateTaskAreaSchema = z
+  .object({
+    name: areaFields.name.optional(),
+    color: areaFields.color.optional(),
+    position: areaFields.position.optional(),
+  })
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 const epicFields = {
   title: z.string().trim().min(1, 'Title is required').max(200, 'Title must be 200 characters or fewer'),
   description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
   status: z.enum(EPIC_STATUSES),
   targetDate: calendarDate.nullable(),
+  // Stage 12G: an area of the project, and a top-level epic of the project to nest under (one level).
+  areaId: z.string().min(1).max(200).nullable(),
+  parentEpicId: z.string().min(1).max(200).nullable(),
 }
 
 export const createEpicSchema = z.object({
@@ -453,6 +522,8 @@ export const createEpicSchema = z.object({
   description: epicFields.description.optional(),
   status: epicFields.status.optional(),
   targetDate: epicFields.targetDate.optional(),
+  areaId: epicFields.areaId.optional(),
+  parentEpicId: epicFields.parentEpicId.optional(),
 })
 
 export const updateEpicSchema = createEpicSchema
@@ -561,6 +632,59 @@ export type TaskListQuery = z.infer<typeof taskListQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
+const checklistText = z
+  .string()
+  .transform(normalizeChecklistText)
+  .pipe(
+    z
+      .string()
+      .min(1, 'Enter the item')
+      .max(TASK_CHECKLIST_TEXT_MAX, `An item must be ${TASK_CHECKLIST_TEXT_MAX} characters or fewer`)
+  )
+const checklistItemRef = z.string().trim().min(1).max(TASK_CHECKLIST_TEXT_MAX)
+
+/** `POST …/checklist`: one item, after `afterItemId` (at the end when absent; null puts it first). */
+export const addChecklistItemSchema = z.object({
+  text: checklistText,
+  done: z.boolean().optional(),
+  afterItemId: z.string().min(1).max(200).nullable().optional(),
+})
+
+/** `POST …/checklist` with `items`: several at the end, in order (a pasted list). */
+export const addChecklistItemsSchema = z.object({
+  items: z
+    .array(z.object({ text: checklistText, done: z.boolean().optional() }))
+    .min(1)
+    .max(TASK_CHECKLIST_MAX),
+})
+
+/** `PATCH …/checklist/[itemId]`. */
+export const updateChecklistItemSchema = z
+  .object({ text: checklistText, done: z.boolean() })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+/** `POST …/checklist/[itemId]/move`: put the item after `afterItemId`, or first with null. */
+export const moveChecklistItemSchema = z.object({ afterItemId: z.string().min(1).max(200).nullable() })
+
+/** Several checklist changes at once (MCP `update_task`); items are named by id or by their text. */
+export const checklistChangesSchema = z
+  .object({
+    add: z.array(checklistText).max(TASK_CHECKLIST_MAX).optional(),
+    check: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+    uncheck: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+    remove: z.array(checklistItemRef).max(TASK_CHECKLIST_MAX).optional(),
+  })
+  .refine(
+    (changes) =>
+      Boolean(changes.add?.length || changes.check?.length || changes.uncheck?.length || changes.remove?.length),
+    'Nothing to change in the checklist'
+  )
+
+export type AddChecklistItemInput = z.infer<typeof addChecklistItemSchema>
+export type UpdateChecklistItemInput = z.infer<typeof updateChecklistItemSchema>
+export type ChecklistChangesInput = z.infer<typeof checklistChangesSchema>
+
 export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
@@ -577,6 +701,89 @@ export const taskTitleSuggestionSchema = z.object({
   projectId: z.string().trim().min(1).max(200).optional(),
   organizationId: pageWorkspace,
 })
+
+/** One dependency change of `POST /api/tasks/dependencies`: `task` needs `needs` (ids or keys, `ME-n` for personal). */
+const dependencyPair = z
+  .object({
+    task: z.string().trim().min(1).max(200),
+    needs: z.string().trim().min(1).max(200),
+  })
+  .strict()
+
+export const setTaskDependenciesSchema = z
+  .object({
+    add: z.array(dependencyPair).max(TASK_DEPENDENCY_CHANGES_MAX).default([]),
+    remove: z.array(dependencyPair).max(TASK_DEPENDENCY_CHANGES_MAX).default([]),
+    dryRun: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.add.length && !value.remove.length) ctx.addIssue({ code: 'custom', message: 'Nothing to change' })
+    if (value.add.length + value.remove.length > TASK_DEPENDENCY_CHANGES_MAX) {
+      ctx.addIssue({ code: 'custom', message: `At most ${TASK_DEPENDENCY_CHANGES_MAX} changes at once` })
+    }
+  })
+
+/** `POST …/[taskRef]/dependencies`: link one task, as a need (`needs`) or as a task it unlocks (`unlocks`). */
+export const addTaskDependencySchema = z
+  .object({
+    needs: z.string().trim().min(1).max(200).optional(),
+    unlocks: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict()
+  .refine((value) => Boolean(value.needs) !== Boolean(value.unlocks), 'Send needs or unlocks (one task)')
+
+/** `GET …/[taskRef]/dependencies/candidates`: tasks to link, by title or key. */
+export const taskDependencyCandidatesQuerySchema = z.object({ q: z.string().trim().min(2).max(100) })
+
+export const removeTaskDependencyQuerySchema = z.object({ direction: z.enum(['needs', 'unlocks']) })
+
+// Stage 12I: plan suggestions. Each change is checked in the service (an invalid one is dropped with a reason, not a
+// 400 for the whole request), so the shapes here are loose.
+const planRef = z.string().trim().max(200).nullish()
+const planChangeInputSchema = z
+  .object({
+    kind: z.string().trim().min(1).max(40),
+    reason: z.string().max(2000).nullish(),
+    task: planRef,
+    needs: planRef,
+    epic: planRef,
+    area: planRef,
+    parent: planRef,
+    a: planRef,
+    b: planRef,
+    text: z.string().max(2000).nullish(),
+    titles: z.array(z.string().max(1000)).max(50).nullish(),
+  })
+  .strip()
+
+export const proposePlanChangesSchema = z
+  .object({
+    changes: z
+      .array(planChangeInputSchema)
+      .min(1, 'Send at least one change')
+      .max(PLAN_CHANGES_IN_MAX, `At most ${PLAN_CHANGES_IN_MAX} changes at once`),
+    summary: z.string().max(2000).optional(),
+    tasksRead: z.number().int().min(0).max(1_000_000).optional(),
+  })
+  .strict()
+
+const planChangeIds = z.array(z.string().trim().min(1).max(20)).max(PLAN_CHANGES_MAX)
+
+export const applyPlanProposalSchema = z
+  .object({ changeIds: planChangeIds.min(1, 'Choose at least one change') })
+  .strict()
+
+/** No body (or no `changeIds`): the whole proposal. */
+export const dismissPlanProposalSchema = z
+  .object({ changeIds: planChangeIds.optional() })
+  .strict()
+  .nullish()
+  .transform((value) => value ?? {})
+
+export const listPlanProposalsQuerySchema = z.object({ status: z.enum(['open', 'all']).default('open') })
+
+export const projectPlanQuerySchema = z.object({ epic: z.string().trim().min(1).max(200).optional() })
 
 /**
  * `POST /api/tasks/sort-suggestions` (Stage 12D): the round to suggest, the project, and its cards with the earlier

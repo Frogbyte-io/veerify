@@ -93,6 +93,8 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'mail_list_inboxes',
         'mail_remove_domain',
         'mail_resend_forward_confirmation',
+        'library_list',
+        'library_add_tasks',
         'mail_stop_forwarding',
         'mail_update_address',
         'mail_verify_domain',
@@ -100,6 +102,14 @@ async function exerciseKey(cookieContext: APIRequestContext, bareContext: APIReq
         'set_context',
         'sort_tasks',
         'set_project_tools',
+        'set_task_dependencies',
+        'list_ready_tasks',
+        'get_my_focus',
+        'plan_my_day',
+        'get_project_plan',
+        'propose_plan_changes',
+        'get_meeting_agenda',
+        'record_meeting_decisions',
         'whoami',
       ].sort()
     )

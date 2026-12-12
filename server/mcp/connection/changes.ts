@@ -40,6 +40,8 @@ const DESCRIBED_KINDS = new Set([
   'deleted',
   'restored',
   'handed_to_agent',
+  // Only the task's own item texts.
+  'checklist_changed',
   'sort_reviewed',
 ])
 const GENERIC_DESCRIPTIONS: Record<string, string> = {

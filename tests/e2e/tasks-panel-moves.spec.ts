@@ -70,6 +70,7 @@ async function stored(request: APIRequestContext, space: string, id: string) {
     projectId: string | null
     assignees: { id: string }[]
     labels: { name: string }[]
+    epicId: string | null
   }
 }
 
@@ -105,9 +106,11 @@ test('panel chips change status, priority, assignee and due date; the composer s
     .poll(async () => (await stored(page.request, projectA, task.id))?.assignees.map((p) => p.id))
     .toEqual([owner.userId])
 
-  await panel.getByTestId('task-detail-due').fill('2031-05-06')
-  await panel.getByTestId('task-detail-due').dispatchEvent('change')
+  await panel.getByTestId('task-detail-due').click()
+  await page.getByTestId('task-detail-due-input').fill('2031-05-06')
+  await page.getByTestId('task-detail-due-set').click()
   await expect.poll(async () => (await stored(page.request, projectA, task.id))?.dueDate).toBe('2031-05-06')
+  await expect(panel.getByTestId('task-detail-due')).toContainText('May')
 
   // The composer is in the pinned footer, at the bottom of the panel, whatever the thread's length.
   const composer = panel.getByTestId('task-detail-composer')
@@ -119,6 +122,45 @@ test('panel chips change status, priority, assignee and due date; the composer s
   await composer.getByTestId('task-comment-submit').click()
   await expect(panel.getByText(`Pinned ${RUN}`).first()).toBeVisible({ timeout: PAGE_LOAD })
   await expect(composer).toBeVisible()
+})
+
+test('an empty task shows dashed chips; epic and labels are set from the context line', async ({ page }) => {
+  await login(page)
+  const epic = await post<{ id: string }>(page.request, `/api/tasks/projects/${projectA}/epics`, {
+    title: `Context epic ${RUN}`,
+  })
+  await post<{ id: string }>(page.request, `/api/tasks/projects/${projectA}/labels`, {
+    name: `ctx ${RUN}`.slice(0, 50),
+  })
+  const task = await createTask(page.request, projectA, { title: `Empty ${RUN}` })
+  const panel = await openPanel(page, task, projectA)
+
+  // Missing values are dashed chips that say what to add.
+  for (const [id, text] of [
+    ['task-detail-assignees', 'Assignee'],
+    ['task-detail-due', 'Due date'],
+    ['task-detail-priority', 'Priority'],
+  ]) {
+    await expect(panel.getByTestId(id)).toHaveAttribute('data-empty', 'true')
+    await expect(panel.getByTestId(id)).toContainText(text)
+  }
+  // A chip reads as a control: a tooltip and a pointer.
+  await expect(panel.getByTestId('task-detail-status')).toHaveAttribute('title', 'Change status')
+  expect(await panel.getByTestId('task-detail-status').evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer')
+
+  const context = panel.getByTestId('task-detail-context')
+  await context.getByTestId('task-detail-epic').click()
+  await page.getByTestId(`task-detail-epic-${epic.id}`).click()
+  await expect.poll(async () => (await stored(page.request, projectA, task.id))?.epicId).toBe(epic.id)
+  await expect(context.getByTestId('task-detail-epic')).toContainText(`Context epic ${RUN}`)
+
+  await context.getByTestId('task-detail-labels').click()
+  await page.getByTestId(`task-detail-labels-option-${`ctx ${RUN}`.slice(0, 50)}`).click()
+  await page.keyboard.press('Escape')
+  await expect
+    .poll(async () => (await stored(page.request, projectA, task.id))?.labels.map((l) => l.name))
+    .toEqual([`ctx ${RUN}`.slice(0, 50)])
+  await expect(context.getByTestId('task-detail-labels')).toContainText(`ctx ${RUN}`.slice(0, 50))
 })
 
 test('a save that never answers times out, says so, and later saves still go through', async ({ page }) => {

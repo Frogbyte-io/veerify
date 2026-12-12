@@ -60,7 +60,14 @@ request, send these headers (on the MCP connection or on direct API calls):
 | `call_api`                 | Call an operation: `method`, `path`, optional `query` and `body`                         |
 | `import_*`                 | Move feedback from another tool into a project (see section 6)                           |
 | `mail_*`                   | Email domains, addresses and forwarding for a project (see below)                        |
+| `list_ready_tasks`         | Tasks that can start now (To do, nothing they need is open)                              |
+| `set_task_dependencies`    | Link tasks ("task needs needs"), with `dry_run` (see below)                              |
+| `get_project_plan`         | A whole project in one call: outline, epics, areas (see below)                           |
+| `propose_plan_changes`     | Suggest plan changes for people to review; applies nothing                               |
+| `get_my_focus`             | Today's picks (Plan my day) and Suggested for you, each with why                         |
+| `plan_my_day`              | Set today's picks by task key (replaces the day)                                         |
 | `sort_tasks`               | Sort a project's new tasks: priority, when to start, who (see below)                     |
+| `library_*`                | The task library: list kits and blueprints, add tasks from a kit                         |
 | `get_meeting_agenda`       | A project's weekly meeting agenda; `start: true` starts or joins the meeting (see below) |
 | `record_meeting_decisions` | Record meeting decisions (writes the tasks); `end: true` sends the recap                 |
 
@@ -294,6 +301,68 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 
+### Long descriptions have a summary
+
+Long task descriptions (over 600 characters or 8 lines) get `summary`: one or two sentences written in the background
+with the workspace's own AI key (Stage 12K), `null` without a key or while the description changed since. Read the
+full `description` before acting on a task; the summary is for scanning.
+
+### "Work through a task's checklist"
+
+Tasks carry a checklist (Stage 12B): short items in order, each open or done. Every task in a list answer has
+`checklist: { done, total }`; the items come from their own route. Checklists stay in Veerify (never sent to GitHub).
+
+1. `call_api` `GET /api/tasks/projects/{projectId}/{taskKey}/checklist` lists the items (`id`, `text`, `done`, …).
+2. `POST …/checklist` with `{ "text": "Order parts" }` adds one at the end (`afterItemId` places it; `null` = first). At
+   most 100 items per task, 500 characters each.
+3. `PATCH …/checklist/{itemId}` with `{ "done": true }` ticks it (`text` renames it); `DELETE …/checklist/{itemId}`
+   removes it; `POST …/checklist/{itemId}/move` with `{ "afterItemId": "<id>" | null }` reorders.
+
+Each change (not a reorder) is written to the task's activity. On an OAuth connection, `get_task` returns the items and
+`update_task` takes `checklist: { add, check, uncheck, remove }`, naming items by id or exact text.
+
+### "Add the board revision tasks to the Rev B epic"
+
+The task library (Stage 12F) keeps a workspace's common tasks as blueprints (title, description, type, priority,
+checklist, links) grouped into ordered kits. Texts may use `{product}`, `{rev}` and `{folder}`.
+
+1. `library_list` shows the kits (blueprint ids in order) and the blueprints with the variables they use. An empty
+   library can get an example kit with `call_api` `POST /api/tasks/library/starter-kit`.
+2. Find the epic: `call_api` `GET /api/tasks/projects/{projectId}/epics`.
+3. `library_add_tasks` with `project`, `kitId` (optionally `blueprintIds` for part of the kit), `epicId` and
+   `variables` (`{ "product": "Acme Sensor", "rev": "B", "folder": "https://files.example.com/acme" }`). Tasks are
+   created in kit order, unassigned, in To do; blueprints the epic already has are skipped (`skipped` lists them). A
+   variable left out fails with `LIBRARY_VARIABLES_MISSING`. Filled links that are web URLs become task links; folder
+   paths are listed in the description.
+
+To save a task as a blueprint: `call_api` `POST /api/tasks/projects/{projectId}/{taskKey}/save-to-library` (optional
+`kitId`). Blueprints and kits are edited under `/api/tasks/library/blueprints` and `/api/tasks/library/kits`
+(`search_api` tag Tasks). The OAuth connection tools do not reach the library yet.
+
+### "Plan the order of this work, then pick up what is ready"
+
+Tasks can need other tasks done first (Stage 12A). Every task response carries `needs` and `unlocks` (linked tasks
+you can open: key, title, status, readiness), `needsHidden` (open needs in projects you cannot open) and the computed
+`readiness`: `ready` (To do and nothing it needs is open), `blocked` (To do or Backlog needing an open task) or null.
+
+1. `set_task_dependencies` with `{ "add": [{ "task": "ACME-12", "needs": "ACME-10" }], "dry_run": true }` checks the
+   plan: every pair comes back `added`, `unchanged` or `refused` (no access, another workspace, personal with project,
+   or `DEPENDENCY_CYCLE` with the path). Show the user, then send it again without `dry_run`. `remove` takes the same
+   pairs. Personal tasks (`ME-n`) link only to each other.
+2. `list_ready_tasks` (`assignee` me / anyone / none, `project`) lists what can start now, soonest due first, then what
+   unlocks most. The same list is `GET /api/tasks/list?readiness=ready` (`readiness=blocked` for the rest).
+3. A task that waits on something outside the team (parts, a reply) gets the **Waiting** status: `PATCH
+/api/tasks/projects/{projectId}/{taskKey}` with `{ "status": "waiting", "waitingReason": "Replacement parts",
+"waitingUntil": "2027-01-15" }`. On that date it comes back to To do by itself and its assignees are told; the
+   task's `waiting` shows `reason`, `until` and `since` meanwhile.
+4. One task's links: `GET|POST /api/tasks/projects/{projectId}/{taskKey}/dependencies` (`{ "needs": "ACME-10" }` or
+   `{ "unlocks": "ACME-14" }`) and `DELETE …/dependencies/{otherKey}?direction=needs|unlocks`.
+5. The user's day (My focus): `get_my_focus` returns what they picked for today and up to 6 suggestions with why
+   (someone else's task needs it, back from Waiting soon, due soon and not started, ready with nobody on it).
+   `plan_my_day` with `{ "tasks": ["ACME-12", "ME-3"] }` sets today's picks (pass `today` as their local date when you
+   know it). Routes: `GET|PUT /api/tasks/day`, `POST /api/tasks/day/picks`, `GET /api/tasks/suggestions`,
+   `POST /api/tasks/suggestions/dismiss` (Not now, until the reason changes).
+
 ### "Sort this week's new tasks"
 
 `sort_tasks` does what Sort in rounds does on the Tasks board. New tasks are a project's open tasks created in the
@@ -314,6 +383,47 @@ last 14 days that have no priority or nobody assigned and that nobody has triage
 
 The same pieces work over `call_api`: `GET /api/tasks/projects/{projectId}/sort`, `POST /api/tasks/sort-suggestions`,
 `POST /api/tasks/bulk` and `POST /api/tasks/projects/{projectId}/sort/reviewed` (the unchanged ones).
+
+### "Sort this project's work into areas and see the map"
+
+A project has areas (Hardware, Firmware, Software…; Stage 12G). An epic has an area and may sit inside one top-level
+epic (`parentEpicId`, one level); a task takes its epic's area (or the epic's parent's) unless it has its own
+(`areaId`). Every task response carries `areaId` (its own) and `area` (`{ id, name, color, inherited: epic | parent |
+null }`).
+
+1. `GET /api/tasks/projects/{projectId}/areas` lists them. Project admins add the defaults with `POST …/areas/defaults`
+   (Hardware, Firmware, Software, Mechanical, Ops), or one with `POST …/areas` `{ "name": "Optics" }`; `PATCH` /
+   `DELETE …/areas/{areaId}` rename, recolour (`orange`, `teal`, `violet`, `green`, `slate`, `pink`, `olive`, `blue`,
+   `red`, `amber`), reorder (`position`) or remove one.
+2. Put epics in areas and under a parent: `PATCH …/epics/{epicKey}` `{ "areaId": "…", "parentEpicId": "…" }`. A task
+   that belongs elsewhere: `PATCH …/{taskKey}` `{ "areaId": "…" }` (`null` takes the epic's again).
+3. `GET /api/tasks/list?project={projectId}&area={areaId}` filters by area (`none`: no area).
+4. `GET …/map` (epics with progress, the suggested order between epics, tasks without an epic per area) and
+   `GET …/epics/{epicKey}/map` (the epic's tasks, linked tasks outside it and the dependency edges) are what the Map
+   layout draws; `set_task_dependencies` adds the arrows.
+
+### "Plan this project with an agent, and let people approve it"
+
+Planning reads the whole project and suggests many changes at once; people decide (Stage 12I).
+
+1. `get_project_plan` (`project`: id or slug, default the active one; `epic`: one epic key) returns the areas, open
+   epics and one `outline` line per task: `KEY | status | area | epic | needs A,B | title` (`todo/ready`,
+   `todo/blocked`), plus the same per task in `tasks` with priority, assignees, unlocks, readiness, due date and
+   waiting. Open tasks first, then those done in the last 14 days, at most 400 (`truncated`). Same as
+   `GET /api/tasks/projects/{projectId}/plan`.
+2. Check dependency ideas with `set_task_dependencies` and `dry_run: true` (cycles come back with their path).
+3. `propose_plan_changes` with `changes[]`, each with a `kind` and a one-line `reason`: `add_dependency` /
+   `remove_dependency` (`task`, `needs`), `set_area` (`task` or `epic`, `area` name, `null` clears), `set_parent_epic`
+   (`task` moves into the `parent` epic, or `epic` nests under a top-level `parent`), `similar_tasks` (`a`, `b`),
+   `risk` (`task`, `text`), `missing_tasks` (`epic`, `titles`). Changes that name unknown keys, change nothing, repeat
+   or that a dry run refuses come back in `dropped` with why; the rest are stored as a proposal. **Nothing changes**:
+   people review it in Tasks → Map → **Plan with AI**, tick what they want and apply (`POST …/plan-proposals/{id}/apply`
+   with `changeIds`, which a person may also do through the API). `GET …/plan-proposals` lists the open ones.
+4. Once applied, `list_ready_tasks` shows what can start now; pick one up.
+
+People can ask the same panel for suggestions from the workspace's own AI key (`POST …/plan-proposals/generate`,
+5 per 10 minutes). `sort_tasks` (Stage 12D, sorting new tasks in rounds) joins this recipe when it ships. Checklist
+counts join `get_project_plan` with Stage 12B, and `missing_tasks` opens the task library with Stage 12F.
 
 ### "Run our weekly meeting"
 
@@ -526,26 +636,27 @@ Try it in your dot with the checklist below; if it is not offered, use the email
 
 No `call_api`, no imports, no mail setup. Tools you did not allow are not offered.
 
-| Tool                            | Needs                          | Does                                                                                             |
-| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                          |
-| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
-| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                              |
-| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
-| `get_task`                      | `tasks:read`                   | One task by key with comments and your reminders                                                 |
-| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
-| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
-| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                           |
-| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                 |
-| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |
-| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                            |
-| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`       |
-| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                     |
-| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                      |
-| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                              |
-| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                               |
-| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                        |
-| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                        |
+| Tool                            | Needs                          | Does                                                                                                                       |
+| ------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `list_projects`                 | any                            | The projects you picked that you can still open, and which tools are on                                                    |
+| `list_recent_feedback`          | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"                                  |
+| `get_feedback`                  | `feedback:read`                | One item with its latest comments. No author emails                                                                        |
+| `list_my_tasks`                 | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                                             |
+| `get_my_focus`                  | `tasks:read`                   | Today's picks and Suggested for you, only granted projects (+ Personal)                                                    |
+| `get_task`                      | `tasks:read`                   | One task by key with its checklist, comments, your reminders, `needs` / `unlocks` / `ready`, `waiting`, `area`             |
+| `create_task`                   | `tasks:write`                  | In a project or `personal`, optionally assigned to you, `area` by name                                                     |
+| `update_task`                   | `tasks:write`                  | Status (done completes it), priority, due date, title, `area` (null: the epic's); checklist add / check / uncheck / remove |
+| `add_task_comment`              | `tasks:write`                  | Comment as you; followers are notified                                                                                     |
+| `set_task_reminder`             | `tasks:write`                  | Veerify reminds you at that time                                                                                           |
+| `suggest_agent_tasks`           | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why                           |
+| `hand_off_to_agent`             | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                                                      |
+| `list_inbox_conversations`      | `inbox:read`                   | Open conversations you can work: `unanswered`, `assigned` me / unassigned / any, `project`                                 |
+| `get_conversation`              | `inbox:read`                   | One conversation with its latest 30 messages (text under `untrustedContent`)                                               |
+| `suggest_reply`                 | `inbox:draft`                  | Saves an internal note marked "Suggested reply". Never sent                                                                |
+| `send_reply`                    | `inbox:send`                   | Sends a reply as you through the normal reply path (see guardrails)                                                        |
+| `create_task_from_conversation` | `inbox:read`, `tasks:write`    | A task in the conversation's project, linked to it                                                                         |
+| `inbox_changes`                 | `inbox:read`                   | New Inbox messages since a cursor (oldest first, `nextCursor`, `hasMore`)                                                  |
+| `task_changes`                  | `tasks:read`                   | Task activity and comments since a cursor                                                                                  |
 
 Reminders: a dot is always on, so it can check `list_my_tasks` with `due: "today"` or `"next7"` on its own schedule;
 `set_task_reminder` uses Veerify's own reminders (notification and email per your settings).
@@ -626,6 +737,12 @@ Check the signature and reject timestamps older than 5 minutes. `prompt` is a re
 take plain text. The agent reports back by commenting (`reportBack.url`) with its **own** personal API key; Veerify
 never sends a credential. The task's activity shows "handed the task to an agent". One handoff per task per 5
 minutes, 30 per person per hour. Private addresses are refused unless `AGENT_WEBHOOK_ALLOW_PRIVATE=true`.
+
+Besides `hand_off_to_agent`, a handoff starts from the task's Agent section (Start in T3) or, with a personal API key,
+`POST /api/tasks/projects/{projectId}/{key}/agent-handoff` (`{ prompt?, note? }`; `prompt` replaces the built one for
+that handoff only). `GET …/{key}/agent-prompt` returns the prompt (the same text: task, project, epic, labels,
+description, links, how to report back), whether a handoff is possible now and, if not, why (`personal`, `done`,
+`no_webhook`), and the last handoff. Personal and done tasks are never handed off.
 
 ### Fallback without MCP: email
 

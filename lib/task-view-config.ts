@@ -9,6 +9,7 @@
  * on write and reads its list filters from the same fields) and the page.
  */
 import { DUE_FILTERS } from '~/lib/task-due'
+import { TASK_READINESS_FILTERS } from '~/lib/task-dependencies'
 import { TIMELINE_SCALES } from '~/lib/task-timeline'
 import { PERSONAL_SPACE, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -22,11 +23,25 @@ export const TASK_VIEW_VISIBILITY_LABELS: Record<TaskViewVisibility, string> = {
 
 export const TASK_VIEW_NAME_MAX = 60
 
-export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline'] as const
+/** `map` (Stage 12G) needs one project; without one the page offers a project picker. */
+export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline', 'map'] as const
 export type ViewLayout = (typeof VIEW_LAYOUTS)[number]
 
-/** `mine`: "Assigned to you" and "Personal". Ignored by the boards; the timeline has lanes instead. */
-export const VIEW_GROUPINGS = ['none', 'mine', 'project', 'status', 'due', 'label', 'assignee'] as const
+/**
+ * `mine`: "Assigned to you" and "Personal". `focus` (Stage 12E): My focus's Today / Now / Ready / Waiting / Blocked /
+ * Backlog / Done this week. `area` (Stage 12G). Ignored by the boards; the timeline has lanes instead.
+ */
+export const VIEW_GROUPINGS = [
+  'none',
+  'mine',
+  'project',
+  'status',
+  'due',
+  'label',
+  'assignee',
+  'area',
+  'focus',
+] as const
 export type ViewGrouping = (typeof VIEW_GROUPINGS)[number]
 
 export const VIEW_SORTS = ['updated', 'created', 'due', 'priority', 'key'] as const
@@ -94,6 +109,10 @@ const FIELDS: Field[] = [
   { key: 'type', kind: 'filter', default: '', empty: true, values: TASK_TYPES },
   { key: 'priority', kind: 'filter', default: '', empty: true, values: TASK_PRIORITIES },
   { key: 'due', kind: 'filter', default: '', empty: true, values: DUE_FILTERS },
+  // Computed Ready / Blocked (Stage 12A).
+  { key: 'readiness', kind: 'filter', default: '', empty: true, values: TASK_READINESS_FILTERS },
+  // Stage 12G: an area id (matched by name across the projects in view) or `none`.
+  { key: 'area', kind: 'filter', default: '', empty: true, values: ['none'], free: true },
   // An epic belongs to one project: it only applies while that project is the project filter.
   { key: 'epic', kind: 'filter', default: '', empty: true, free: true },
   { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES },
@@ -102,11 +121,29 @@ const FIELDS: Field[] = [
 
 export const VIEW_KEYS = FIELDS.map((field) => field.key)
 
+/**
+ * How a view is shown rather than what it shows: the layout and the timeline's scale and lanes. Changing them is not
+ * an unsaved change ("Filters changed / Save as view"); a view saved later still keeps them.
+ */
+export const DISPLAY_VIEW_KEYS: readonly string[] = FIELDS.filter(
+  (field) => field.kind === 'layout' || field.kind === 'timeline'
+).map((field) => field.key)
+
+/** The changed keys that count as an unsaved change of the view (display keys left out). */
+export function unsavedViewKeys(changedKeys: readonly string[]): string[] {
+  return changedKeys.filter((key) => !DISPLAY_VIEW_KEYS.includes(key))
+}
+
 /** The built-in views every workspace has; their config can be adjusted per person and per workspace. */
-export const BUILTIN_VIEW_KEYS = ['my', 'all'] as const
+export const BUILTIN_VIEW_KEYS = ['focus', 'my', 'all', 'waiting'] as const
 export type BuiltinViewKey = (typeof BUILTIN_VIEW_KEYS)[number]
 
-export const BUILTIN_VIEW_NAMES: Record<BuiltinViewKey, string> = { my: 'My tasks', all: 'All tasks' }
+export const BUILTIN_VIEW_NAMES: Record<BuiltinViewKey, string> = {
+  focus: 'My focus',
+  my: 'My tasks',
+  all: 'All tasks',
+  waiting: 'Waiting',
+}
 
 export function isBuiltinViewKey(value: unknown): value is BuiltinViewKey {
   return typeof value === 'string' && (BUILTIN_VIEW_KEYS as readonly string[]).includes(value)
@@ -224,6 +261,10 @@ export function viewQuery(state: ViewState, base: ViewState, viewId: string): Re
 export function builtinViewConfig(key: BuiltinViewKey): TaskViewConfig {
   const state = defaultViewState()
   if (key === 'my') Object.assign(state, { assignee: ASSIGNEE_FILTER_MINE, group: 'mine' })
+  // Stage 12E: the default of My tasks; groups by what to do next (`lib/task-focus.ts`).
+  else if (key === 'focus') Object.assign(state, { assignee: ASSIGNEE_FILTER_MINE, group: 'focus' })
+  // Stage 12A: everything Waiting in the workspace (rows show when each comes back), by due date.
+  else if (key === 'waiting') Object.assign(state, { status: 'waiting', group: 'none', sort: 'due' })
   else Object.assign(state, { group: 'project' })
   return viewConfigFromState(state)
 }

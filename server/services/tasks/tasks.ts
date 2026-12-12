@@ -1,3 +1,5 @@
+import type { TaskChecklistSummary } from '~/lib/task-checklist'
+import { checklistSummaries } from './checklist'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
@@ -44,6 +46,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import type { TaskLabelRef } from '~/lib/task-labels'
+import type { EffectiveArea } from '~/lib/task-areas'
 import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
@@ -79,6 +82,9 @@ import {
   type Tx,
 } from './counter'
 import { isProjectEpic } from './epics'
+import { areaFilterCondition, areasOfTasks, assertProjectArea } from './areas'
+import { dependencyInfoOfTasks, publishLinkedTaskSpaces, readinessCondition } from './dependencies'
+import type { TaskDependencyRef, TaskReadiness, TaskReadinessFilter } from '~/lib/task-dependencies'
 import { WORKSPACE_PROJECT_NAME } from './workspace-project'
 import { addTaskFollowers } from './followers'
 import { createNextOccurrence } from './recurrence'
@@ -96,6 +102,7 @@ import {
   type SpaceRef,
   type TaskSpace,
 } from './space'
+import { summaryOf, type TaskSummaryDto } from './summary'
 
 export type TaskDto = {
   id: string
@@ -110,6 +117,8 @@ export type TaskDto = {
   priority: TaskPriority
   title: string
   description: string
+  /** AI summary of a long description (Stage 12K), only while written from the description as it is now; else null. */
+  summary: TaskSummaryDto | null
   position: number
   /** Calendar date `YYYY-MM-DD`, or null. */
   startDate: string | null
@@ -126,6 +135,10 @@ export type TaskDto = {
   labels: TaskLabelRef[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
+  /** The area chosen on the task itself (Stage 12G); null when it takes its epic's. */
+  areaId: string | null
+  /** The effective area: its own, else its epic's, else the epic's parent's (`inherited` says which); null for none. */
+  area: EffectiveArea | null
   createdByUserId: string | null
   createdAt: string
   updatedAt: string
@@ -134,6 +147,20 @@ export type TaskDto = {
   github: TaskGithubDto | null
   /** Pull requests connected to the task on GitHub (#230): open first, then merged, then closed. */
   pullRequests: TaskPullRequestDto[]
+  /** Done and total checklist items (Stage 12B); `{ done: 0, total: 0 }` without a checklist. */
+  checklist: TaskChecklistSummary
+  /** Tasks it needs done first (Stage 12A), that the viewer can open. */
+  needs: TaskDependencyRef[]
+  /** Tasks that need it, that the viewer can open. */
+  unlocks: TaskDependencyRef[]
+  /** Open needs in projects the viewer cannot open (they still block). */
+  needsHidden: number
+  /** Computed: `ready` (To do, nothing open in the way), `blocked` (To do or Backlog needing an open task), or null. */
+  readiness: TaskReadiness
+  /** While Waiting: why, the date it comes back to To do (`YYYY-MM-DD`) and since when; null for any other status. */
+  waiting: { reason: string | null; until: string | null; since: string | null } | null
+  /** The task library blueprint it was added from or saved as (Stage 12F); null otherwise. */
+  blueprintId: string | null
 }
 
 const POSITION_STEP = 1024
@@ -219,6 +246,7 @@ function assertPersonalFields(input: {
   addLabelIds?: string[]
   removeLabelIds?: string[]
   epicId?: string | null
+  areaId?: string | null
   feedbackId?: string
 }) {
   if (
@@ -230,6 +258,7 @@ function assertPersonalFields(input: {
   ) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
+  if (input.areaId) badRequest('Personal tasks have no area')
   if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
     badRequest('Personal tasks have no labels')
   }
@@ -282,6 +311,7 @@ export function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
     priority: row.priority,
     title: row.title,
     epicId: row.epicId,
+    areaId: row.areaId,
     assigneeIds,
     startDate: row.startDate,
     dueDate: row.dueDate,
@@ -303,7 +333,12 @@ export function completedAtFor(status: TaskStatus, previous: TaskRow | null): Da
 }
 
 /** DTOs for rows of one or many spaces; `keyOf` gives each row's key prefix (VEER, ME). */
-async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise<TaskDto[]> {
+async function toDtos(
+  rows: TaskRow[],
+  keyOf: (row: TaskRow) => string,
+  /** Whose view: links to tasks of other projects show only when they can open them (Stage 12A). */
+  viewerUserId?: string | null
+): Promise<TaskDto[]> {
   const ids = rows.map((row) => row.id)
   const assignees = ids.length
     ? await db
@@ -322,7 +357,13 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
-  const [github, pullRequests] = await Promise.all([githubStateOfTasks(rows), pullRequestsOfTasks(rows)])
+  const [github, pullRequests, checklists, dependencies, areas] = await Promise.all([
+    githubStateOfTasks(rows),
+    pullRequestsOfTasks(rows),
+    checklistSummaries(ids),
+    dependencyInfoOfTasks(rows, viewerUserId),
+    areasOfTasks(rows),
+  ])
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -341,6 +382,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     priority: row.priority as TaskPriority,
     title: row.title,
     description: row.description,
+    summary: summaryOf(row),
     position: row.position,
     startDate: row.startDate ?? null,
     dueDate: row.dueDate ?? null,
@@ -360,20 +402,87 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
       const found = epics.find((item) => item.id === row.epicId)
       return found ? { id: found.id, key: formatEpicKey(keyOf(row), found.number), title: found.title } : null
     })(),
+    areaId: row.projectId ? row.areaId : null,
+    area: areas.get(row.id) ?? null,
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
     github: github.get(row.id) ?? null,
     pullRequests: pullRequests.get(row.id) ?? [],
+    checklist: checklists.get(row.id) ?? { done: 0, total: 0 },
+    needs: dependencies.get(row.id)?.needs ?? [],
+    unlocks: dependencies.get(row.id)?.unlocks ?? [],
+    needsHidden: dependencies.get(row.id)?.needsHidden ?? 0,
+    readiness: dependencies.get(row.id)?.readiness ?? null,
+    waiting:
+      row.status === 'waiting'
+        ? {
+            reason: row.waitingReason ?? null,
+            until: row.waitingUntil ?? null,
+            since: row.waitingSince?.toISOString() ?? null,
+          }
+        : null,
+    blueprintId: row.blueprintId ?? null,
   }))
 }
 
+/** DTOs for rows of one space whose key prefix is `key` (VEER, ME), in the given order, as `viewerUserId` sees them. */
+export async function taskRowsToDtos(key: string, rows: TaskRow[], viewerUserId?: string | null): Promise<TaskDto[]> {
+  return toDtos(rows, () => key, viewerUserId)
+}
+
+/**
+ * The Waiting columns a write stores (Stage 12A): set on entering Waiting (reason and date as sent, `since` now), kept
+ * or changed while it stays, cleared on leaving. Reason and date are refused unless the task ends up Waiting.
+ */
+export function waitingUpdate(
+  existing: Pick<TaskRow, 'status' | 'waitingReason' | 'waitingUntil' | 'waitingSince'> | null,
+  nextStatus: string,
+  input: { waitingReason?: string | null; waitingUntil?: string | null }
+): { waitingReason: string | null; waitingUntil: string | null; waitingSince: Date | null } {
+  if (nextStatus !== 'waiting') {
+    if (input.waitingReason !== undefined || input.waitingUntil !== undefined) {
+      badRequest('A waiting reason or date needs the Waiting status')
+    }
+    return { waitingReason: null, waitingUntil: null, waitingSince: null }
+  }
+  const staying = existing?.status === 'waiting'
+  const reason = input.waitingReason !== undefined ? input.waitingReason : staying ? existing!.waitingReason : null
+  return {
+    waitingReason: reason?.trim() ? reason.trim() : null,
+    waitingUntil: input.waitingUntil !== undefined ? input.waitingUntil : staying ? existing!.waitingUntil : null,
+    waitingSince: staying ? (existing!.waitingSince ?? new Date()) : new Date(),
+  }
+}
+
 /** The DTO of a task row of `space`. */
-export async function taskToDto(space: TaskSpace, row: TaskRow): Promise<TaskDto> {
+export async function taskToDto(space: TaskSpace, row: TaskRow, viewerUserId?: string | null): Promise<TaskDto> {
   const key = (await spaceInfo(space))?.key ?? ''
-  const [dto] = await toDtos([row], () => key)
+  const [dto] = await toDtos([row], () => key, viewerUserId)
   return dto!
+}
+
+/**
+ * Live tasks of one project matching `where`, as DTOs for `viewerUserId`, ordered by number (Stage 12I's plan read;
+ * 12G's epic map reads slimmer rows of its own). At most `limit`.
+ */
+export async function projectTaskDtos(
+  projectId: string,
+  where: SQL,
+  viewerUserId: string,
+  limit: number
+): Promise<TaskDto[]> {
+  const space: TaskSpace = { kind: 'project', projectId }
+  const settings = await spaceInfo(space)
+  if (!settings) return []
+  const rows = await db
+    .select()
+    .from(task)
+    .where(and(spaceWhere(space), isNull(task.deletedAt), where))
+    .orderBy(asc(task.number))
+    .limit(limit)
+  return toDtos(rows, () => settings.key, viewerUserId)
 }
 
 /** The last position in a status column of the space, or null when the column is empty. */
@@ -428,6 +537,7 @@ export async function createTaskDetailed(
     await options.guard?.(tx)
     settings ??= await ensureTaskSettings(project, tx)
     await assertProjectEpic(tx, project.id, input.epicId)
+    await assertProjectArea(tx, project.id, input.areaId)
     await assertLiveConversation(tx, input.inboxConversationId, project.id)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
@@ -441,9 +551,14 @@ export async function createTaskDetailed(
         status,
         priority: input.priority ?? 'none',
         epicId: input.epicId ?? null,
+        areaId: input.areaId ?? null,
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
         recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
+        ...waitingUpdate(null, input.status ?? 'backlog', {
+          waitingReason: input.waitingReason,
+          waitingUntil: input.waitingUntil,
+        }),
         inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
@@ -511,6 +626,10 @@ export async function createPersonalTask(
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
         recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
+        ...waitingUpdate(null, input.status ?? 'backlog', {
+          waitingReason: input.waitingReason,
+          waitingUntil: input.waitingUntil,
+        }),
         inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
@@ -566,6 +685,8 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
       )
     )
   }
+  if (query.readiness) conditions.push(readinessCondition(query.readiness))
+  if (query.area) conditions.push(areaFilterCondition(query.area, space.kind === 'project' ? [space.projectId] : []))
   if (query.board === '1') {
     const cutoff = new Date(Date.now() - settings.doneRetentionDays * DAY_MS)
     conditions.push(or(ne(task.status, 'done'), isNull(task.completedAt), gte(task.completedAt, cutoff))!)
@@ -579,11 +700,16 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
   const statusOrder = (status: string) => TASK_STATUSES.indexOf(status as TaskStatus)
   // Equal positions (a restore into a reused slot) order by number, as the move endpoint reads the column.
   rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position || a.number - b.number)
-  return toDtos(rows, () => settings.key)
+  return toDtos(rows, () => settings.key, actorUserId)
 }
 
 /** A task of the space by id or `KEY-N` (any case), or null. Deleted tasks are never returned. */
-export async function getTask(spaceRef: SpaceRef, ref: string): Promise<TaskDto | null> {
+export async function getTask(
+  spaceRef: SpaceRef,
+  ref: string,
+  /** Whose view, for links to tasks of other projects (Stage 12A); without one only same-project links show. */
+  viewerUserId?: string | null
+): Promise<TaskDto | null> {
   const space = toSpace(spaceRef)
   const settings = await spaceInfo(space)
   if (!settings) return null
@@ -594,7 +720,7 @@ export async function getTask(spaceRef: SpaceRef, ref: string): Promise<TaskDto 
     .from(task)
     .where(and(spaceWhere(space), isNull(task.deletedAt), match))
   if (!row) return null
-  const [dto] = await toDtos([row], () => settings.key)
+  const [dto] = await toDtos([row], () => settings.key, viewerUserId)
   return dto!
 }
 
@@ -610,7 +736,13 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
+  options: {
+    expectUpdatedAt?: string
+    position?: number
+    notAfter?: number
+    /** More writes in the same transaction, after the access checks (MCP `update_task`'s checklist changes). */
+    alsoInTransaction?: (tx: Tx) => Promise<void>
+  } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -632,8 +764,15 @@ export async function updateTask(
     feedbackId: _feedbackId,
     expectAssigned,
     appendToDescription,
+    waitingReason,
+    waitingUntil,
     ...fields
-  } = patch as typeof patch & { expectAssigned?: string; appendToDescription?: string }
+  } = patch as typeof patch & {
+    expectAssigned?: string
+    appendToDescription?: string
+    waitingReason?: string | null
+    waitingUntil?: string | null
+  }
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
@@ -708,13 +847,17 @@ export async function updateTask(
     }
     await options.guard?.(tx)
     // After the access rows: project, then epic, the order a project deletion takes them in.
-    if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
-    else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    if (projectId) {
+      await assertProjectEpic(tx, projectId, patch.epicId)
+      await assertProjectArea(tx, projectId, patch.areaId)
+    } else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
+    await options.alsoInTransaction?.(tx)
     const [updated] = await tx
       .update(task)
       .set({
         ...fields,
         ...recurrenceUpdate(existing, fields),
+        ...waitingUpdate(existing, fields.status ?? existing.status, { waitingReason, waitingUntil }),
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
         ...(fields.status && options.position !== undefined
@@ -784,8 +927,10 @@ export async function updateTask(
     return updated!
   })
   if (queued) kickSyncOps(kickDelay)
+  // Linked tasks in other spaces show another readiness now (Stage 12A).
+  if (changed.status) await publishLinkedTaskSpaces(taskId)
 
-  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds, changed }
+  return { task: await taskToDto(space, row, actorUserId), addedAssigneeIds, mentionedUserIds, changed }
 }
 
 /** Whether a write changed what a linked GitHub issue shows (title, description, open / closed, type, priority, assignees). */
@@ -861,6 +1006,10 @@ export async function moveTaskDetailed(
         status: input.status,
         position: positionBetween(positionAt(beforeIndex), positionAt(afterIndex)),
         completedAt: completedAtFor(input.status, existing),
+        ...waitingUpdate(existing, input.status, {
+          waitingReason: input.waitingReason,
+          waitingUntil: input.waitingUntil,
+        }),
         updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
@@ -879,8 +1028,9 @@ export async function moveTaskDetailed(
     return updated!
   })
   if (queued) kickSyncOps()
+  if (statusChanged) await publishLinkedTaskSpaces(taskId)
 
-  return { task: await taskToDto(space, row), statusChanged }
+  return { task: await taskToDto(space, row, actorUserId), statusChanged }
 }
 
 /**
@@ -947,6 +1097,7 @@ export async function softDeleteTask(
     return { updatedAt: deleted.updatedAt, queued }
   })
   if (queued) kickSyncOps()
+  await publishLinkedTaskSpaces(taskId)
   return { updatedAt: updatedAt.toISOString() }
 }
 
@@ -985,7 +1136,8 @@ export async function restoreTask(
     return { row: restored!, queued }
   })
   if (queued) kickSyncOps()
-  return taskToDto(space, row)
+  await publishLinkedTaskSpaces(taskId)
+  return taskToDto(space, row, actorUserId)
 }
 
 /** Filters shared by My tasks, All projects and the Tasks page. `assignee`: `me` (or `mine`), `anyone`, `none` or a user id. */
@@ -1012,6 +1164,14 @@ export type AcrossFilters = {
   labels?: string[] | 'none'
   /** Title or task key (`VEER-31`, `ME-4`) contains this, ignoring case. */
   q?: string
+  /** Computed Ready / Blocked (Stage 12A). */
+  readiness?: TaskReadinessFilter
+  /** An area id (tasks whose effective area has that area's name, in any project in view) or `none` (Stage 12G). */
+  area?: string
+  /** Only these task ids (Stage 12E: a day's picks). */
+  ids?: string[]
+  /** Done on or after this calendar date (`YYYY-MM-DD`, UTC midnight) or ISO instant (Stage 12E: Done this week). */
+  completedFrom?: string
 }
 
 /** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
@@ -1071,6 +1231,19 @@ function acrossConditions(params: AcrossScope): SQL | null {
           .where(and(eq(taskLabelAssignment.taskId, task.id), sql`lower(${taskLabel.name}) in (${chosenNames})`))
       )
     )
+  }
+  if (filters.readiness) conditions.push(readinessCondition(filters.readiness))
+  if (filters.area) conditions.push(areaFilterCondition(filters.area, projectIds))
+  if (filters.ids) {
+    if (!filters.ids.length) return null
+    conditions.push(inArray(task.id, filters.ids))
+  }
+  if (filters.completedFrom) {
+    // Stored timestamps are UTC wall times: an instant is compared in UTC.
+    const from = new Date(
+      /T/.test(filters.completedFrom) ? filters.completedFrom : `${filters.completedFrom}T00:00:00Z`
+    )
+    conditions.push(isNotNull(task.completedAt), sql`${task.completedAt} >= ${from.toISOString()}::timestamp`)
   }
   if (filters.q) {
     const text = filters.q.trim()
@@ -1136,7 +1309,8 @@ export async function listTasksAcross(
   return {
     tasks: await toDtos(
       page.map((row) => row.task),
-      (row) => keyById.get(row.id) ?? ''
+      (row) => keyById.get(row.id) ?? '',
+      params.actorUserId
     ),
     hasMore: rows.length > limit,
   }
@@ -1161,6 +1335,8 @@ export async function countTasksAcross(params: AcrossScope): Promise<number> {
 export async function countOpenTasksBySpace(params: {
   projectIds: string[]
   personalOwnerId: string | null
+  /** Only project tasks assigned to this user (personal tasks always count; Stage 12E: "yours" per project). */
+  assignedTo?: string
 }): Promise<Record<string, number>> {
   const spaces: SQL[] = []
   if (params.projectIds.length) spaces.push(inArray(task.projectId, params.projectIds))
@@ -1169,7 +1345,24 @@ export async function countOpenTasksBySpace(params: {
   const rows = await db
     .select({ projectId: task.projectId, n: sql<number>`count(*)::int` })
     .from(task)
-    .where(and(or(...spaces), isNull(task.deletedAt), ne(task.status, 'done')))
+    .where(
+      and(
+        or(...spaces),
+        isNull(task.deletedAt),
+        ne(task.status, 'done'),
+        params.assignedTo
+          ? or(
+              isNull(task.projectId),
+              exists(
+                db
+                  .select()
+                  .from(taskAssignee)
+                  .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, params.assignedTo)))
+              )
+            )
+          : undefined
+      )
+    )
     .groupBy(task.projectId)
   return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
 }

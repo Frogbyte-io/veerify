@@ -81,6 +81,7 @@ describe('labels', () => {
     )
     const self: Record<string, any> = { project: { id: 'p1' }, isPersonal: false, labels: [], labelsRequest: 0 }
     self.tasksApi = (path = '') => `/api/tasks/projects/p1${path}`
+    self.loadProjectList = (name: string) => methods.loadProjectList.call(self, name)
     self.loadLabels = () => methods.loadLabels.call(self)
 
     const before = self.loadLabels()
@@ -90,5 +91,43 @@ describe('labels', () => {
     await before
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(self.labels.map((l: { id: string }) => l.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('scoped lists (lib/task-scoped-lists.ts)', () => {
+  it('keeps a list loaded for its key, reads again on force, drops a stale or cancelled answer', async () => {
+    const { loadScopedList, resetScopedLists, scopedListData } = await import('../lib/task-scoped-lists')
+    const host: Record<string, any> = { ...scopedListData('epics') }
+    let reads = 0
+    const read = async () => [{ id: `e${++reads}` }]
+    await loadScopedList(host, 'epics', { key: 'p1', read })
+    await loadScopedList(host, 'epics', { key: 'p1', read })
+    expect(reads).toBe(1)
+    await loadScopedList(host, 'epics', { key: 'p1', read, force: true })
+    expect(host.epics).toEqual([{ id: 'e2' }])
+
+    let release!: (value: unknown[]) => void
+    const pending = loadScopedList(host, 'epics', {
+      key: 'p2',
+      read: () => new Promise<unknown[]>((resolve) => (release = resolve)),
+    })
+    // Another workspace: the answer on its way is dropped.
+    resetScopedLists(host, ['epics'], { cancel: true })
+    release([{ id: 'stale' }])
+    await pending
+    expect(host.epics).toEqual([{ id: 'e2' }])
+    expect(host.epicsFor).toBeNull()
+    expect(host.epicsLoading).toBe(false)
+
+    await loadScopedList(host, 'epics', {
+      key: 'p3',
+      read: async () => {
+        throw new Error('boom')
+      },
+      errorMessage: () => 'Could not load epics',
+    })
+    expect(host.epicsError).toBe('Could not load epics')
+    resetScopedLists(host, ['epics'], { clear: true })
+    expect(host.epics).toEqual([])
   })
 })

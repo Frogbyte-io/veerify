@@ -29,7 +29,9 @@
           role="option"
           :aria-selected="isChosen(option.value) ? 'true' : 'false'"
           class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted sm:py-1.5"
-          :data-testid="`task-chip-${testid}-option-${option.value || 'any'}`"
+          :data-testid="
+            optionTestid ? `${optionTestid}${option.value}` : `task-chip-${testid}-option-${option.value || 'any'}`
+          "
           @click="$emit('choose', option.value)"
         >
           <Icon
@@ -37,6 +39,7 @@
             class="h-4 w-4 shrink-0"
             :class="isChosen(option.value) ? 'text-primary' : 'opacity-0'"
           />
+          <slot name="lead" :option="option" />
           <span v-if="option.color" class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: option.color }" />
           <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
           <span v-if="option.hint" class="shrink-0 text-xs text-muted-foreground">{{ option.hint }}</span>
@@ -64,6 +67,8 @@ export default {
     testid: { type: String, required: true },
     /** Fills its container (a phone sheet sized to the screen) instead of capping its own height. */
     fill: { type: Boolean, default: false },
+    /** Each option's test id is this plus its value (the task panel's pickers keep their own ids). */
+    optionTestid: { type: String, default: '' },
   },
   emits: ['choose', 'retry'],
   data() {
