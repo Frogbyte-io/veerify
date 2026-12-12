@@ -310,6 +310,18 @@ meeting through its props/events). Round logic and the changes list live only in
 `POST /api/tasks/sort-suggestions` rules and the MCP `sort_tasks` share it); Apply always goes through
 `POST /api/tasks/bulk`. Suggest uses the workspace AI key (`callOrgLlm`), never logs descriptions, rules otherwise.
 
+### Tasks meeting (Stage 12H)
+
+Plan: `docs/plans/2026-12-12-task-planning/stage-12h-meeting.md`. A project's weekly meeting on `/tasks`
+(`server/services/tasks/meetings.ts`, `meeting-agenda.ts`, pure parts in `lib/task-meeting.ts`, tables in
+`server/database/schema/task-meetings.ts`).
+
+- Decisions write tasks only through `recordMeetingDecision` / `undoMeetingDecision` (bulk service with
+  `expectUpdatedAt`, so `before` is exactly what was replaced and Undo never overwrites a later change).
+- New reasons for the Stuck step go in `STUCK_PROVIDERS`, filters for "Ready, nobody on it" in `READY_FILTERS`
+  (`meeting-agenda.ts`); 12A plugs waiting / blocked in there.
+- Epics have no comments: the recap lives on `/tasks/meetings` and goes to Discord (`meeting_recap`).
+
 ### Notification channels and emails
 
 Each notification-type row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row

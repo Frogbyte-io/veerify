@@ -262,6 +262,11 @@ const EVENT_OPTIONS = [
     description: 'A status monitor goes down, with a reminder every 30 minutes until acknowledged',
   },
   { value: 'monitor_up', label: 'Monitor back up', description: 'A status monitor recovers' },
+  {
+    value: 'meeting_recap',
+    label: 'Meeting recap',
+    description: 'A Tasks meeting ends: what was decided, per person',
+  },
 ]
 
 const DEFAULT_EVENTS = ['new_feedback', 'new_conversation', 'sla_breach']

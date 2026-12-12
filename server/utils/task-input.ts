@@ -1,5 +1,13 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
 import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
+import {
+  isValidTimeZone,
+  MEETING_DECISION_KINDS,
+  MEETING_NAME_MAX,
+  MEETING_NOTES,
+  MEETING_STEPS,
+  type MeetingNote,
+} from '~/lib/task-meeting'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
@@ -596,3 +604,67 @@ export const taskSortSuggestionsSchema = z
   .strict()
 
 export type TaskSortSuggestionsInput = z.infer<typeof taskSortSuggestionsSchema>
+
+/** `PUT /api/tasks/projects/{id}/meeting` (Stage 12H): the weekly meeting's name and time. */
+export const taskMeetingSettingsSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MEETING_NAME_MAX),
+    weekday: z.number().int().min(0).max(6),
+    time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Use HH:MM (24 hours)'),
+    timeZone: z.string().trim().min(1).max(100).refine(isValidTimeZone, 'Unknown time zone'),
+  })
+  .strict()
+
+export type TaskMeetingSettingsInput = z.infer<typeof taskMeetingSettingsSchema>
+
+/** The task fields a meeting decision may change. */
+const meetingPatch = z
+  .object({
+    status: taskFields.status.optional(),
+    priority: taskFields.priority.optional(),
+    dueDate: taskFields.dueDate.optional(),
+    assigneeIds: taskFields.assigneeIds.optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, 'Nothing to change')
+
+/**
+ * `POST …/meetings/{id}/decisions` (Stage 12H): `note` logs a decision that changes nothing, `change` writes one
+ * task, `sort` writes the sort board's result (step `new`) as one decision, `create` logs a task made during the
+ * meeting.
+ */
+export const taskMeetingDecisionSchema = z
+  .object({
+    step: z.enum(MEETING_STEPS),
+    action: z.enum(MEETING_DECISION_KINDS),
+    taskId: z.string().trim().min(1).max(200).optional(),
+    note: z.enum(Object.keys(MEETING_NOTES) as [MeetingNote, ...MeetingNote[]]).optional(),
+    patch: meetingPatch.optional(),
+    items: z
+      .array(z.object({ taskId: z.string().trim().min(1).max(200), patch: meetingPatch }).strict())
+      .min(1)
+      .max(TASK_BULK_MAX)
+      .refine(
+        (items) => new Set(items.map((item) => item.taskId)).size === items.length,
+        'Each task may appear only once'
+      )
+      .optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', message })
+    if (value.action === 'sort') {
+      if (!value.items) issue('A sort takes items')
+      if (value.step !== 'new') issue('A sort belongs to the New this week step')
+      if (value.taskId || value.patch || value.note) issue('A sort takes only items')
+      return
+    }
+    if (!value.taskId) issue('taskId is required')
+    if (value.items) issue('Only a sort takes items')
+    if (value.action === 'note' && !value.note) issue('A note needs note')
+    if (value.action === 'change' && !value.patch) issue('A change needs patch')
+    if (value.action !== 'change' && value.patch) issue('Only a change takes patch')
+    if (value.action !== 'note' && value.note) issue('Only a note takes note')
+  })
+
+export type TaskMeetingDecisionInput = z.infer<typeof taskMeetingDecisionSchema>

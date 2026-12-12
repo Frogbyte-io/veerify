@@ -10262,7 +10262,8 @@ export const openapiPaths = {
                       "inbound_message",
                       "sla_breach",
                       "monitor_down",
-                      "monitor_up"
+                      "monitor_up",
+                      "meeting_recap"
                     ]
                   }
                 },
@@ -10414,7 +10415,8 @@ export const openapiPaths = {
                       "inbound_message",
                       "sla_breach",
                       "monitor_down",
-                      "monitor_up"
+                      "monitor_up",
+                      "meeting_recap"
                     ]
                   }
                 },
@@ -23148,6 +23150,559 @@ export const openapiPaths = {
         },
         "409": {
           "description": "LABEL_NAME_TAKEN: another label has this name"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meeting": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Weekly meeting summary",
+      "description": "The project's weekly meeting (Stage 12H): `settings` (`name`, `weekday` 0 = Sunday, `time` HH:MM, `timeZone`, `configured` false while the defaults apply), `nextAt`, `since` (where \"since last meeting\" starts), `last` and `open` meetings, and `counts` per step (`wins`, `stuck`, `unowned`, `new`, `cards`). With `agenda=1` also the live agenda (`agenda`, `tasks`, `people`): a preview, since starting a meeting freezes its own. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskMeetingSummary",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "agenda",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          },
+          "description": "1: include the live agenda with its tasks"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The meeting summary"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Set up the weekly meeting",
+      "description": "Sets the project's weekly meeting (Stage 12H): its name, weekday (0 = Sunday … 6 = Saturday), time (HH:MM, 24 hours) and IANA time zone, which also decides what \"overdue\" means on its agenda. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskMeetingSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "weekday",
+                "time",
+                "timeZone"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "weekday": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "time": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "timeZone": {
+                  "type": "string",
+                  "example": "Europe/Oslo"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The saved settings"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meetings": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Meeting history",
+      "description": "The project's meetings, newest first (Stage 12H), each with its decisions and recap (`groups` of lines per person, `wins`, `decisions`, `minutes`). `nextBefore` pages back (pass it as `before`). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskMeetings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ meetings, nextBefore }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Start the meeting",
+      "description": "Starts the project's meeting (Stage 12H) with its agenda frozen: `wins` (task ids done since the last meeting), `stuck` (`{ taskId, reasons }`: overdue, slow), `unowned` (To do with nobody on it) and `new` (created since). When a meeting is already open it is returned instead (`resumed: true`), so several people can run it together. Returns `{ meeting, tasks, people, suggestedOwners, resumed }`. Record decisions with `POST …/meetings/{meetingId}/decisions`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "startTaskMeeting",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The open meeting"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meetings/{meetingId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a meeting",
+      "description": "One meeting (Stage 12H) with its agenda, decisions, progress (`decided` / `total` cards) and recap, the agenda's tasks as they are now, the people who can be assigned and `suggestedOwners` (task id → user id, who worked on that epic or type lately). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskMeeting",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "meetingId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The meeting"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or meeting not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meetings/{meetingId}/decisions": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Record a meeting decision",
+      "description": "Records a decision in an open meeting (Stage 12H) and writes it to the task at once. `note` changes nothing (`on_track`, `not_now`, `keep`); `change` writes `patch` (`status`, `priority`, `dueDate`, `assigneeIds`) to `taskId`; `sort` writes up to 100 `items` (`{ taskId, patch }`, step `new`) as one decision; `create` logs a task created during the meeting. Each write requires the task unchanged since it was read (409 otherwise: reload). Items that fail are returned in `failed`; the call fails only when none could be written. Returns `{ decision, failed, meeting, tasks, people, suggestedOwners }`. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "recordTaskMeetingDecision",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "meetingId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "step",
+                "action"
+              ],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "enum": [
+                    "wins",
+                    "stuck",
+                    "unowned",
+                    "new",
+                    "missing",
+                    "recap"
+                  ]
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "note",
+                    "change",
+                    "sort",
+                    "create"
+                  ]
+                },
+                "taskId": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string",
+                  "enum": [
+                    "on_track",
+                    "not_now",
+                    "keep"
+                  ]
+                },
+                "patch": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "backlog",
+                        "todo",
+                        "in_progress",
+                        "review",
+                        "done"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "low",
+                        "medium",
+                        "high",
+                        "urgent"
+                      ]
+                    },
+                    "dueDate": {
+                      "type": "string",
+                      "format": "date",
+                      "nullable": true
+                    },
+                    "assigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "items": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "taskId",
+                      "patch"
+                    ],
+                    "properties": {
+                      "taskId": {
+                        "type": "string"
+                      },
+                      "patch": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The decision and the meeting"
+        },
+        "400": {
+          "description": "Validation failed, or nothing changes"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, meeting or task not found"
+        },
+        "409": {
+          "description": "The meeting has ended, or the task changed since it was read"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meetings/{meetingId}/decisions/{decisionId}/undo": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Undo a meeting decision",
+      "description": "Undoes a decision of an open meeting (Stage 12H): writes back what each task held before, but only for tasks unchanged since (the others are listed in `failed` and left as they are); a task created during the meeting is deleted (restorable for 24 hours); a note is just marked undone. Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "undoTaskMeetingDecision",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "meetingId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "decisionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ decision, failed, meeting, tasks, people, suggestedOwners }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, meeting or decision not found"
+        },
+        "409": {
+          "description": "The meeting has ended, the decision was undone already, or no task could be reverted"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/meetings/{meetingId}/end": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "End the meeting",
+      "description": "Ends the meeting (Stage 12H) and posts its recap to the project's Discord webhooks that take `meeting_recap`. The meeting and its recap stay in the history. Ending again changes nothing and sends nothing (`ended: false`). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "endTaskMeeting",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "meetingId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ ended, meeting, tasks, people, suggestedOwners }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or meeting not found"
         }
       }
     }

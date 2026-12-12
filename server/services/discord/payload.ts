@@ -54,6 +54,8 @@ export interface DiscordMessageContext {
 export const DISCORD_LIMITS = { title: 256, description: 4096, fieldName: 256, fieldValue: 1024, footer: 2048 }
 /** Shorter than Discord allows: a notification is a pointer to the item, not a copy of it. */
 const SNIPPET_LENGTH = 500
+/** A recap lists every decision, so it may be longer than a snippet (well under Discord's 4096). */
+const RECAP_LENGTH = 3000
 
 const DEFAULT_COLORS: Record<DiscordEvent['type'] | 'test', number> = {
   new_feedback: 0x3b82f6,
@@ -64,6 +66,7 @@ const DEFAULT_COLORS: Record<DiscordEvent['type'] | 'test', number> = {
   sla_breach: 0xef4444,
   monitor_down: 0xef4444,
   monitor_up: 0x22c55e,
+  meeting_recap: 0x6366f1,
   test: 0x3b82f6,
 }
 
@@ -117,6 +120,37 @@ function monitorLink(baseUrl: string, monitor: { id: string; projectId?: string 
 
 function conversationLink(baseUrl: string, id: string) {
   return joinUrl(baseUrl, `/inbox?conversationId=${encodeURIComponent(id)}`)
+}
+
+function meetingLink(baseUrl: string, meeting: { id: string; projectId: string }) {
+  return joinUrl(
+    baseUrl,
+    `/tasks/meetings?project=${encodeURIComponent(meeting.projectId)}&meeting=${encodeURIComponent(meeting.id)}`
+  )
+}
+
+/** The recap's lines per person, cut to fit an embed description. */
+function recapDescription(groups: { name: string; lines: string[] }[]): string | undefined {
+  if (!groups.length) return 'No decisions this time.'
+  const out: string[] = []
+  let length = 0
+  let shown = 0
+  const total = groups.reduce((sum, group) => sum + group.lines.length, 0)
+  for (const group of groups) {
+    const head = `**${truncate(group.name, 80)}**`
+    if (length + head.length + 1 > RECAP_LENGTH) break
+    out.push(head)
+    length += head.length + 1
+    for (const line of group.lines) {
+      const text = `• ${truncate(line, 200)}`
+      if (length + text.length + 1 > RECAP_LENGTH) break
+      out.push(text)
+      length += text.length + 1
+      shown += 1
+    }
+  }
+  if (shown < total) out.push(`…and ${total - shown} more`)
+  return out.join('\n')
 }
 
 function describe(
@@ -194,6 +228,17 @@ function describe(
         url: monitorLink(baseUrl, event.monitor),
         description: snippet(`Down for ${formatDuration(event.downMinutes)}. ${event.message}`),
         fields: [field('Target', event.monitor.target)].filter((f): f is DiscordEmbedField => f !== null),
+      }
+    case 'meeting_recap':
+      return {
+        title: `Meeting recap: ${event.meeting.name}`,
+        url: meetingLink(baseUrl, event.meeting),
+        description: recapDescription(event.recap.groups),
+        fields: [
+          field('Done since last meeting', String(event.recap.wins)),
+          field('Decisions', String(event.recap.decisions)),
+          field('Length', `${event.recap.minutes} min`),
+        ].filter((f): f is DiscordEmbedField => f !== null),
       }
   }
 }

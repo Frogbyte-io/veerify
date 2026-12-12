@@ -120,6 +120,8 @@ describe('createVeerifyMcpServer', () => {
         'mail_resend_forward_confirmation',
         'mail_stop_forwarding',
         'sort_tasks',
+        'get_meeting_agenda',
+        'record_meeting_decisions',
       ].sort()
     )
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]))

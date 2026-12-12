@@ -1,0 +1,563 @@
+/**
+ * Stage 12H: a project's weekly meeting. Settings (name, weekday, time), the summary behind the meeting card, starting
+ * (or resuming) a meeting with its agenda frozen, decisions written to the tasks as they are taken, Undo, the end with
+ * the recap to Discord, and the history.
+ *
+ * Task writes go through `runTaskBulk`, so each one is authorized, logged, notified and published like any bulk change.
+ * Every item carries `expectUpdatedAt` from the read that gave its `before`, so `before` is exactly what was replaced,
+ * and Undo requires the task unchanged since the decision.
+ */
+import { randomUUID } from 'node:crypto'
+import { createError } from 'h3'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { taskMeeting, taskMeetingSettings, type TaskMeetingRow } from '~/server/database/schema/task-meetings'
+import { queueDiscordEvent } from '~/server/services/discord'
+import type { ProjectRow } from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { isUniqueViolation } from '~/server/utils/support-errors'
+import type { TaskMeetingDecisionInput, TaskMeetingSettingsInput } from '~/server/utils/task-input'
+import { userDisplayName } from '~/server/utils/user-display-name'
+import {
+  changedFields,
+  dateInZone,
+  decisionText,
+  defaultMeetingName,
+  isValidTimeZone,
+  MEETING_DEFAULT_SINCE_DAYS,
+  MEETING_DEFAULTS,
+  MEETING_MAX_SINCE_DAYS,
+  MEETING_STALE_HOURS,
+  meetingProgress,
+  meetingRecap,
+  nextMeetingAt,
+  takerOf,
+  type MeetingAgenda,
+  type MeetingDecision,
+  type MeetingDecisionItem,
+  type MeetingPatch,
+  type MeetingRecap,
+} from '~/lib/task-meeting'
+import { runTaskBulk, type BulkItemResult } from './bulk'
+import { agendaTaskIds, buildMeetingAgenda } from './meeting-agenda'
+import { listSortPeople, loadOwnerHints, type SortPersonDto } from './sort-rounds'
+import { listProjectTaskDtos, type TaskDto } from './tasks'
+
+type Actor = { id: string; name: string }
+
+function fail(statusCode: number, code: string, message: string): never {
+  const statusMessage = { 400: 'Bad Request', 404: 'Not Found', 409: 'Conflict' }[statusCode] ?? 'Error'
+  throw createError({ statusCode, statusMessage, data: createErrorResponse(code, message) })
+}
+
+// ---------- settings ----------
+
+export type MeetingSettingsDto = {
+  name: string
+  weekday: number
+  time: string
+  timeZone: string
+  /** False: nobody set the meeting up yet (these are the defaults). */
+  configured: boolean
+}
+
+export async function getMeetingSettings(proj: ProjectRow): Promise<MeetingSettingsDto> {
+  const [row] = await db.select().from(taskMeetingSettings).where(eq(taskMeetingSettings.projectId, proj.id))
+  if (!row) return { name: defaultMeetingName(proj.name), ...MEETING_DEFAULTS, configured: false }
+  return { name: row.name, weekday: row.weekday, time: row.time, timeZone: row.timeZone, configured: true }
+}
+
+export async function saveMeetingSettings(
+  proj: ProjectRow,
+  actorUserId: string,
+  input: TaskMeetingSettingsInput
+): Promise<MeetingSettingsDto> {
+  const values = { ...input, updatedByUserId: actorUserId, updatedAt: new Date() }
+  await db
+    .insert(taskMeetingSettings)
+    .values({ projectId: proj.id, ...values })
+    .onConflictDoUpdate({ target: taskMeetingSettings.projectId, set: values })
+  return getMeetingSettings(proj)
+}
+
+// ---------- reading ----------
+
+/** Where "since last meeting" starts: the previous meeting's end, else a week back; never more than 31 days back. */
+export async function meetingSince(projectId: string, now: Date): Promise<Date> {
+  const [last] = await db
+    .select({ endedAt: taskMeeting.endedAt })
+    .from(taskMeeting)
+    .where(and(eq(taskMeeting.projectId, projectId), isNotNull(taskMeeting.endedAt)))
+    .orderBy(desc(taskMeeting.endedAt))
+    .limit(1)
+  const floor = now.getTime() - MEETING_MAX_SINCE_DAYS * 86_400_000
+  const start = last?.endedAt ? last.endedAt.getTime() : now.getTime() - MEETING_DEFAULT_SINCE_DAYS * 86_400_000
+  return new Date(Math.max(start, floor))
+}
+
+function agendaContext(since: Date, now: Date, timeZone: string) {
+  return { since, now, today: dateInZone(now, isValidTimeZone(timeZone) ? timeZone : 'UTC') }
+}
+
+function agendaCounts(agenda: MeetingAgenda) {
+  const counts = {
+    wins: agenda.wins.length,
+    stuck: agenda.stuck.length,
+    unowned: agenda.unowned.length,
+    new: agenda.new.length,
+  }
+  return { ...counts, cards: counts.stuck + counts.unowned + counts.new }
+}
+
+type MeetingRef = { id: string; name: string; startedAt: string; endedAt: string | null; decisions: number }
+
+function meetingRef(row: TaskMeetingRow): MeetingRef {
+  return {
+    id: row.id,
+    name: row.name,
+    startedAt: row.startedAt.toISOString(),
+    endedAt: row.endedAt?.toISOString() ?? null,
+    decisions: row.decisions.filter((d) => !d.undoneAt).length,
+  }
+}
+
+/**
+ * What the meeting card shows: the settings, the next time, the last and the open meeting, and how many items the
+ * agenda has now. With `agenda`, also the live agenda with its tasks (a preview; starting freezes it).
+ */
+export async function meetingSummary(proj: ProjectRow, options: { now?: Date; agenda?: boolean } = {}) {
+  const now = options.now ?? new Date()
+  const settings = await getMeetingSettings(proj)
+  const [since, [last], [open]] = await Promise.all([
+    meetingSince(proj.id, now),
+    db
+      .select()
+      .from(taskMeeting)
+      .where(and(eq(taskMeeting.projectId, proj.id), isNotNull(taskMeeting.endedAt)))
+      .orderBy(desc(taskMeeting.endedAt))
+      .limit(1),
+    db
+      .select()
+      .from(taskMeeting)
+      .where(and(eq(taskMeeting.projectId, proj.id), isNull(taskMeeting.endedAt)))
+      .limit(1),
+  ])
+  const agenda = await buildMeetingAgenda(proj.id, agendaContext(since, now, settings.timeZone))
+  const summary = {
+    settings,
+    nextAt: nextMeetingAt(settings, now).toISOString(),
+    since: since.toISOString(),
+    last: last ? meetingRef(last) : null,
+    open: open ? meetingRef(open) : null,
+    counts: agendaCounts(agenda),
+  }
+  if (!options.agenda) return summary
+  const [tasks, people] = await Promise.all([listProjectTaskDtos(proj.id, agendaTaskIds(agenda)), listSortPeople(proj)])
+  return { ...summary, agenda, tasks, people }
+}
+
+export type MeetingDto = {
+  id: string
+  projectId: string
+  name: string
+  startedAt: string
+  endedAt: string | null
+  startedBy: { id: string; name: string } | null
+  since: string
+  agenda: MeetingAgenda
+  decisions: MeetingDecision[]
+  progress: { decided: number; total: number }
+  recap: MeetingRecap
+}
+
+export type MeetingView = {
+  meeting: MeetingDto
+  /** The agenda's tasks as they are now (deleted ones left out). */
+  tasks: TaskDto[]
+  /** Who can be assigned. */
+  people: SortPersonDto[]
+  /** Per task on "Ready, nobody on it": who worked on its epic or type lately. */
+  suggestedOwners: Record<string, string>
+}
+
+async function namesFor(userIds: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(userIds)].filter(Boolean)
+  if (!ids.length) return new Map()
+  const rows = await db.select({ id: user.id, name: userDisplayName }).from(user).where(inArray(user.id, ids))
+  return new Map(rows.map((row) => [row.id, row.name]))
+}
+
+function decisionUserIds(decisions: MeetingDecision[]): string[] {
+  const ids: string[] = []
+  for (const decision of decisions) {
+    if (decision.who) ids.push(decision.who)
+    if (decision.byUserId) ids.push(decision.byUserId)
+    for (const item of decision.items) ids.push(...(item.after.assigneeIds ?? []), ...(item.before.assigneeIds ?? []))
+  }
+  return ids
+}
+
+async function toMeetingDto(row: TaskMeetingRow, now: Date = new Date()): Promise<MeetingDto> {
+  const names = await namesFor([...decisionUserIds(row.decisions), row.startedByUserId ?? ''])
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    startedAt: row.startedAt.toISOString(),
+    endedAt: row.endedAt?.toISOString() ?? null,
+    startedBy: row.startedByUserId
+      ? { id: row.startedByUserId, name: names.get(row.startedByUserId) ?? 'Someone' }
+      : null,
+    since: row.since.toISOString(),
+    agenda: row.agenda,
+    decisions: row.decisions,
+    progress: meetingProgress(row),
+    recap: meetingRecap({ ...row, startedAt: row.startedAt, endedAt: row.endedAt }, names, now),
+  }
+}
+
+async function loadMeeting(projectId: string, meetingId: string): Promise<TaskMeetingRow> {
+  const [row] = await db
+    .select()
+    .from(taskMeeting)
+    .where(and(eq(taskMeeting.id, meetingId), eq(taskMeeting.projectId, projectId)))
+  if (!row) fail(404, ErrorCode.NOT_FOUND, 'Meeting not found')
+  return row
+}
+
+export async function getMeetingView(proj: ProjectRow, meetingId: string): Promise<MeetingView> {
+  return viewOf(proj, await loadMeeting(proj.id, meetingId))
+}
+
+async function viewOf(proj: ProjectRow, row: TaskMeetingRow): Promise<MeetingView> {
+  const [meeting, tasks, people, hints] = await Promise.all([
+    toMeetingDto(row),
+    listProjectTaskDtos(proj.id, agendaTaskIds(row.agenda)),
+    listSortPeople(proj),
+    row.agenda.unowned.length ? loadOwnerHints(proj.id) : null,
+  ])
+  const suggestedOwners: Record<string, string> = {}
+  if (hints) {
+    const members = new Set(people.map((person) => person.userId))
+    const unowned = new Set(row.agenda.unowned)
+    for (const dto of tasks) {
+      if (!unowned.has(dto.id)) continue
+      const owner = (dto.epicId && hints.owners.byEpic[dto.epicId]) || hints.owners.byType[dto.type]
+      if (owner && members.has(owner)) suggestedOwners[dto.id] = owner
+    }
+  }
+  return { meeting, tasks, people, suggestedOwners }
+}
+
+export async function listMeetings(
+  proj: ProjectRow,
+  options: { before?: Date; limit?: number } = {}
+): Promise<{ meetings: MeetingDto[]; nextBefore: string | null }> {
+  const limit = Math.min(Math.max(options.limit ?? 20, 1), 50)
+  const rows = await db
+    .select()
+    .from(taskMeeting)
+    .where(
+      and(eq(taskMeeting.projectId, proj.id), options.before ? lt(taskMeeting.startedAt, options.before) : undefined)
+    )
+    .orderBy(desc(taskMeeting.startedAt))
+    .limit(limit + 1)
+  const page = rows.slice(0, limit)
+  return {
+    meetings: await Promise.all(page.map((row) => toMeetingDto(row))),
+    nextBefore: rows.length > limit ? page[page.length - 1].startedAt.toISOString() : null,
+  }
+}
+
+// ---------- start ----------
+
+async function findOpen(projectId: string): Promise<TaskMeetingRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(taskMeeting)
+    .where(and(eq(taskMeeting.projectId, projectId), isNull(taskMeeting.endedAt)))
+  return row
+}
+
+function lastActivityAt(row: TaskMeetingRow): Date {
+  const times = row.decisions.map((decision) => Date.parse(decision.at)).filter((t) => !Number.isNaN(t))
+  return new Date(Math.max(row.startedAt.getTime(), ...times))
+}
+
+/**
+ * Starts the project's meeting, or returns the one already open (two screens join the same meeting). One open for
+ * longer than `MEETING_STALE_HOURS` is closed first, without a recap.
+ */
+export async function startMeeting(
+  proj: ProjectRow,
+  actor: Actor,
+  now: Date = new Date()
+): Promise<{ view: MeetingView; resumed: boolean }> {
+  const open = await findOpen(proj.id)
+  if (open) {
+    if (open.startedAt.getTime() > now.getTime() - MEETING_STALE_HOURS * 3_600_000) {
+      return { view: await viewOf(proj, open), resumed: true }
+    }
+    await db
+      .update(taskMeeting)
+      .set({ endedAt: lastActivityAt(open) })
+      .where(and(eq(taskMeeting.id, open.id), isNull(taskMeeting.endedAt)))
+  }
+  const settings = await getMeetingSettings(proj)
+  const since = await meetingSince(proj.id, now)
+  const agenda = await buildMeetingAgenda(proj.id, agendaContext(since, now, settings.timeZone))
+  try {
+    const [row] = await db
+      .insert(taskMeeting)
+      .values({
+        id: randomUUID(),
+        projectId: proj.id,
+        organizationId: proj.organizationId,
+        name: settings.name,
+        startedByUserId: actor.id,
+        startedAt: now,
+        since,
+        agenda,
+        decisions: [],
+      })
+      .returning()
+    return { view: await viewOf(proj, row), resumed: false }
+  } catch (error) {
+    // Someone else started it at the same moment: join theirs.
+    if (!isUniqueViolation(error)) throw error
+    const theirs = await findOpen(proj.id)
+    if (!theirs) throw error
+    return { view: await viewOf(proj, theirs), resumed: true }
+  }
+}
+
+// ---------- decisions ----------
+
+function currentFields(dto: TaskDto, patch: MeetingPatch): MeetingPatch {
+  const before: MeetingPatch = {}
+  if (patch.status !== undefined) before.status = dto.status
+  if (patch.priority !== undefined) before.priority = dto.priority
+  if (patch.dueDate !== undefined) before.dueDate = dto.dueDate
+  if (patch.assigneeIds !== undefined) before.assigneeIds = dto.assignees.map((a) => a.id)
+  return before
+}
+
+function requireOpen(row: TaskMeetingRow) {
+  if (row.endedAt) fail(409, ErrorCode.CONFLICT, 'This meeting has ended')
+}
+
+function firstFailure(results: BulkItemResult[]): never {
+  const failed = results.find((result) => !result.ok)
+  const error = failed && !failed.ok ? failed.error : null
+  fail(error?.statusCode ?? 409, error?.code ?? ErrorCode.CONFLICT, error?.message ?? 'The task could not be changed')
+}
+
+export type DecisionFailure = { taskId: string; key: string; statusCode: number; message: string }
+
+async function appendDecision(meetingId: string, decision: MeetingDecision) {
+  await db
+    .update(taskMeeting)
+    .set({ decisions: sql`${taskMeeting.decisions} || ${JSON.stringify([decision])}::jsonb` })
+    .where(eq(taskMeeting.id, meetingId))
+}
+
+/**
+ * Records one decision: writes the tasks first (a `change` or `sort`), then appends the decision with what each task
+ * held before. Items that could not be written are left out of the decision and returned as `failed`; when none could
+ * be written the call fails with the first item's error (409 when the task changed since it was read).
+ */
+export async function recordMeetingDecision(
+  proj: ProjectRow,
+  meetingId: string,
+  actor: Actor,
+  input: TaskMeetingDecisionInput,
+  now: Date = new Date()
+): Promise<{ decision: MeetingDecision; failed: DecisionFailure[]; view: MeetingView }> {
+  const row = await loadMeeting(proj.id, meetingId)
+  requireOpen(row)
+
+  const wanted =
+    input.action === 'sort'
+      ? (input.items ?? [])
+      : [{ taskId: input.taskId!, patch: (input.patch ?? {}) as MeetingPatch }]
+  const dtos = await listProjectTaskDtos(
+    proj.id,
+    wanted.map((item) => item.taskId)
+  )
+  const byId = new Map(dtos.map((dto) => [dto.id, dto]))
+  for (const item of wanted) {
+    if (!byId.has(item.taskId)) fail(404, ErrorCode.NOT_FOUND, 'Task not found in this project')
+  }
+
+  const items: MeetingDecisionItem[] = []
+  const failed: DecisionFailure[] = []
+  if (input.action === 'note' || input.action === 'create') {
+    const dto = byId.get(input.taskId!)!
+    if (input.action === 'create' && Date.parse(dto.createdAt) < row.startedAt.getTime()) {
+      fail(400, ErrorCode.VALIDATION_ERROR, 'Only tasks created during the meeting can be logged as new')
+    }
+    items.push({ taskId: dto.id, key: dto.key, title: dto.title, before: {}, after: {}, updatedAt: dto.updatedAt })
+  } else {
+    const planned = wanted
+      .map((item) => {
+        const dto = byId.get(item.taskId)!
+        const before = currentFields(dto, item.patch as MeetingPatch)
+        return { dto, before, after: changedFields(before, item.patch as MeetingPatch) }
+      })
+      .filter((entry) => Object.keys(entry.after).length > 0)
+    if (!planned.length) fail(400, ErrorCode.VALIDATION_ERROR, 'Nothing changes: the task already is like that')
+    const results = await runTaskBulk(actor, {
+      action: 'update',
+      items: planned.map((entry) => ({
+        projectId: proj.id,
+        taskId: entry.dto.id,
+        patch: entry.after,
+        expectUpdatedAt: entry.dto.updatedAt,
+      })),
+    })
+    if (!results.some((result) => result.ok)) firstFailure(results)
+    for (const [index, result] of results.entries()) {
+      const entry = planned[index]
+      if (result.ok) {
+        // Keep only the fields that were changed in `before`, so Undo writes back exactly those.
+        const before = Object.fromEntries(
+          Object.keys(entry.after).map((field) => [field, entry.before[field as keyof MeetingPatch]])
+        ) as MeetingPatch
+        items.push({
+          taskId: entry.dto.id,
+          key: entry.dto.key,
+          title: entry.dto.title,
+          before,
+          after: entry.after,
+          updatedAt: result.updatedAt,
+        })
+      } else {
+        failed.push({
+          taskId: entry.dto.id,
+          key: entry.dto.key,
+          statusCode: result.error.statusCode,
+          message: result.error.message,
+        })
+      }
+    }
+  }
+
+  const people = await listSortPeople(proj)
+  const names = new Map(people.map((person) => [person.userId, person.name]))
+  const base = {
+    id: randomUUID(),
+    step: input.step,
+    kind: input.action,
+    ...(input.note ? { note: input.note } : {}),
+    items,
+    byUserId: actor.id,
+    at: now.toISOString(),
+    undoneAt: null,
+  }
+  const decision: MeetingDecision = {
+    ...base,
+    text: decisionText(base, names),
+    who: input.action === 'change' && items[0] ? takerOf(items[0].after) : null,
+  }
+  await appendDecision(row.id, decision)
+  return { decision, failed, view: await viewOf(proj, await loadMeeting(proj.id, meetingId)) }
+}
+
+/**
+ * Undoes a decision: each item's `before` is written back while the task is still as the decision left it (a task
+ * changed since is not reverted and is returned in `failed`); a task created during the meeting is deleted (restorable
+ * for 24 hours like any delete); a note is just marked undone.
+ */
+export async function undoMeetingDecision(
+  proj: ProjectRow,
+  meetingId: string,
+  decisionId: string,
+  actor: Actor,
+  now: Date = new Date()
+): Promise<{ decision: MeetingDecision; failed: DecisionFailure[]; view: MeetingView }> {
+  const row = await loadMeeting(proj.id, meetingId)
+  requireOpen(row)
+  const decision = row.decisions.find((d) => d.id === decisionId)
+  if (!decision) fail(404, ErrorCode.NOT_FOUND, 'Decision not found')
+  if (decision.undoneAt) fail(409, ErrorCode.CONFLICT, 'This decision was already undone')
+
+  const pending = decision.items.filter((item) => !item.undone)
+  const reverted = new Set<string>()
+  const failed: DecisionFailure[] = []
+  if (decision.kind === 'note') {
+    for (const item of pending) reverted.add(item.taskId)
+  } else {
+    const results =
+      decision.kind === 'create'
+        ? await runTaskBulk(actor, {
+            action: 'delete',
+            items: pending.map((item) => ({ projectId: proj.id, taskId: item.taskId })),
+          })
+        : await runTaskBulk(actor, {
+            action: 'update',
+            items: pending.map((item) => ({
+              projectId: proj.id,
+              taskId: item.taskId,
+              patch: item.before,
+              ...(item.updatedAt ? { expectUpdatedAt: item.updatedAt } : {}),
+            })),
+          })
+    for (const [index, result] of results.entries()) {
+      const item = pending[index]
+      if (result.ok) reverted.add(item.taskId)
+      else {
+        failed.push({
+          taskId: item.taskId,
+          key: item.key,
+          statusCode: result.error.statusCode,
+          message:
+            result.error.statusCode === 409
+              ? `${item.key} changed since, so it was left as it is`
+              : result.error.message,
+        })
+      }
+    }
+    if (!reverted.size) firstFailure(results)
+  }
+
+  const updated = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(taskMeeting).where(eq(taskMeeting.id, row.id)).for('update')
+    const decisions = locked.decisions.map((d) => {
+      if (d.id !== decisionId) return d
+      const items = d.items.map((item) => (reverted.has(item.taskId) ? { ...item, undone: true } : item))
+      return { ...d, items, undoneAt: items.every((item) => item.undone) ? now.toISOString() : null }
+    })
+    await tx.update(taskMeeting).set({ decisions }).where(eq(taskMeeting.id, row.id))
+    return decisions.find((d) => d.id === decisionId)!
+  })
+  return { decision: updated, failed, view: await viewOf(proj, await loadMeeting(proj.id, meetingId)) }
+}
+
+// ---------- end ----------
+
+/**
+ * Ends the meeting (once: a second call returns it as it is) and, for the call that ended it, posts the recap to the
+ * project's Discord webhooks that take `meeting_recap`.
+ */
+export async function endMeeting(
+  proj: ProjectRow,
+  meetingId: string,
+  now: Date = new Date()
+): Promise<{ view: MeetingView; ended: boolean }> {
+  await loadMeeting(proj.id, meetingId)
+  const [ended] = await db
+    .update(taskMeeting)
+    .set({ endedAt: now })
+    .where(and(eq(taskMeeting.id, meetingId), eq(taskMeeting.projectId, proj.id), isNull(taskMeeting.endedAt)))
+    .returning()
+  const view = await viewOf(proj, ended ?? (await loadMeeting(proj.id, meetingId)))
+  if (ended) {
+    queueDiscordEvent(proj.id, {
+      type: 'meeting_recap',
+      meeting: { id: ended.id, projectId: proj.id, name: ended.name },
+      recap: view.meeting.recap,
+    })
+  }
+  return { view, ended: Boolean(ended) }
+}
