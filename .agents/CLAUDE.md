@@ -300,6 +300,9 @@ project is a filter (`lib/task-view-config.ts`).
 - New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
   (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
   sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.
+- AI summaries (12K, `server/services/tasks/summary.ts`, job `tasks:summaries`): long descriptions (`lib/task-summary.ts`)
+  get one or two sentences from the workspace key, stored with the description's SHA-256 and shown only while it
+  matches. Never log descriptions or summaries; never bump `updated_at` when writing one.
 - Description images (`task_image`, `server/services/tasks/images.ts`, `lib/task-images.ts`): pasted, dropped or picked
   on the task page, checked like feedback attachments (images only, 10 MB), linked as
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
