@@ -66,10 +66,10 @@ test.describe('on a wide window', () => {
     const pane = page.getByTestId('task-detail-panel')
     const checklist = pane.getByTestId('task-checklist')
     await expect(checklist).toBeVisible({ timeout: PAGE_LOAD })
-    // Above the description.
+    // After the description and the fields (12A decision 18: the description comes first, under the title).
     const checklistBox = await checklist.boundingBox()
     const descriptionBox = await pane.getByText('No description.').boundingBox()
-    expect(checklistBox!.y).toBeLessThan(descriptionBox!.y)
+    expect(checklistBox!.y).toBeGreaterThan(descriptionBox!.y)
 
     const add = checklist.getByTestId('task-checklist-add')
     for (const text of ['Order parts', 'Update BOM', 'Upload files']) {

@@ -4,10 +4,12 @@ import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import {
   applyViewQuery,
   BUILTIN_VIEW_KEYS,
+  BUILTIN_VIEW_NAMES,
+  builtinViewConfig,
   changedViewKeys,
-  defaultViewState,
   isBuiltinViewKey,
   viewStateFromConfig,
+  type BuiltinViewKey,
   type ViewState,
 } from '~/lib/task-view-config'
 
@@ -61,15 +63,15 @@ const taskViewsMixin = {
     activeViewName(this: Host): string {
       if (this.activeBuiltin) return this.activeBuiltin.name
       if (this.activeTaskView) return this.activeTaskView.name
-      return this.activeViewKey === 'all' ? 'All tasks' : 'My tasks'
+      if (isBuiltinViewKey(this.activeViewKey)) return BUILTIN_VIEW_NAMES[this.activeViewKey as BuiltinViewKey]
+      return 'My tasks'
     },
     viewBase(this: Host): ViewState {
       if (this.activeBuiltin) return viewStateFromConfig(this.activeBuiltin.config)
       if (this.activeTaskView) return viewStateFromConfig(this.activeTaskView.config)
       // Before the views arrive: the built-in defaults, so the first load is right for My tasks / All tasks.
-      const state = defaultViewState()
-      if (this.activeViewKey === 'all') return { ...state, group: 'project' }
-      return { ...state, assignee: 'mine', group: 'mine' }
+      if (isBuiltinViewKey(this.activeViewKey)) return viewStateFromConfig(builtinViewConfig(this.activeViewKey))
+      return viewStateFromConfig(builtinViewConfig('my'))
     },
     viewBaseKey(this: Host): string {
       return JSON.stringify(this.viewBase)

@@ -30,8 +30,9 @@
           data-testid="task-detail-close"
           @click="$emit('close')"
         >
-          <Icon name="lucide:arrow-left" class="h-4 w-4 sm:hidden" />
-          <Icon name="lucide:x" class="hidden h-4 w-4 sm:block" />
+          <!-- Wrapped: the icon's own display style wins over `hidden` on the icon itself (both showed on phones). -->
+          <span class="flex sm:hidden"><Icon name="lucide:arrow-left" class="h-4 w-4" /></span>
+          <span class="hidden sm:flex"><Icon name="lucide:x" class="h-4 w-4" /></span>
         </Button>
         <span class="shrink-0 font-mono text-xs text-muted-foreground" data-testid="task-detail-key">{{
           task?.key || taskKey
@@ -215,10 +216,35 @@
             <Button size="sm" data-testid="task-detail-customize-done" @click="customize = false">Done</Button>
           </div>
 
-          <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
-            <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
-            <span>{{ task.title }}</span>
-          </h2>
+          <div class="space-y-2">
+            <h2 class="flex items-start gap-2 text-lg font-semibold leading-snug" data-testid="task-detail-title">
+              <TaskStatusIcon :status="task.status" :size="18" class="mt-1 shrink-0" />
+              <span>{{ task.title }}</span>
+            </h2>
+
+            <!-- The description right under the title, clamped (Show more), so it is never below the fold. -->
+            <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
+              <h3 v-if="customize" class="flex items-center gap-2 text-sm font-semibold">
+                <TaskPanePartSwitch
+                  part="description"
+                  label="Description"
+                  :on="!off.includes('description')"
+                  @toggle="$emit('toggle-part', $event)"
+                />Description
+              </h3>
+              <TaskDescriptionClamp v-if="task.description" :reset-key="task.id" testid="task-detail-description-clamp">
+                <TaskMentionText
+                  :text="task.description"
+                  :members="members"
+                  class="text-sm"
+                  data-testid="task-detail-description"
+                />
+              </TaskDescriptionClamp>
+              <p v-else class="text-sm text-muted-foreground" data-testid="task-detail-no-description">
+                No description.
+              </p>
+            </section>
+          </div>
 
           <TaskDetailFields
             :task="task"
@@ -234,6 +260,37 @@
             @save="saveFields"
             @label-created="onLabelCreated"
             @toggle-part="$emit('toggle-part', $event)"
+          >
+            <!-- Stage 12A: what it needs and unlocks, as compact rows among the fields. -->
+            <template v-if="shows('dependencies')" #dependencies>
+              <TaskDependencies
+                layout="grid"
+                :dimmed="Boolean(dimmed('dependencies'))"
+                :task="task"
+                :api="taskApi"
+                :personal="isPersonal"
+                :disabled="loading"
+                @changed="onDependenciesChanged"
+                @open="openDependency"
+              >
+                <template v-if="customize" #switch>
+                  <TaskPanePartSwitch
+                    part="dependencies"
+                    label="Dependencies"
+                    :on="!off.includes('dependencies')"
+                    @toggle="$emit('toggle-part', $event)"
+                  />
+                </template>
+              </TaskDependencies>
+            </template>
+          </TaskDetailFields>
+
+          <!-- Stage 12A: what a Waiting task waits on. -->
+          <TaskWaitingBox
+            v-if="task.status === 'waiting'"
+            :task="task"
+            :disabled="loading || busyFields.status"
+            @save="saveFields"
           />
 
           <section v-if="customize" class="flex items-center gap-2 text-sm font-semibold" :class="dimmed('checklist')">
@@ -251,26 +308,6 @@
             :remote-summary="task.checklist"
             @changed="onChecklistChanged"
           />
-
-          <section v-if="shows('description')" class="space-y-1" :class="dimmed('description')">
-            <h3 class="flex items-center gap-2 text-sm font-semibold">
-              <TaskPanePartSwitch
-                v-if="customize"
-                part="description"
-                label="Description"
-                :on="!off.includes('description')"
-                @toggle="$emit('toggle-part', $event)"
-              />Description
-            </h3>
-            <TaskMentionText
-              v-if="task.description"
-              :text="task.description"
-              :members="members"
-              class="text-sm"
-              data-testid="task-detail-description"
-            />
-            <p v-else class="text-sm text-muted-foreground">No description.</p>
-          </section>
 
           <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
           <TaskAgentSection
@@ -355,6 +392,7 @@ import {
 } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PANE_COMPACT_PARTS } from '~/lib/task-pane'
+import { completionMessage } from '~/lib/task-dependencies'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
 let panelCount = 0
@@ -369,6 +407,8 @@ const PATCH_FIELDS = {
   removeAssigneeIds: 'assignees',
   addLabelIds: 'labels',
   removeLabelIds: 'labels',
+  waitingReason: 'status',
+  waitingUntil: 'status',
 }
 
 function fieldsOf(patch) {
@@ -668,7 +708,8 @@ export default {
           this.saves++
         }
         this.$emit('changed', response.data)
-        if (status === 'done') toast.success(`${task.key} is done`)
+        // Stage 12A: says what the completion made ready.
+        if (status === 'done') toast.success(completionMessage(response.data))
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
         // It may have been applied after all: show what the server has.
@@ -681,6 +722,18 @@ export default {
      * Saves a field change from the editable chips: queued with the task page's saves (one PATCH at a time, with a
      * deadline), the answer shown when it is still the same task. Assignees and labels go as deltas.
      */
+    /** New dependency fields of this task (Stage 12A); the list hears it like any change. */
+    onDependenciesChanged(fields) {
+      if (!this.task) return
+      this.task = { ...this.task, ...fields }
+      this.$emit('changed', this.task)
+    },
+    /** A linked task opens in the same panel. */
+    openDependency(ref) {
+      this.$router.push({
+        query: { ...this.$route.query, task: ref.key, taskProject: ref.projectId || PERSONAL_SPACE },
+      })
+    },
     async saveFields(patch) {
       if (!this.task || this.loading) return
       const task = this.task

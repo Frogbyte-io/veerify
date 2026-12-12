@@ -231,11 +231,16 @@ New routes documented; `status` enums gain `waiting` everywhere they are listed;
 
 ## UI (12A-2)
 
-- **Task panel / full view:** "Dependencies" section under the fields: two columns "Needs first" / "Unlocks" (one column
-  on phones), each linked task as a row (status icon, key, title, done struck through) that opens it, × to remove,
-  "+ Add what it needs" / "+ Add what it unlocks" opening a search picker (`TaskDependencyPicker`: tasks of the
-  workspace by key or title via `/api/tasks/list?q=`, personal only for personal tasks). Cycle errors are shown in the
-  picker. Empty texts as in the mock ("Nothing. It can start now." / "Nothing waits for this.").
+- **Task panel / sheet (after user feedback, decision 18):** title, then the description (rendered, clamped to six
+  lines with Show more, `TaskDescriptionClamp`), then the fields. Dependencies are two rows in the fields grid like
+  Labels: "Needs" and "Unlocks", each a wrap of small chips (status icon, key, title truncated at 180px, full title as
+  tooltip, × on hover / focus, always on touch screens; click opens the task) plus a "+" chip that opens the picker
+  (`TaskDependencyPicker`: an "It needs / It unlocks" switch on top, starting on the row's side; tasks of the
+  workspace by key or title, personal only for personal tasks). A side without links has no row; a task without any
+  shows one "Dependencies" row with "+ Dependency". Tasks in projects the viewer cannot open show as a "+N hidden"
+  chip in Needs. Cycle errors are shown as a toast.
+- **Full task page:** the description stays under the title in the main column; the same chip rows sit in the
+  sidebar under Labels (stacked layout).
 - **Status field:** shows " · Ready" / " · Blocked" after the status.
 - **Chips** on rows (`TaskRow`) and cards (`TaskCard`): `Ready · unlocks N` (primary soft), `Needs KEY +n` (dashed),
   Waiting `reason · back 18 Dec` (clock icon).
@@ -290,3 +295,30 @@ KEY2, KEY3 now ready` from the response's `unlocks` with readiness `ready`.
     the "who can open a project" rule is written down (batch form, plus Tasks on).
 11. **A move to or from personal tasks tells the dropped links' spaces to refresh**: `dropTaskDependencies` returns
     their spaces and the transfer publishes them after commit.
+12. **Row and card meta lines wrap instead of clipping** (layout fixes after the combined screenshots): badges never
+    shrink by default, so a Needs / Ready / Waiting chip inside a shrinking wrapper painted over priority and labels.
+    The chips now shrink and truncate, and the row's meta line wraps to a second (or third) line on narrow widths; the
+    project name moved after priority so it is the first to wrap. Rows are no longer always two lines.
+13. **Priority Low / Medium / High draw three signal bars** (1, 2 or 3 filled, the rest faint) instead of Lucide's
+    signal icons: `signal-low` alone is one short bar that read as a comma.
+14. (Superseded by 18.) **Dependencies stack** unless the section is at least 36rem wide (container query): the docked pane, the sheet and
+    phones show Needs first above Unlocks.
+15. **The Tasks header wraps**: the title (with the project menu) keeps an 8rem basis; below that the toolbar moves
+    under it and wraps among itself, so New task and search never leave the screen, whatever other stages add.
+16. **The task sheet focuses itself on open**, not its first button (no focus ring drawn on the back button on every
+    open); Tab still starts at the header buttons.
+17. **Board columns are drawn again from the model after each drop.** A drop across columns could leave a copy of the
+    card behind in the column it left (outside Vue's list); the next drag from that column then took the wrong card.
+    This is what broke the "moves still pending" board e2e. The board's edges fade while more columns lie that way.
+18. **The panel puts the description first and dependencies in the fields grid** (user feedback: the Dependencies
+    block, with a bordered row per task and two dashed Add boxes, pushed the description below the fold). Order in the
+    panel and the phone sheet: title, description (six lines, Show more), fields (with Needs / Unlocks rows), Waiting
+    box, then the rest (comments; checklist and agent from 12B / 12C go after the fields when those merge). The
+    Description heading shows only in Choose fields… The full page keeps its description under the title and moves
+    Needs / Unlocks into the sidebar. A task without links costs one line ("Dependencies + Dependency"); the picker's
+    side switch reaches the other side from any "+", so no empty row is needed for it.
+19. **Struck through means done, nothing else.** A user photo showed a not-done linked task looking struck through;
+    the rule (`line-through` only for `status === 'done'`) was right, and the line was the row's hover underline (the
+    old rows underlined the title on hover, which on a zoomed-out tablet with a pointer resting on it reads as a
+    strike). The chips have no hover underline (a muted background instead); the e2e checks that a not-done linked
+    task has no line-through and a done one has.

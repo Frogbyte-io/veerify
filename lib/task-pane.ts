@@ -24,6 +24,7 @@ export const PANE_KEY_STEP = 16
 
 /** The pane's fields and sections, in the order shown; each can be switched off (Choose fields…). */
 export const PANE_PARTS = [
+  { key: 'description', label: 'Description' },
   { key: 'status', label: 'Status' },
   { key: 'assignees', label: 'Assignees' },
   { key: 'priority', label: 'Priority' },
@@ -31,8 +32,8 @@ export const PANE_PARTS = [
   { key: 'labels', label: 'Labels' },
   { key: 'epic', label: 'Epic' },
   { key: 'github', label: 'GitHub' },
+  { key: 'dependencies', label: 'Dependencies' },
   { key: 'checklist', label: 'Checklist' },
-  { key: 'description', label: 'Description' },
   { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const

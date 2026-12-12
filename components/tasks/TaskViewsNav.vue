@@ -69,6 +69,9 @@ import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
 /** Project squares: the theme's chart colours, by the project's place in the list. */
+/** Built-in views' icons (Stage 12A adds Waiting). */
+const BUILTIN_ICONS = { my: 'lucide:circle-user', all: 'lucide:list-todo', waiting: 'lucide:clock' }
+
 const PROJECT_COLORS = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5']
 
 /**
@@ -99,12 +102,13 @@ export default {
         : [
             { key: 'my', name: 'My tasks' },
             { key: 'all', name: 'All tasks' },
+            { key: 'waiting', name: 'Waiting' },
           ]
       return [
         ...builtins.map((view) => ({
           key: view.key,
           name: view.name,
-          icon: view.key === 'my' ? 'lucide:circle-user' : 'lucide:list-todo',
+          icon: BUILTIN_ICONS[view.key] || 'lucide:list-todo',
           shared: false,
         })),
         ...this.views.map((view) => ({

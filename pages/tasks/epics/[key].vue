@@ -112,6 +112,12 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <TaskWaitingDialog
+      :open="waitingAsk.open"
+      :count="waitingAsk.count"
+      @update:open="onWaitingAskOpen"
+      @confirm="onWaitingAskConfirm"
+    />
   </PageContainer>
 </template>
 
@@ -119,6 +125,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import taskActionsMixin from '~/lib/task-actions-mixin'
+import taskWaitingAskMixin from '~/lib/task-waiting-ask-mixin'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import { TASK_STATUS_LABELS } from '~/lib/tasks'
 
@@ -135,7 +142,7 @@ const formOf = (epic) => ({
 /** One epic of the active project: edit it and see its tasks. */
 export default {
   name: 'TaskEpicPage',
-  mixins: [tasksPageMixin, taskActionsMixin],
+  mixins: [tasksPageMixin, taskActionsMixin, taskWaitingAskMixin],
   data() {
     return {
       bootstrapOnProjectQuery: true,
