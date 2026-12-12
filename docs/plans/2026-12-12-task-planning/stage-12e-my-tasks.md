@@ -167,8 +167,9 @@ open now in the active workspace (or their own personal task). Service: `server/
 `listTasksAcross` gains `ids` and `completedFrom` filters (additive).
 
 **MCP (decision):** personal-key tools `get_my_focus` (today's picks + suggestions, compact) and `plan_my_day`
-(`PUT /api/tasks/day` by keys) in `server/mcp/tools/tasks.ts`. The OAuth connection's `list_my_tasks` is unchanged
-(its grant filtering would need its own pass; follow-up if wanted).
+(`PUT /api/tasks/day` by keys) in `server/mcp/tools/tasks.ts`. The OAuth connection gets a read-only `get_my_focus`
+(#285): picks and suggestions limited to the grant's projects with Tasks on, personal ones only with Personal shared
+and only picks made in a workspace of a granted project; dependency keys outside the grant are never named.
 
 ---
 
@@ -218,3 +219,9 @@ open now in the active workspace (or their own personal task). Service: `server/
 - The project entry's title is the preset (Tasks, Assigned to me, the epic's name) with the project name as the crumb;
   My tasks shows "My tasks ›" and the view name.
 - The project switcher moves an open project entry to the newly active project (`router.replace`); My tasks stays.
+- Fix round (after the screenshot review): picks carry the workspace (`task_day_pick.organization_id`, part of the
+  key), so a personal task picked in one workspace is part of that workspace's day only and Set today in another
+  never replaces it. The stage's unmerged migration was regenerated instead of adding a second one.
+- Fix round: Suggested for you never offers Waiting, blocked or done tasks (`isSuggestable`, applied to every
+  source). The **back** kind ("Back from Waiting") is gone: a Waiting task comes back by itself on its date and already
+  shows in the Waiting group.

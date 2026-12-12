@@ -1,7 +1,8 @@
 /**
  * Plan my day (Stage 12E): the tasks a person picked for one calendar day. Picks are per day and never carried over;
  * a pick only shows while the person can still open the task in the active workspace (or it is their own personal
- * task). Old days are pruned on the person's next write.
+ * task). A day is planned per workspace (`task_day_pick.organization_id`): a personal task picked while working in
+ * one workspace is part of that workspace's day only. Old days are pruned on the person's next write.
  */
 import { createError } from 'h3'
 import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
@@ -39,16 +40,9 @@ async function workspaceSpaces(organizationId: string, userId: string) {
   return or(...spaces)!
 }
 
-/**
- * Picks of this workspace (its tasks and personal ones): a day is planned per workspace, so planning in one never
- * touches the picks made in another.
- */
-function picksOfWorkspace(userId: string, day: string, spaces: ReturnType<typeof or>) {
-  return and(
-    eq(taskDayPick.userId, userId),
-    eq(taskDayPick.day, day),
-    inArray(taskDayPick.taskId, db.select({ id: task.id }).from(task).where(spaces))
-  )!
+/** Picks of this workspace's day: planning in one workspace never touches the picks made in another. */
+function picksOfWorkspace(userId: string, organizationId: string, day: string) {
+  return and(eq(taskDayPick.userId, userId), eq(taskDayPick.organizationId, organizationId), eq(taskDayPick.day, day))!
 }
 
 /** Ids among `taskIds` that are live tasks the user can open in this workspace (or their own personal tasks). */
@@ -62,19 +56,31 @@ async function openableTaskIds(organizationId: string, userId: string, taskIds: 
   return new Set(rows.map((row) => row.id))
 }
 
-/** The picked task ids of a day, in pick order. */
-export async function dayPickIds(userId: string, day: string): Promise<string[]> {
+/** The picked task ids of a workspace's day, in pick order. */
+export async function dayPickIds(userId: string, organizationId: string, day: string): Promise<string[]> {
   const rows = await db
     .select({ taskId: taskDayPick.taskId })
     .from(taskDayPick)
-    .where(and(eq(taskDayPick.userId, userId), eq(taskDayPick.day, day)))
+    .where(picksOfWorkspace(userId, organizationId, day))
     .orderBy(taskDayPick.position, taskDayPick.createdAt)
   return rows.map((row) => row.taskId)
 }
 
+/** Every pick of a day across the person's workspaces, in pick order (the OAuth connection filters them by grant). */
+export async function dayPickRowsAcross(
+  userId: string,
+  day: string
+): Promise<{ taskId: string; organizationId: string }[]> {
+  return db
+    .select({ taskId: taskDayPick.taskId, organizationId: taskDayPick.organizationId })
+    .from(taskDayPick)
+    .where(and(eq(taskDayPick.userId, userId), eq(taskDayPick.day, day)))
+    .orderBy(taskDayPick.organizationId, taskDayPick.position, taskDayPick.createdAt)
+}
+
 /** The day's picks as task DTOs the user can open now (active workspace + personal), in pick order. */
 export async function listDayPicks(organizationId: string, userId: string, day: string): Promise<TaskDto[]> {
-  const ids = await dayPickIds(userId, day)
+  const ids = await dayPickIds(userId, organizationId, day)
   if (!ids.length) return []
   const scope = await resolveTaskListScope(organizationId, userId, undefined)
   const { tasks } = await listTasksAcross({
@@ -96,7 +102,6 @@ export async function setDayPicks(organizationId: string, userId: string, day: s
   if (ids.length > DAY_PICKS_MAX) refuse(400, `At most ${DAY_PICKS_MAX} tasks a day`)
   const openable = await openableTaskIds(organizationId, userId, ids)
   if (ids.some((id) => !openable.has(id))) refuse(404, 'Task not found')
-  const spaces = await workspaceSpaces(organizationId, userId)
   const now = new Date()
   await db.transaction(async (tx) => {
     // One person's day at a time (two tabs planning at once): the later write wins whole.
@@ -104,12 +109,12 @@ export async function setDayPicks(organizationId: string, userId: string, day: s
     await tx
       .delete(taskDayPick)
       .where(and(eq(taskDayPick.userId, userId), lt(taskDayPick.day, addDays(day, -KEEP_DAYS))))
-    // This workspace's picks of the day (and personal ones); other workspaces' plans stay.
-    await tx.delete(taskDayPick).where(picksOfWorkspace(userId, day, spaces))
+    // This workspace's picks of the day; other workspaces' plans stay.
+    await tx.delete(taskDayPick).where(picksOfWorkspace(userId, organizationId, day))
     if (ids.length) {
       await tx
         .insert(taskDayPick)
-        .values(ids.map((taskId, position) => ({ userId, taskId, day, position, createdAt: now })))
+        .values(ids.map((taskId, position) => ({ userId, organizationId, taskId, day, position, createdAt: now })))
     }
   })
 }
@@ -119,7 +124,6 @@ export async function addDayPick(organizationId: string, userId: string, day: st
   assertPlausibleDay(day)
   const openable = await openableTaskIds(organizationId, userId, [taskId])
   if (!openable.has(taskId)) refuse(404, 'Task not found')
-  const spaces = await workspaceSpaces(organizationId, userId)
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`task-day:${userId}`}))`)
     await tx
@@ -128,11 +132,11 @@ export async function addDayPick(organizationId: string, userId: string, day: st
     const [row] = await tx
       .select({ n: sql<number>`count(*)::int`, max: sql<number | null>`max(${taskDayPick.position})` })
       .from(taskDayPick)
-      .where(picksOfWorkspace(userId, day, spaces))
+      .where(picksOfWorkspace(userId, organizationId, day))
     if (Number(row?.n ?? 0) >= DAY_PICKS_MAX) refuse(400, `At most ${DAY_PICKS_MAX} tasks a day`)
     await tx
       .insert(taskDayPick)
-      .values({ userId, taskId, day, position: Number(row?.max ?? -1) + 1, createdAt: new Date() })
+      .values({ userId, organizationId, taskId, day, position: Number(row?.max ?? -1) + 1, createdAt: new Date() })
       .onConflictDoNothing()
   })
 }

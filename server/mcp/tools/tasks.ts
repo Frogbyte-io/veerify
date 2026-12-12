@@ -164,7 +164,7 @@ export const taskTools: VeerifyTool[] = [
     name: 'get_my_focus',
     title: 'Get my focus',
     description:
-      "The user's plan for today in the active workspace: the tasks they picked for today (Plan my day; todayDone counts the finished ones) and up to 6 suggestions, each with why (kind waited_on: someone else's open task needs it; back: back from Waiting soon; due: due soon and not started; grab: ready with nobody on it, action take = assign yourself). Use list_ready_tasks for everything that can start.",
+      "The user's plan for today in the active workspace: the tasks they picked for today (Plan my day; todayDone counts the finished ones) and up to 6 suggestions, each with why (kind waited_on: someone else's open task needs it; due: due soon and not started; grab: ready with nobody on it, action take = assign yourself). Use list_ready_tasks for everything that can start.",
     inputSchema: { today: day },
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async (ctx, input) => myFocus(ctx, input.today ?? utcToday()),

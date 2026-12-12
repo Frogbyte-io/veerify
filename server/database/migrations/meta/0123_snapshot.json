@@ -1,5 +1,5 @@
 {
-  "id": "ad0c9863-8de4-4f21-a044-276923ac9404",
+  "id": "cc47ad2e-b037-411a-aad5-0d0c721cb7e5",
   "prevId": "cbc494f8-5724-4fe0-8590-9c2dee316414",
   "version": "7",
   "dialect": "postgresql",
@@ -17606,6 +17606,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "task_id": {
           "name": "task_id",
           "type": "text",
@@ -17647,6 +17653,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "task_day_pick_org_idx": {
+          "name": "task_day_pick_org_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -17656,6 +17677,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_day_pick_organization_id_organization_id_fk": {
+          "name": "task_day_pick_organization_id_organization_id_fk",
+          "tableFrom": "task_day_pick",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
           ],
           "columnsTo": [
             "id"
@@ -17678,10 +17712,11 @@
         }
       },
       "compositePrimaryKeys": {
-        "task_day_pick_user_id_day_task_id_pk": {
-          "name": "task_day_pick_user_id_day_task_id_pk",
+        "task_day_pick_user_id_organization_id_day_task_id_pk": {
+          "name": "task_day_pick_user_id_organization_id_day_task_id_pk",
           "columns": [
             "user_id",
+            "organization_id",
             "day",
             "task_id"
           ]

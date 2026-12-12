@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   describeSuggestion,
-  isBackSoon,
   isDueNotStarted,
+  isSuggestable,
   pickSuggestions,
   type SuggestionCandidate,
 } from '~/lib/task-suggestions'
@@ -23,10 +23,15 @@ function t(extra: Record<string, unknown> = {}) {
 }
 
 describe('suggestion rules', () => {
-  it('back from Waiting within 7 days; due within 5 days and not started', () => {
-    expect(isBackSoon(t({ status: 'waiting', waiting: { reason: null, until: '2026-12-22' } }), TODAY)).toBe(true)
-    expect(isBackSoon(t({ status: 'waiting', waiting: { reason: null, until: '2026-12-23' } }), TODAY)).toBe(false)
-    expect(isBackSoon(t({ status: 'waiting', waiting: { reason: null, until: null } }), TODAY)).toBe(false)
+  it('only startable tasks are suggestable', () => {
+    expect(isSuggestable(t())).toBe(true)
+    expect(isSuggestable(t({ status: 'in_progress', readiness: null }))).toBe(true)
+    expect(isSuggestable(t({ status: 'waiting', waiting: { reason: null, until: '2026-12-16' } }))).toBe(false)
+    expect(isSuggestable(t({ readiness: 'blocked' }))).toBe(false)
+    expect(isSuggestable(t({ status: 'done', readiness: null }))).toBe(false)
+  })
+
+  it('due within 5 days and not started', () => {
     expect(isDueNotStarted(t({ dueDate: '2026-12-20' }), TODAY)).toBe(true)
     expect(isDueNotStarted(t({ dueDate: '2026-12-01', status: 'backlog', readiness: null }), TODAY)).toBe(true)
     expect(isDueNotStarted(t({ dueDate: '2026-12-21' }), TODAY)).toBe(false)
@@ -58,9 +63,6 @@ describe('suggestion rules', () => {
     expect(describeSuggestion({ kind: 'due', task: t({ dueDate: '2026-12-10' }) }, TODAY).reason).toBe(
       'Overdue since Dec 10 and not started'
     )
-    expect(
-      describeSuggestion({ kind: 'back', task: t({ waiting: { reason: 'Parts', until: '2026-12-18' } }) }, TODAY)
-    ).toMatchObject({ reason: 'Back from Waiting Dec 18: Parts', reasonKey: 'back:2026-12-18' })
     expect(describeSuggestion({ kind: 'grab', task, projectName: 'Acme', unlocks: 2 }, TODAY)).toMatchObject({
       reason: 'Nobody on it · ready · Acme · unlocks 2',
       action: 'take',
@@ -89,6 +91,18 @@ describe('pickSuggestions', () => {
     ])
     const many = Array.from({ length: 9 }, () => ({ kind: 'due' as const, task: t({ dueDate: TODAY }) }))
     expect(pickSuggestions(many, { today: TODAY, picked: new Set(), dismissed: new Map() })).toHaveLength(6)
+  })
+
+  it('leaves out Waiting, blocked and done tasks from every source', () => {
+    const waiting = t({ status: 'waiting', waiting: { reason: 'Parts', until: TODAY } })
+    const blocked = t({ readiness: 'blocked', dueDate: TODAY })
+    const done = t({ status: 'done', readiness: null })
+    const candidates: SuggestionCandidate[] = [
+      { kind: 'waited_on', task: waiting, people: ['Alex'], unlocks: [{ id: 'x', key: 'ACME-99' }] },
+      { kind: 'due', task: blocked },
+      { kind: 'grab', task: done, projectName: 'Acme', unlocks: 0 },
+    ]
+    expect(pickSuggestions(candidates, { today: TODAY, picked: new Set(), dismissed: new Map() })).toEqual([])
   })
 
   it('leaves out picks and Not now until the reason changes', () => {
