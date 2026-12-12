@@ -7,7 +7,7 @@
  *     description: >
  *       Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *       `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is.
- *       Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.
+ *       Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.
  *     operationId: updateProject
  *     security:
  *       - cookieAuth: []
@@ -37,7 +37,7 @@
  *                 additionalProperties: true
  *                 description: "Replaces the whole settings object; null clears it"
  *                 properties:
- *                   feedbackEnabled: { type: boolean, description: "Feedback tool (default true)" }
+ *                   feedbackEnabled: { type: boolean, description: "Feedback tool (unset: on, for older projects)" }
  *                   roadmapEnabled: { type: boolean, description: "Roadmap tool (default false)" }
  *                   changelogEnabled: { type: boolean, description: "Changelog tool (default false)" }
  *                   supportEnabled: { type: boolean, description: "Support tool (default false)" }

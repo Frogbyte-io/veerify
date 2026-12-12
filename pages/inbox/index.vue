@@ -729,9 +729,16 @@ export default {
       }
     },
 
+    // Feedback on for the open conversation's project (its own switch in All projects)
+    threadFeedbackEnabled() {
+      const modules = this.combined ? this.threadProject?.modules : this.scopeContext?.modules
+      return modules?.feedbackEnabled !== false
+    },
+
     detailsProps() {
       return {
         conversation: this.conversationDetail,
+        feedbackEnabled: this.threadFeedbackEnabled,
         currentUserId: this.currentUserId,
         members: this.inboxMembers,
         isUpdating: this.isUpdatingConversation,
@@ -757,6 +764,7 @@ export default {
 
     contactPanelProps() {
       return {
+        feedbackEnabled: this.threadFeedbackEnabled,
         contact: this.contactPanelContact,
         company: this.contactPanelCompany,
         isLoading: this.contactPanelLoading,

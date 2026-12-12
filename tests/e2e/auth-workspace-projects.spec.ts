@@ -96,6 +96,18 @@ test('onboarding creates the workspace together with its first project', async (
     await page.getByTestId('onboarding-project-name').fill(projectName)
     await page.getByRole('button', { name: 'Create workspace' }).click()
 
+    // Next the project's tools: nothing is picked up front, and the visibility question only follows a public tool.
+    const tools = page.getByTestId('onboarding-tools')
+    await expect(tools).toBeVisible({ timeout: 30_000 })
+    await expect(tools.getByTestId('project-tool-feedbackEnabled')).toHaveAttribute('aria-checked', 'false')
+    await expect(tools.getByTestId('project-visibility-choice')).toHaveCount(0)
+    await tools.getByTestId('project-tool-tasksEnabled').click()
+    await expect(tools.getByTestId('project-visibility-choice')).toHaveCount(0)
+    await tools.getByTestId('project-tool-feedbackEnabled').click()
+    await expect(tools.getByTestId('project-visibility-choice')).toBeVisible()
+    await tools.getByTestId('project-visibility-private').click()
+    await page.getByTestId('onboarding-create-project').click()
+
     await expect(page.getByRole('heading', { name: 'Invite your colleagues' })).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: 'Skip for now' }).click()
     await expect(page.getByRole('heading', { name: "You're all set!" })).toBeVisible()
@@ -103,6 +115,9 @@ test('onboarding creates the workspace together with its first project', async (
     const active = await getActiveProjectViaApi(page.request)
     expect(active.name).toBe(projectName)
     expect(active.role).toBe('admin')
+    const context = await (await page.request.get('/api/projects/active')).json()
+    expect(context.data.project.isPublic).toBe(false)
+    expect(context.data.modules).toMatchObject({ feedbackEnabled: true, tasksEnabled: true, roadmapEnabled: false })
 
     const projects = await listProjectsViaApi(page.request)
     expect(projects.map((project) => project.name)).toEqual([projectName])
@@ -133,7 +148,7 @@ test('project creation from the switcher mirrors the slug from the name, keeps a
   await trigger.click()
   await page.locator(selectors.projectSwitcherCreate).click()
 
-  const dialog = page.getByRole('dialog', { name: 'New project' })
+  const dialog = page.getByTestId('project-create-dialog')
   await expect(dialog).toBeVisible()
   await dialog.locator(selectors.projectCreateName).fill(projectName)
   // The slug follows the full name while typing and previews the public URL.
@@ -145,6 +160,10 @@ test('project creation from the switcher mirrors the slug from the name, keeps a
   await dialog.locator(selectors.projectCreateName).fill(`${projectName} `)
   await expect(slugInput).toHaveValue(expectedSlug)
   await dialog.locator(selectors.projectCreateName).fill(projectName)
+  await dialog.getByTestId('project-create-next').click()
+  // No tool is on until picked; creating without tools is allowed.
+  await expect(dialog.getByTestId('project-tool-feedbackEnabled')).toHaveAttribute('aria-checked', 'false')
+  await expect(dialog.locator(selectors.projectCreateSubmit)).toHaveText('Create without tools')
   await dialog.locator(selectors.projectCreateSubmit).click()
   await expect(dialog).toHaveCount(0)
 
@@ -159,6 +178,10 @@ test('project creation from the switcher mirrors the slug from the name, keeps a
     const payload = await detail.json()
     expect(payload.data.products).toHaveLength(1)
     expect(payload.data.products[0].slug).toBe(expectedSlug)
+    expect(Object.values(payload.data.modules).every((on) => on === false)).toBe(true)
+    // The dashboard of a project without tools points at the tool picker.
+    await expect(page.getByTestId('dashboard-no-tools')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('dashboard-pick-tools')).toBeVisible()
   } finally {
     await deleteProjectViaApi(page.request, expectedSlug).catch(() => undefined)
   }

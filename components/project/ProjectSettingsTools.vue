@@ -8,7 +8,7 @@
       :key="feature.key"
       :icon="feature.icon"
       :label="feature.label"
-      :description="feature.description"
+      :description="rowDescription(feature)"
       :muted="!localFeatures[feature.key]"
     >
       <div class="flex items-center gap-2">
@@ -35,6 +35,26 @@
       </div>
     </SettingsRow>
 
+    <!-- The first tool with public pages: decide who can see them -->
+    <Dialog :open="Boolean(pendingEnableFeature)" @update:open="(open) => !open && cancelEnable()">
+      <DialogContent class="sm:max-w-lg" data-testid="project-tools-visibility-dialog">
+        <DialogHeader>
+          <DialogTitle>Switch on {{ pendingEnableModule?.label }}</DialogTitle>
+          <DialogDescription>
+            {{ pendingEnableModule?.label }} has public pages. Decide who can see them; you can change this later in
+            General → Visibility.
+          </DialogDescription>
+        </DialogHeader>
+        <ProjectVisibilityChoice v-model="pendingIsPublic" :tools="[pendingEnableFeature]" />
+        <DialogFooter class="flex-row justify-end gap-2 sm:gap-2">
+          <Button variant="outline" @click="cancelEnable">Cancel</Button>
+          <Button data-testid="project-tools-visibility-confirm" @click="confirmEnable">
+            Switch on {{ pendingEnableModule?.label }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <!-- Disable Feature Confirmation Dialog -->
     <Dialog :open="showDisableDialog" @update:open="cancelDisable">
       <DialogContent class="sm:max-w-md">
@@ -56,7 +76,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { MODULES, resolveProjectModules } from '~/lib/modules'
+import { MODULES, hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsTools',
@@ -76,6 +96,8 @@ export default {
       savingFeature: null,
       showDisableDialog: false,
       pendingDisableFeature: null,
+      pendingEnableFeature: null,
+      pendingIsPublic: true,
       localFeatures: resolveProjectModules(this.project?.settings),
     }
   },
@@ -83,6 +105,9 @@ export default {
   computed: {
     pendingDisableModule() {
       return MODULES.find((module) => module.key === this.pendingDisableFeature) || null
+    },
+    pendingEnableModule() {
+      return MODULES.find((module) => module.key === this.pendingEnableFeature) || null
     },
     disableFeatureLabel() {
       return this.pendingDisableModule?.label || ''
@@ -99,13 +124,41 @@ export default {
   },
 
   methods: {
+    // The roadmap shows feedback items, which only Feedback lets you add and move between statuses.
+    rowDescription(feature) {
+      if (
+        feature.key === 'roadmapEnabled' &&
+        this.localFeatures.roadmapEnabled &&
+        !this.localFeatures.feedbackEnabled
+      ) {
+        return `${feature.description}. It shows feedback items: switch on Feedback to add them and set their status.`
+      }
+      return feature.description
+    },
+
     toggleFeature(feature, value) {
       if (!value) {
         this.pendingDisableFeature = feature
         this.showDisableDialog = true
         return
       }
+      const module = MODULES.find((m) => m.key === feature)
+      if (module?.publicSite && !hasPublicSiteTool(this.localFeatures)) {
+        this.pendingIsPublic = this.project.isPublic ?? true
+        this.pendingEnableFeature = feature
+        return
+      }
       this.saveFeature(feature, value)
+    },
+
+    confirmEnable() {
+      const feature = this.pendingEnableFeature
+      this.pendingEnableFeature = null
+      this.saveFeature(feature, true, { isPublic: this.pendingIsPublic })
+    },
+
+    cancelEnable() {
+      this.pendingEnableFeature = null
     },
 
     confirmDisable() {
@@ -120,7 +173,7 @@ export default {
       this.pendingDisableFeature = null
     },
 
-    async saveFeature(feature, value) {
+    async saveFeature(feature, value, extra = {}) {
       this.localFeatures[feature] = value
       this.savingFeature = feature
 
@@ -132,6 +185,7 @@ export default {
               ...this.project.settings,
               ...this.localFeatures,
             },
+            ...extra,
           },
         })
 

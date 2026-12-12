@@ -81,7 +81,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 - Installing the GitHub App and linking a GitHub account happen in a browser; connecting repositories does not.
 - `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every key, including the module flags
   (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`,
-  `newsletterEnabled`).
+  `newsletterEnabled`, `tasksEnabled`).
 
 ## 5. Recipes
 
@@ -96,6 +96,13 @@ full request shape.
 4. `call_api` `PUT /api/projects/{slug}` with `{ "name": "New name", "settings": { ...current settings, "roadmapEnabled": true } }`.
 
 `settings` is replaced, not merged. Send the full object or omitted keys revert to defaults.
+
+### "Create a project with Feedback and Tasks"
+
+1. `whoami` to confirm the workspace. Organization owners and admins only.
+2. `call_api` `POST /api/projects` with `{ "name": "Acme", "tools": ["feedbackEnabled", "tasksEnabled"] }`. Only the
+   tools you list are on: without `tools` the project has none. Add `"isPublic": false` to keep its public site
+   (feedback board, roadmap, changelog) to the team.
 
 ### "Add a product"
 

@@ -98,8 +98,8 @@
           </div>
         </div>
 
-        <!-- Stage 01 timeline -->
-        <div>
+        <!-- Stage 01 timeline: feedback linked to this contact (hidden while the project's Feedback is off) -->
+        <div v-if="feedbackEnabled">
           <div class="flex items-center gap-2 mb-2">
             <Icon name="lucide:link" class="w-3.5 h-3.5 text-muted-foreground" />
             <h3 class="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">Linked feedback</h3>
@@ -219,6 +219,7 @@ export default {
 
   props: {
     contact: { type: Object, default: null },
+    feedbackEnabled: { type: Boolean, default: true },
     company: { type: Object, default: null },
     isLoading: { type: Boolean, default: false },
     error: { type: String, default: null },

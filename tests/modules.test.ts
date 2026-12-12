@@ -4,8 +4,11 @@ import {
   DEFAULT_PROJECT_MODULES,
   MODULE_KEYS,
   MODULES,
+  PUBLIC_SITE_MODULE_KEYS,
+  hasPublicSiteTool,
   isModuleEnabled,
   isModuleKey,
+  projectModulesFromTools,
   resolveProjectModules,
 } from '../lib/modules'
 
@@ -54,5 +57,21 @@ describe('module registry', () => {
   it('checks a single tool', () => {
     expect(isModuleEnabled({ marketingEnabled: true }, 'marketingEnabled')).toBe(true)
     expect(isModuleEnabled({}, 'marketingEnabled')).toBe(false)
+  })
+
+  it('stores every switch for a new project: picked tools on, the rest off', () => {
+    expect(projectModulesFromTools([])).toEqual(Object.fromEntries(MODULE_KEYS.map((key) => [key, false])))
+    const picked = projectModulesFromTools(['tasksEnabled', 'feedbackEnabled'])
+    expect(Object.keys(picked).sort()).toEqual([...MODULE_KEYS].sort())
+    expect(MODULE_KEYS.filter((key) => picked[key]).sort()).toEqual(['feedbackEnabled', 'tasksEnabled'])
+    // Stored switches win over the legacy defaults
+    expect(resolveProjectModules(projectModulesFromTools([])).feedbackEnabled).toBe(false)
+  })
+
+  it('knows which tools put pages on the public site', () => {
+    expect([...PUBLIC_SITE_MODULE_KEYS].sort()).toEqual(['changelogEnabled', 'feedbackEnabled', 'roadmapEnabled'])
+    expect(hasPublicSiteTool(projectModulesFromTools(['tasksEnabled', 'supportEnabled']))).toBe(false)
+    expect(hasPublicSiteTool(projectModulesFromTools(['changelogEnabled']))).toBe(true)
+    expect(hasPublicSiteTool(null)).toBe(false)
   })
 })

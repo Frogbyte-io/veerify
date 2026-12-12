@@ -22,7 +22,11 @@ async function createActiveProject(
   input: { name: string; slug: string; description?: string | null }
 ) {
   const createResponse = await request.post('/api/projects', {
-    data: { ...input, description: input.description ?? null },
+    data: {
+      tools: ['feedbackEnabled'],
+      ...input,
+      description: input.description ?? null,
+    },
   })
   const createPayload = await createResponse.json()
   expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201)
@@ -162,6 +166,7 @@ test('new project statuses tab shows the default starting workflow without decli
   const projectSlug = `e2e-statuses-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Statuses Project',
       slug: projectSlug,
       description: null,
@@ -215,6 +220,7 @@ test('feedback settings categories tab reorders categories through drag and drop
   const projectSlug = `e2e-categories-ui-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Categories UI Project',
       slug: projectSlug,
       description: null,
@@ -282,6 +288,7 @@ test('custom domain dns setup hides duplicate cname targets for the same host', 
   const projectSlug = `e2e-domain-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Domain Project',
       slug: projectSlug,
       description: null,
@@ -350,6 +357,7 @@ test('custom domain status downgrades from stored verified state after a failed 
   const projectSlug = `e2e-domain-status-${Date.now()}`
   const createProjectResponse = await request.post('/api/projects', {
     data: {
+      tools: ['feedbackEnabled'],
       name: 'Domain Status Project',
       slug: projectSlug,
       description: null,
