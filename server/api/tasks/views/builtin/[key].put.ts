@@ -19,7 +19,7 @@
  *       - in: path
  *         name: key
  *         required: true
- *         schema: { type: string, enum: [my, all] }
+ *         schema: { type: string, enum: [my, all, waiting] }
  *     requestBody:
  *       required: true
  *       content:

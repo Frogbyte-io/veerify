@@ -33,7 +33,9 @@
  *             type: object
  *             required: [status]
  *             properties:
- *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *               status: { type: string, enum: [backlog, todo, in_progress, waiting, review, done] }
+ *               waitingReason: { type: string, maxLength: 200, nullable: true, description: "Why it waits (only with status waiting)" }
+ *               waitingUntil: { type: string, format: date, nullable: true, description: "Date it comes back to todo by itself (only with status waiting)" }
  *               beforeId: { type: string, nullable: true }
  *               afterId: { type: string, nullable: true }
  *     responses:

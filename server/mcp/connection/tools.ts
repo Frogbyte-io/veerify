@@ -114,6 +114,13 @@ function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data
 }
 
+/** Linked tasks (Stage 12A) the connection may show: in a project of the grant, or personal when it is shared. */
+function grantedRefs(ctx: ConnectionContext, refs: TaskDto['needs']) {
+  return refs
+    .filter((ref) => (ref.projectId ? ctx.grant.projectIds.includes(ref.projectId) : ctx.grant.includePersonal))
+    .map((ref) => ({ key: ref.key, title: ref.title, status: ref.status }))
+}
+
 function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<string, string>) {
   return {
     key: task.key,
@@ -125,6 +132,7 @@ function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<st
     project: task.projectId ? (projectNames.get(task.projectId) ?? null) : 'Personal',
     assignees: task.assignees.map((a) => a.name),
     labels: task.labels.map((l) => l.name),
+    readiness: task.readiness,
     url: taskUrl(ctx, task),
   }
 }
@@ -294,12 +302,12 @@ const listMyTasks = defineTool({
   name: 'list_my_tasks',
   title: 'List my tasks',
   description:
-    "Tasks assigned to you plus your personal tasks (when shared), newest change first. due: overdue, today, next7 (due soon), later, none. status: any of backlog, todo, in_progress, review, done (default: everything but done). assignee 'anyone' lists every task of the allowed projects. search matches title and description.",
+    "Tasks assigned to you plus your personal tasks (when shared), newest change first. due: overdue, today, next7 (due soon), later, none. status: any of backlog, todo, in_progress, waiting, review, done (default: everything but done). assignee 'anyone' lists every task of the allowed projects. search matches title and description.",
   scopes: ['tasks:read'],
   inputSchema: {
     project: projectRef.optional().describe("A project id or slug, or 'personal'"),
     due: z.enum(DUE_FILTERS).optional(),
-    status: z.array(z.enum(TASK_STATUSES)).max(5).optional(),
+    status: z.array(z.enum(TASK_STATUSES)).max(TASK_STATUSES.length).optional(),
     assignee: z.enum(['me', 'anyone']).default('me'),
     search: z.string().min(1).max(200).optional(),
     limit: z.number().int().min(1).max(50).default(25),
@@ -344,7 +352,8 @@ const listMyTasks = defineTool({
 const getTaskTool = defineTool({
   name: 'get_task',
   title: 'Get task',
-  description: 'One task by key: description, status, dates, assignees, the latest 20 comments and your reminders.',
+  description:
+    'One task by key: description, status, dates, assignees, dependencies (needs: tasks it needs done first; unlocks: tasks that need it; ready: it can start now), why and until when it is Waiting, the latest 20 comments and your reminders.',
   scopes: ['tasks:read'],
   inputSchema: { key: taskKey, project: taskProject },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -365,6 +374,11 @@ const getTaskTool = defineTool({
       assignees: task.assignees.map((a) => a.name),
       labels: task.labels.map((l) => l.name),
       completedAt: task.completedAt,
+      needs: grantedRefs(ctx, task.needs),
+      unlocks: grantedRefs(ctx, task.unlocks),
+      ready: task.readiness === 'ready',
+      readiness: task.readiness,
+      waiting: task.waiting ? { reason: task.waiting.reason, until: task.waiting.until } : null,
       url: taskUrl(ctx, task),
       comments: comments.slice(-20).map((c) => ({
         author: c.author?.name ?? c.githubAuthor?.login ?? 'Someone',

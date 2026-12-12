@@ -302,6 +302,17 @@ project is a filter (`lib/task-view-config.ts`).
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
   now.
 
+### Task dependencies and Waiting (Stage 12A)
+
+Plan: `docs/plans/2026-12-12-task-planning/stage-12a-dependencies.md`. "Needs" / "Unlocks" in `task_dependency`;
+Ready / Blocked is computed (`lib/task-dependencies.ts`), never stored.
+
+- Write links only through `applyTaskDependencyChanges` (`server/services/tasks/dependencies.ts`): it takes the space
+  locks, then one advisory lock per workspace (`task-deps:<orgId>`), so its cycle check sees every link. Read them for
+  many tasks with `dependencyInfoOfTasks(rows, viewerUserId)` (links to projects the viewer cannot open are hidden).
+- `waiting_reason` / `waiting_until` / `waiting_since` mean something only while `status = 'waiting'`: a writer that
+  moves a task out of Waiting clears them (`waitingUpdate` in `tasks.ts`); readers never show them otherwise.
+
 ### Notification channels and emails
 
 Each notification-type row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row

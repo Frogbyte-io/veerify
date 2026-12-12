@@ -35,7 +35,7 @@ describe('groupBoardColumns', () => {
       { id: 'a', status: 'todo' as const, position: 1024 },
       { id: 'c', status: 'done' as const, position: 1 },
     ])
-    expect(Object.keys(columns)).toEqual(['backlog', 'todo', 'in_progress', 'review', 'done'])
+    expect(Object.keys(columns)).toEqual(['backlog', 'todo', 'in_progress', 'waiting', 'review', 'done'])
     expect(columns.todo.map((task) => task.id)).toEqual(['a', 'b'])
     expect(columns.backlog).toEqual([])
   })

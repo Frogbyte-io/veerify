@@ -196,7 +196,7 @@ describe('routes under a task', () => {
     state.body = { body: 'hi' }
     const handler = await route('projects/[projectId]/[taskRef]/comments/index.post')
     await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
-    expect(mocks.getTask).toHaveBeenCalledWith('p1', 'VEER-1')
+    expect(mocks.getTask).toHaveBeenCalledWith('p1', 'VEER-1', 'u1')
     expect(mocks.createTaskComment).not.toHaveBeenCalled()
   })
 

@@ -37,7 +37,7 @@ describe('epics (real Postgres)', () => {
     const listed = (await listEpics(f.proj.id, {})).find((e) => e.id === epic.id)!
     expect(listed.targetDate).toBe('2026-12-31')
     expect(listed.total).toBe(2)
-    expect(listed.counts).toEqual({ backlog: 0, todo: 1, in_progress: 0, review: 0, done: 1 })
+    expect(listed.counts).toEqual({ backlog: 0, todo: 1, in_progress: 0, waiting: 0, review: 0, done: 1 })
   })
 
   it('updateEpic changes status and listEpics filters by it', async () => {

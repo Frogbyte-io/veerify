@@ -22,7 +22,7 @@
  *         schema: { type: string, description: "Comma-separated project ids within the current scope" }
  *       - in: query
  *         name: status
- *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
+ *         schema: { type: string, description: "backlog, todo, in_progress, waiting, review or done; comma separated" }
  *       - in: query
  *         name: assignee
  *         schema: { type: string, description: "A user id, me or none" }
