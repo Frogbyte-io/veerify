@@ -4,7 +4,7 @@ import { user } from '~/server/database/schema/auth'
 import { task, taskAssignee, taskDependency } from '~/server/database/schema/tasks'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import type { EffectiveArea } from '~/lib/task-areas'
-import { readinessOf, type TaskReadiness } from '~/lib/task-dependencies'
+import type { TaskReadiness } from '~/lib/task-dependencies'
 import { formatTaskKey, type TaskStatus } from '~/lib/tasks'
 import { areasOfTasks, listAreas, type TaskAreaDto } from './areas'
 import { listEpics, type EpicDto } from './epics'
@@ -139,7 +139,9 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
           .select({ taskId: taskAssignee.taskId, id: user.id, name: userDisplayName, image: user.image })
           .from(taskAssignee)
           .innerJoin(user, eq(user.id, taskAssignee.userId))
-          .where(inArray(taskAssignee.taskId, ids))
+          // Only while the task is still in this project: one that moved meanwhile shows no assignees of its new one.
+          .innerJoin(task, eq(task.id, taskAssignee.taskId))
+          .where(and(inArray(taskAssignee.taskId, ids), eq(task.projectId, projectId)))
           .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
       : Promise.resolve([]),
   ])
@@ -154,8 +156,8 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
   const outside = new Map<string, MapNode>()
   const addEdge = (from: string, to: string) => edges.set(`${from}>${to}`, { from, to })
   for (const item of shown) {
-    const info = links.get(item.id)
-    if (!info) continue
+    // One entry per row passed in.
+    const info = links.get(item.id)!
     // `needs` / `unlocks` hold only tasks the viewer can open (12A), so external nodes never leak other projects.
     for (const ref of info.needs) {
       addEdge(ref.id, item.id)
@@ -192,7 +194,7 @@ export async function epicMap(projectId: string, epic: EpicDto, viewerUserId: st
       key: formatTaskKey(settings.key, item.number),
       title: item.title,
       status: item.status as TaskStatus,
-      readiness: links.get(item.id)?.readiness ?? readinessOf(item.status, 0),
+      readiness: links.get(item.id)!.readiness,
       projectId: item.projectId,
       epicId: item.epicId,
       area: areaOfShown.get(item.id) ?? null,
