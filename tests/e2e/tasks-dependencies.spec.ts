@@ -71,10 +71,13 @@ async function openPanel(page: Page, task: { key: string }) {
   return panel
 }
 
+/** Links `other` as a need: through the Needs row's "+" or, without one, the task's single "+ Dependency". */
 async function addNeed(page: Page, panel: ReturnType<Page['getByTestId']>, other: { key: string }) {
-  await panel.getByTestId('task-needs-add').click()
-  await page.getByTestId('task-needs-add-search').fill(other.key)
-  await page.getByTestId(`task-needs-add-option-${other.key}`).click()
+  const add = panel.getByTestId(/^task-(needs|unlocks|dependencies)-add$/).first()
+  await add.click()
+  await page.getByTestId('task-dependency-side-needs').click()
+  await page.getByTestId('task-dependency-search').fill(other.key)
+  await page.getByTestId(`task-dependency-option-${other.key}`).click()
 }
 
 test('links tasks from the panel, shows Ready / Blocked, says what a completion made ready, refuses cycles', async ({
@@ -85,7 +88,10 @@ test('links tasks from the panel, shows Ready / Blocked, says what a completion 
   const second = await createTask(page.request, { title: `Layout ${RUN}`, status: 'todo' })
 
   const panel = await openPanel(page, second)
-  await expect(panel.getByTestId('task-needs')).toContainText('Nothing. It can start now.')
+  // No links: one "Dependencies" row with "+ Dependency", no Needs / Unlocks rows.
+  await expect(panel.getByTestId('task-dependencies-add')).toBeVisible()
+  await expect(panel.getByTestId('task-needs')).toHaveCount(0)
+  await expect(panel.getByTestId('task-unlocks')).toHaveCount(0)
   await addNeed(page, panel, first)
   await expect(panel.getByTestId(`task-needs-${first.key}`)).toBeVisible()
   await expect(panel.getByTestId('task-readiness-blocked')).toBeVisible()
@@ -100,6 +106,8 @@ test('links tasks from the panel, shows Ready / Blocked, says what a completion 
   // A cycle is refused with the reason.
   const firstPanel = await openPanel(page, first)
   await expect(firstPanel.getByTestId(`task-unlocks-${second.key}`)).toBeVisible()
+  // A task that is not done is never struck through.
+  await expect(firstPanel.getByTestId(`task-unlocks-${second.key}`).locator('.line-through')).toHaveCount(0)
   await addNeed(page, firstPanel, second)
   await expect(page.getByText(`${second.key} already needs ${first.key}`).first()).toBeVisible()
 
@@ -110,9 +118,35 @@ test('links tasks from the panel, shows Ready / Blocked, says what a completion 
 
   // Removing the link from the other side.
   const again = await openPanel(page, second)
+  // Done tasks are struck through; × shows on hover.
+  const chip = again.getByTestId(`task-needs-${first.key}`)
+  await expect(chip.locator('.line-through')).toHaveText(`Schematic ${RUN}`)
+  await chip.hover()
   await again.getByTestId(`task-needs-remove-${first.key}`).click()
-  await expect(again.getByTestId('task-needs')).toContainText('Nothing. It can start now.')
+  await expect(again.getByTestId('task-needs')).toHaveCount(0)
+  await expect(again.getByTestId('task-dependencies-add')).toBeVisible()
   await expect.poll(async () => (await stored(page.request, second.id)).needs).toEqual([])
+})
+
+test('the panel shows the description first, clamped with Show more, above the fields', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, {
+    title: `Long notes ${RUN}`,
+    status: 'todo',
+    description: Array.from({ length: 30 }, (_, i) => `Step ${i + 1} of the bring-up.`).join('\n\n'),
+  })
+  const panel = await openPanel(page, task)
+  const description = panel.getByTestId('task-detail-description')
+  await expect(description).toContainText('Step 1 of the bring-up.')
+  const descriptionBox = (await description.boundingBox())!
+  const fieldsBox = (await panel.getByTestId('task-detail-fields').boundingBox())!
+  expect(descriptionBox.y).toBeLessThan(fieldsBox.y)
+  // Clamped to a few lines: the fields start close below the title, and Show more opens the rest.
+  const clamp = panel.getByTestId('task-detail-description-clamp')
+  expect((await clamp.boundingBox())!.height).toBeLessThan(220)
+  await clamp.getByTestId('task-detail-description-clamp-more').click()
+  await expect(clamp.getByTestId('task-detail-description-clamp-more')).toHaveText('Show less')
+  expect((await clamp.boundingBox())!.height).toBeGreaterThan(400)
 })
 
 test('Waiting asks why and until when, shows in the Waiting view and comes back with It arrived', async ({ page }) => {
@@ -150,7 +184,7 @@ test.describe('on a phone', () => {
     const first = await createTask(page.request, { title: `Order boards ${RUN}`, status: 'todo' })
     const second = await createTask(page.request, { title: `Test boards ${RUN}`, status: 'todo' })
     const panel = await openPanel(page, second)
-    await panel.getByTestId('task-dependencies').scrollIntoViewIfNeeded()
+    await panel.getByTestId('task-dependencies-add').scrollIntoViewIfNeeded()
     await addNeed(page, panel, first)
     await expect(panel.getByTestId(`task-needs-${first.key}`)).toBeVisible()
     await expect.poll(async () => (await stored(page.request, second.id)).readiness).toBe('blocked')
