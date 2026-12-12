@@ -6,7 +6,8 @@
  *     summary: New tasks to sort in rounds
  *     description: >
  *       The project's new tasks for Sort in rounds (Stage 12D): open, created in the last 14 days, and with no
- *       priority or nobody assigned. `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many
+ *       priority or nobody assigned, and untouched since (nobody changed its status, priority or assignees, so a
+ *       sorted task does not come back). `tasks` holds the newest 100 (the bulk limit) as task objects, `total` how many
  *       there are in all, and `people` who can be assigned (`userId`, `name`, `image`). With `count=1` only `total`
  *       is returned. Apply the sort with `POST /api/tasks/bulk`. Any project member, with the Tasks tool on. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).

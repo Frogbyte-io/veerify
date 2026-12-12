@@ -126,4 +126,7 @@ were applied and how many failed (failed ones stay listed with their error and c
    shows when there is something to sort, which is quiet enough. 12H can add the switch with Meeting.
 8. **Suggest works per round** (so Start can follow the priorities just chosen) and sends the earlier rounds'
    decisions along. Each call is one model request for all cards of the round.
-9. **Escape closes without asking**, as the mock does; nothing was saved, and the board shows the same banner again.
+9. **A sorted task is not new any more.** "No priority or nobody assigned" alone would bring an Up for grabs task
+   back for 14 days, so a task also counts as new only while nobody has changed its status, priority or assignees
+   (`task_activity`): no new column, and tasks triaged by hand drop out too.
+10. **Escape closes without asking**, as the mock does; nothing was saved, and the board shows the same banner again.

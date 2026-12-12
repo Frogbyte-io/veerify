@@ -26,6 +26,7 @@ import { conversation } from '~/server/database/schema/support'
 import {
   epic,
   task,
+  taskActivity,
   taskAssignee,
   taskFeedbackLink,
   taskLabel,
@@ -1174,8 +1175,9 @@ export async function countOpenTasksBySpace(params: {
 }
 
 /**
- * Stage 12D: a project's new tasks to sort (open, created since `since`, no priority or nobody assigned), newest
- * first, at most `limit`, and how many there are in all. `limit: 0` only counts.
+ * Stage 12D: a project's new tasks to sort (open, created since `since`, no priority or nobody assigned, and never
+ * triaged: nobody changed its status, priority or assignees since it was created, so a sorted task does not come
+ * back), newest first, at most `limit`, and how many there are in all. `limit: 0` only counts.
  */
 export async function listSortCandidateTasks(
   projectId: string,
@@ -1187,7 +1189,18 @@ export async function listSortCandidateTasks(
     isNull(task.deletedAt),
     ne(task.status, 'done'),
     gte(task.createdAt, since),
-    or(eq(task.priority, 'none'), notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id))))
+    or(eq(task.priority, 'none'), notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))),
+    notExists(
+      db
+        .select()
+        .from(taskActivity)
+        .where(
+          and(
+            eq(taskActivity.taskId, task.id),
+            inArray(taskActivity.kind, ['status_changed', 'priority_changed', 'assignees_changed'])
+          )
+        )
+    )
   )
   const [countRow] = await db
     .select({ n: sql<number>`count(*)::int` })

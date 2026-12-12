@@ -284,7 +284,7 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
 ### "Sort this week's new tasks"
 
 `sort_tasks` does what Sort in rounds does on the Tasks board. New tasks are a project's open tasks created in the
-last 14 days that have no priority or nobody assigned (the newest 100).
+last 14 days that have no priority or nobody assigned and that nobody has triaged yet (the newest 100).
 
 1. `sort_tasks` with no arguments (the active project, or `project`: id or slug) lists them and the `people` who can
    be assigned. Nothing changes.

@@ -79,7 +79,20 @@ describe('Sort in rounds (real Postgres)', () => {
     expect(byId.get(plain.id)).toMatchObject({ priority: 'urgent', status: 'todo' })
     expect(byId.get(prioritized.id)).toMatchObject({ status: 'done' })
     expect(byId.get(owned.id)).toMatchObject({ priority: 'low' })
+    // Sorted tasks do not come back, even the one left without an owner (its priority changed).
     const now = await loadSortCandidates(proj)
     expect(now.total).toBe(0)
+
+    // A new task someone already triaged by hand (status changed) is not new either.
+    const triaged = await createTask(f.proj, f.ownerId, { title: 'Moved by hand' })
+    expect((await loadSortCandidates(proj)).total).toBe(1)
+    await runTaskBulk(
+      { id: f.ownerId, name: 'Owner' },
+      {
+        action: 'update',
+        items: [{ projectId: f.proj.id, taskId: triaged.id, patch: { status: 'todo' } }],
+      }
+    )
+    expect((await loadSortCandidates(proj)).total).toBe(0)
   })
 })
