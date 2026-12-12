@@ -146,6 +146,12 @@
       </template>
     </SettingsSection>
 
+    <WorkspaceTaskPlanning
+      v-if="!isLoading && organization"
+      :organization="organization"
+      @updated="$emit('updated', $event)"
+    />
+
     <!-- Danger Zone -->
     <SettingsSection
       v-if="organization"

@@ -23,6 +23,7 @@
             :can-manage="Boolean(settingsLink)"
             :reload-token="meetingReload"
             @start="openMeeting"
+            @enabled="meetingEnabled = $event"
           />
         </div>
       </aside>
@@ -81,7 +82,7 @@
           <div class="ml-auto flex shrink-0 items-center gap-1">
             <!-- Meeting mode (Stage 12H): the project's weekly meeting (phones: the card in the views sheet). -->
             <Button
-              v-if="singleProjectId"
+              v-if="singleProjectId && meetingEnabled"
               variant="outline"
               size="sm"
               class="mr-1 h-8 px-2.5 max-sm:hidden"
@@ -596,6 +597,7 @@
           :can-manage="Boolean(settingsLink)"
           :reload-token="meetingReload"
           @start="pickFromSheet(() => openMeeting())"
+          @enabled="meetingEnabled = $event"
         />
       </SheetContent>
     </Sheet>
@@ -800,6 +802,8 @@ export default {
       // Meeting mode (Stage 12H): the open meeting view, and a token that re-reads the meeting card.
       meetingOpen: false,
       meetingReload: 0,
+      /** The workspace shows the meeting (Workspace settings → Tasks planning); the meeting card tells. */
+      meetingEnabled: true,
       // Bumped per load: an answer for other filters or another workspace is dropped.
       peopleRequest: 0,
       labelsRequest: 0,
@@ -1550,7 +1554,10 @@ export default {
       }
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/sort`, { query: { count: '1' } })
-        if (request === this.sortCountRequest && !this.left) this.sortCount = response?.data?.total || 0
+        // Hidden by the workspace (Workspace settings → Tasks planning): no button, no banner.
+        if (request === this.sortCountRequest && !this.left) {
+          this.sortCount = response?.data?.enabled === false ? 0 : response?.data?.total || 0
+        }
       } catch {
         if (request === this.sortCountRequest) this.sortCount = 0
       }

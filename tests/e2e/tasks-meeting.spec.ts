@@ -190,3 +190,34 @@ test.describe('phone', () => {
     await expect(meeting.getByTestId('task-meeting-step-title')).toHaveText('Missing tasks')
   })
 })
+
+test('desktop: the workspace can hide Sort and the meeting', async ({ page }) => {
+  const projectId = await loginWithProject(page, 'switch')
+  const task = await createTask(page.request, projectId, { title: 'Sort me later' })
+  await page.goto(`/tasks?view=all&project=${projectId}&layout=board`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-sort-banner')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-meeting')).toBeVisible()
+
+  // Workspace settings → General → Tasks planning: both off.
+  await page.goto('/workspace?tab=general', { waitUntil: 'domcontentloaded' })
+  const section = page.getByTestId('workspace-task-planning')
+  await expect(section).toBeVisible({ timeout: PAGE_LOAD })
+  await section.getByTestId('workspace-task-planning-sort').click()
+  await expect(page.getByText('Saved').first()).toBeVisible()
+  await section.getByTestId('workspace-task-planning-meeting').click()
+  await expect(section.getByTestId('workspace-task-planning-meeting')).toHaveAttribute('data-state', 'unchecked')
+
+  await page.goto(`/tasks?view=all&project=${projectId}&layout=board`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${task.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-sidebar').getByTestId('task-meeting-card')).toHaveCount(0)
+  await expect(page.getByTestId('tasks-meeting')).toHaveCount(0)
+  await expect(page.getByTestId('tasks-sort-banner')).toHaveCount(0)
+  await expect(page.getByTestId('tasks-sort')).toHaveCount(0)
+
+  // Back on for the other tests of this workspace.
+  const org = (await (await page.request.get('/api/projects/active')).json()).data.organization.slug as string
+  const on = await page.request.put(`/api/orgs/${org}`, {
+    data: { settings: { tasksSortEnabled: true, tasksMeetingEnabled: true } },
+  })
+  expect(on.ok(), await on.text()).toBeTruthy()
+})

@@ -1,5 +1,5 @@
 <template>
-  <section class="space-y-1" data-testid="task-meeting-card">
+  <section v-if="!summary || summary.enabled !== false" class="space-y-1" data-testid="task-meeting-card">
     <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Meeting</h2>
     <div v-if="loading && !summary" class="space-y-2 rounded-lg border bg-card p-2.5">
       <Skeleton class="h-4 w-32" />
@@ -54,6 +54,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 /**
  * The project's weekly meeting in the Tasks views column (Stage 12H): its name, next time, how many items the agenda
  * has now, and Start (Join while one is under way). `reloadToken` re-reads it (after a meeting, on task changes).
+ * Hidden when the workspace switched the meeting off; `enabled` tells the page (its Meeting button) after each read.
  */
 export default {
   name: 'TaskMeetingCard',
@@ -62,7 +63,7 @@ export default {
     canManage: { type: Boolean, default: false },
     reloadToken: { type: Number, default: 0 },
   },
-  emits: ['start'],
+  emits: ['start', 'enabled'],
   data() {
     return { summary: null, loading: true, error: null, request: 0 }
   },
@@ -102,7 +103,10 @@ export default {
       this.error = null
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/meeting`)
-        if (request === this.request) this.summary = response.data
+        if (request === this.request) {
+          this.summary = response.data
+          this.$emit('enabled', response.data?.enabled !== false)
+        }
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Could not load the meeting')
       } finally {

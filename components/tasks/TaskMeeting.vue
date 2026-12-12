@@ -951,8 +951,15 @@ export default {
     saveNewCard() {
       if (this.newPatchReady) this.change(this.newPatch)
     },
-    async onSortFinish({ items }) {
+    async onSortFinish({ items, reviewed }) {
       this.sortOpen = false
+      // Placed but unchanged: marked as sorted, so they do not come back in the next sort.
+      if (reviewed?.length) {
+        $fetch(`/api/tasks/projects/${encodeURIComponent(this.projectId)}/sort/reviewed`, {
+          method: 'POST',
+          body: { taskIds: reviewed },
+        }).catch((err) => toast.error(apiErrorMessage(err, 'Could not mark the unchanged tasks as sorted')))
+      }
       if (!items?.length) return
       const sent = items.map((item) => {
         const shown = this.taskById.get(item.taskId)
