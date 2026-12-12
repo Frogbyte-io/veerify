@@ -1266,3 +1266,17 @@ export async function listTaskProjectRefs(projectIds: string[]): Promise<TaskPro
   )
   return projectIds.map((id) => byId.get(id)).filter((row): row is TaskProjectRef => Boolean(row))
 }
+
+/** Live tasks of a project by id, as DTOs in the order of `ids` (missing or deleted ones left out). Stage 12H. */
+export async function listProjectTaskDtos(projectId: string, ids: string[]): Promise<TaskDto[]> {
+  if (!ids.length) return []
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(and(eq(task.projectId, projectId), inArray(task.id, ids), isNull(task.deletedAt)))
+  const key = rows[0]?.key ?? ''
+  const order = new Map(ids.map((id, index) => [id, index]))
+  const sorted = rows.map((row) => row.task).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+  return toDtos(sorted, () => key)
+}

@@ -20,7 +20,15 @@ import {
   type SortSuggestion,
   type SortTask,
 } from '~/lib/task-sort-rounds'
-import { TASK_PRIORITIES } from '~/lib/tasks'
+import { TASK_PRIORITIES, TASK_STATUSES } from '~/lib/tasks'
+import {
+  MEETING_NOTES,
+  type MeetingAgenda,
+  type MeetingDecision,
+  type MeetingNote,
+  type MeetingPatch,
+  type MeetingRecap,
+} from '~/lib/task-meeting'
 import { McpToolError, type McpToolContext, type VeerifyTool } from '../types'
 import { defineTool, getData, resolveProject } from './universal'
 
@@ -210,4 +218,200 @@ export const taskTools: VeerifyTool[] = [
       }
     },
   }),
+  defineTool({
+    name: 'get_meeting_agenda',
+    title: 'Get the meeting agenda',
+    description: [
+      "A project's weekly meeting agenda (Tasks → Meeting): wins (done since the last meeting), stuck (overdue or in progress for long, with reasons), unowned (To do with nobody on it, with a suggested owner) and new (created since the last meeting).",
+      'Without `start` it is a preview and nothing is stored.',
+      '`start: true` starts the meeting (or joins the one already open) and returns its id, the frozen agenda, the decisions so far and the progress; then record decisions with record_meeting_decisions.',
+    ].join(' '),
+    inputSchema: {
+      project: z.string().trim().min(1).optional().describe('Project id or slug; defaults to the active project'),
+      start: z.boolean().optional().describe('Start or join the meeting (default false: preview only)'),
+    },
+    annotations: { destructiveHint: false },
+    handler: async (ctx, input) => {
+      const projectId = await resolveProjectId(ctx, input.project)
+      const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
+      if (!input.start) {
+        const data = await getData<MeetingSummaryData>(ctx, { method: 'GET', path: `${base}/meeting?agenda=1` })
+        return {
+          projectId,
+          started: false,
+          settings: data.settings,
+          nextAt: data.nextAt,
+          since: data.since,
+          openMeetingId: data.open?.id ?? null,
+          ...agendaSteps(data.agenda, data.tasks, {}),
+          people: data.people.map(({ userId, name }) => ({ userId, name })),
+        }
+      }
+      const view = await getData<MeetingViewData & { resumed: boolean }>(ctx, {
+        method: 'POST',
+        path: `${base}/meetings`,
+      })
+      return { projectId, started: true, resumed: view.resumed, ...meetingResult(view) }
+    },
+  }),
+  defineTool({
+    name: 'record_meeting_decisions',
+    title: 'Record meeting decisions',
+    description: [
+      'Records decisions in an open meeting (from get_meeting_agenda with `start: true`) and writes each to its task at once, like the meeting screen does.',
+      'Each decision names a task by key and its agenda `step`, and either a `note` (on_track, not_now, keep: logged, nothing changes) or the fields to change: `priority`, `status`, `dueDate` (YYYY-MM-DD or null) and `assignee` (a userId from people, or up_for_grabs).',
+      'Decisions run in order; one that fails (for example 409 when the task changed meanwhile) is reported and the rest still run.',
+      "`end: true` then ends the meeting and posts the recap to the project's Discord. Undo is on the meeting screen or `POST .../decisions/{id}/undo`.",
+    ].join(' '),
+    inputSchema: {
+      project: z.string().trim().min(1).optional().describe('Project id or slug; defaults to the active project'),
+      meeting: z.string().trim().min(1).describe('Meeting id from get_meeting_agenda'),
+      decisions: z
+        .array(
+          z
+            .object({
+              task: z.string().trim().min(1).describe('Task key (e.g. ACME-12) or id'),
+              step: z.enum(['stuck', 'unowned', 'new', 'wins', 'missing']),
+              note: z.enum(Object.keys(MEETING_NOTES) as [MeetingNote, ...MeetingNote[]]).optional(),
+              priority: z.enum(TASK_PRIORITIES).optional(),
+              status: z.enum(TASK_STATUSES).optional(),
+              dueDate: z
+                .string()
+                .regex(/^\d{4}-\d{2}-\d{2}$/)
+                .nullable()
+                .optional(),
+              assignee: z.string().trim().min(1).optional().describe(`A userId from people, or ${SORT_UP_FOR_GRABS}`),
+            })
+            .strict()
+        )
+        .max(50)
+        .default([]),
+      end: z.boolean().optional().describe('End the meeting afterwards and send the recap'),
+    },
+    annotations: { destructiveHint: false },
+    handler: async (ctx, input) => {
+      const projectId = await resolveProjectId(ctx, input.project)
+      const base = `/api/tasks/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(input.meeting)}`
+      let view = await getData<MeetingViewData>(ctx, { method: 'GET', path: base })
+      const byRef = new Map<string, MeetingTask>()
+      for (const t of view.tasks) {
+        byRef.set(t.id, t)
+        byRef.set(t.key.toUpperCase(), t)
+      }
+      const results: { task: string; ok: boolean; decision?: string; error?: unknown }[] = []
+      for (const decision of input.decisions) {
+        const t = byRef.get(decision.task) ?? byRef.get(decision.task.toUpperCase())
+        if (!t) {
+          results.push({ task: decision.task, ok: false, error: "Not on this meeting's agenda" })
+          continue
+        }
+        const patch: MeetingPatch = {}
+        if (decision.priority) patch.priority = decision.priority
+        if (decision.status) patch.status = decision.status
+        if (decision.dueDate !== undefined) patch.dueDate = decision.dueDate
+        if (decision.assignee) patch.assigneeIds = decision.assignee === SORT_UP_FOR_GRABS ? [] : [decision.assignee]
+        const changes = Object.keys(patch).length > 0
+        if (changes === Boolean(decision.note)) {
+          results.push({ task: t.key, ok: false, error: 'Give either a note or fields to change' })
+          continue
+        }
+        const body = decision.note
+          ? { step: decision.step, action: 'note', taskId: t.id, note: decision.note }
+          : { step: decision.step, action: 'change', taskId: t.id, patch }
+        const result = await ctx.callApi({ method: 'POST', path: `${base}/decisions`, body })
+        if (result.status >= 400) {
+          const error =
+            (result.body as { error?: { message?: string } } | null)?.error?.message ?? `status ${result.status}`
+          results.push({ task: t.key, ok: false, error })
+          continue
+        }
+        const data = (result.body as { data: MeetingViewData & { decision: MeetingDecision } }).data
+        view = data
+        results.push({ task: t.key, ok: true, decision: data.decision.text })
+      }
+      if (input.end) view = await getData<MeetingViewData>(ctx, { method: 'POST', path: `${base}/end` })
+      return { results, ...meetingResult(view) }
+    },
+  }),
 ]
+
+type MeetingTask = {
+  id: string
+  key: string
+  title: string
+  status: string
+  priority: string
+  dueDate: string | null
+  assignees: { id: string; name: string }[]
+  epic: { title: string } | null
+}
+type MeetingSummaryData = {
+  settings: unknown
+  nextAt: string
+  since: string
+  open: { id: string } | null
+  agenda: MeetingAgenda
+  tasks: MeetingTask[]
+  people: { userId: string; name: string }[]
+}
+type MeetingViewData = {
+  meeting: {
+    id: string
+    name: string
+    startedAt: string
+    endedAt: string | null
+    agenda: MeetingAgenda
+    decisions: MeetingDecision[]
+    progress: { decided: number; total: number }
+    recap: MeetingRecap
+  }
+  tasks: MeetingTask[]
+  people: { userId: string; name: string }[]
+  suggestedOwners: Record<string, string>
+}
+
+function compactTask(t: MeetingTask) {
+  return {
+    id: t.id,
+    key: t.key,
+    title: t.title,
+    status: t.status,
+    priority: t.priority,
+    dueDate: t.dueDate,
+    assignees: t.assignees.map((a) => a.name),
+    epic: t.epic?.title ?? null,
+  }
+}
+
+function agendaSteps(agenda: MeetingAgenda, tasks: MeetingTask[], suggestedOwners: Record<string, string>) {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const list = (ids: string[]) => ids.map((id) => byId.get(id)).filter((t): t is MeetingTask => Boolean(t))
+  return {
+    steps: {
+      wins: list(agenda.wins).map(compactTask),
+      stuck: agenda.stuck
+        .filter((entry) => byId.has(entry.taskId))
+        .map((entry) => ({ ...compactTask(byId.get(entry.taskId)!), reasons: entry.reasons })),
+      unowned: list(agenda.unowned).map((t) => ({
+        ...compactTask(t),
+        ...(suggestedOwners[t.id] ? { suggestedOwner: suggestedOwners[t.id] } : {}),
+      })),
+      new: list(agenda.new).map(compactTask),
+    },
+  }
+}
+
+function meetingResult(view: MeetingViewData) {
+  const { meeting } = view
+  return {
+    meetingId: meeting.id,
+    name: meeting.name,
+    startedAt: meeting.startedAt,
+    endedAt: meeting.endedAt,
+    progress: meeting.progress,
+    ...agendaSteps(meeting.agenda, view.tasks, view.suggestedOwners),
+    decisions: meeting.decisions.map((d) => ({ id: d.id, step: d.step, text: d.text, undone: Boolean(d.undoneAt) })),
+    recap: meeting.recap,
+    people: view.people.map(({ userId, name }) => ({ userId, name })),
+  }
+}
