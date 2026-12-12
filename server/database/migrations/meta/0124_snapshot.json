@@ -1,6 +1,6 @@
 {
-  "id": "24a737a5-251c-44c0-886b-d7b8d4d0e186",
-  "prevId": "af5590ca-997f-45a4-bbbd-ae011e8a2841",
+  "id": "8cfb14fe-4d6a-4bca-b57a-e87056220333",
+  "prevId": "b88cca0c-96a7-4f92-b277-9bc0d3cc1219",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -16914,6 +16914,24 @@
           "notNull": true,
           "default": "'backlog'"
         },
+        "waiting_reason": {
+          "name": "waiting_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "waiting_until": {
+          "name": "waiting_until",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "waiting_since": {
+          "name": "waiting_since",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
         "priority": {
           "name": "priority",
           "type": "text",
@@ -17005,31 +17023,9 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
-        },
-        "blueprint_id": {
-          "name": "blueprint_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "task_blueprint_idx": {
-          "name": "task_blueprint_idx",
-          "columns": [
-            {
-              "expression": "blueprint_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"task\".\"blueprint_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "task_project_number_idx": {
           "name": "task_project_number_idx",
           "columns": [
@@ -17143,6 +17139,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "task_waiting_until_idx": {
+          "name": "task_waiting_until_idx",
+          "columns": [
+            {
+              "expression": "waiting_until",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"task\".\"status\" = 'waiting' and \"task\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -17223,19 +17235,6 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
-        },
-        "task_blueprint_id_task_blueprint_id_fk": {
-          "name": "task_blueprint_id_task_blueprint_id_fk",
-          "tableFrom": "task",
-          "tableTo": "task_blueprint",
-          "columnsFrom": [
-            "blueprint_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -17252,7 +17251,7 @@
         },
         "task_status_check": {
           "name": "task_status_check",
-          "value": "\"task\".\"status\" in ('backlog','todo','in_progress','review','done')"
+          "value": "\"task\".\"status\" in ('backlog','todo','in_progress','waiting','review','done')"
         },
         "task_priority_check": {
           "name": "task_priority_check",
@@ -17444,154 +17443,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.task_blueprint": {
-      "name": "task_blueprint",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "type": {
-          "name": "type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'task'"
-        },
-        "priority": {
-          "name": "priority",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'none'"
-        },
-        "checklist": {
-          "name": "checklist",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "links": {
-          "name": "links",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "position": {
-          "name": "position",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_blueprint_org_idx": {
-          "name": "task_blueprint_org_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_blueprint_organization_id_organization_id_fk": {
-          "name": "task_blueprint_organization_id_organization_id_fk",
-          "tableFrom": "task_blueprint",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_blueprint_created_by_user_id_user_id_fk": {
-          "name": "task_blueprint_created_by_user_id_user_id_fk",
-          "tableFrom": "task_blueprint",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "task_blueprint_type_check": {
-          "name": "task_blueprint_type_check",
-          "value": "\"task_blueprint\".\"type\" in ('bug','story','task')"
-        },
-        "task_blueprint_priority_check": {
-          "name": "task_blueprint_priority_check",
-          "value": "\"task_blueprint\".\"priority\" in ('none','low','medium','high','urgent')"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.task_checklist_item": {
@@ -17885,6 +17736,112 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.task_dependency": {
+      "name": "task_dependency",
+      "schema": "",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "needs_task_id": {
+          "name": "needs_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "task_dependency_needs_idx": {
+          "name": "task_dependency_needs_idx",
+          "columns": [
+            {
+              "expression": "needs_task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "task_dependency_task_id_task_id_fk": {
+          "name": "task_dependency_task_id_task_id_fk",
+          "tableFrom": "task_dependency",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_dependency_needs_task_id_task_id_fk": {
+          "name": "task_dependency_needs_task_id_task_id_fk",
+          "tableFrom": "task_dependency",
+          "tableTo": "task",
+          "columnsFrom": [
+            "needs_task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_dependency_created_by_user_id_user_id_fk": {
+          "name": "task_dependency_created_by_user_id_user_id_fk",
+          "tableFrom": "task_dependency",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_dependency_task_id_needs_task_id_pk": {
+          "name": "task_dependency_task_id_needs_task_id_pk",
+          "columns": [
+            "task_id",
+            "needs_task_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "task_dependency_self_check": {
+          "name": "task_dependency_self_check",
+          "value": "\"task_dependency\".\"task_id\" <> \"task_dependency\".\"needs_task_id\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.task_feedback_link": {
@@ -18321,199 +18278,6 @@
           "value": "(\"task_key_redirect\".\"project_id\" is null) <> (\"task_key_redirect\".\"owner_user_id\" is null)"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.task_kit": {
-      "name": "task_kit",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "position": {
-          "name": "position",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_kit_org_name_idx": {
-          "name": "task_kit_org_name_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_kit_organization_id_organization_id_fk": {
-          "name": "task_kit_organization_id_organization_id_fk",
-          "tableFrom": "task_kit",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_kit_created_by_user_id_user_id_fk": {
-          "name": "task_kit_created_by_user_id_user_id_fk",
-          "tableFrom": "task_kit",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.task_kit_item": {
-      "name": "task_kit_item",
-      "schema": "",
-      "columns": {
-        "kit_id": {
-          "name": "kit_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "blueprint_id": {
-          "name": "blueprint_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "task_kit_item_blueprint_idx": {
-          "name": "task_kit_item_blueprint_idx",
-          "columns": [
-            {
-              "expression": "blueprint_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "task_kit_item_kit_id_task_kit_id_fk": {
-          "name": "task_kit_item_kit_id_task_kit_id_fk",
-          "tableFrom": "task_kit_item",
-          "tableTo": "task_kit",
-          "columnsFrom": [
-            "kit_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "task_kit_item_blueprint_id_task_blueprint_id_fk": {
-          "name": "task_kit_item_blueprint_id_task_blueprint_id_fk",
-          "tableFrom": "task_kit_item",
-          "tableTo": "task_blueprint",
-          "columnsFrom": [
-            "blueprint_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "task_kit_item_kit_id_blueprint_id_pk": {
-          "name": "task_kit_item_kit_id_blueprint_id_pk",
-          "columns": [
-            "kit_id",
-            "blueprint_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.task_label": {
@@ -19449,7 +19213,7 @@
       "checkConstraints": {
         "task_view_builtin_key_check": {
           "name": "task_view_builtin_key_check",
-          "value": "\"task_view_builtin\".\"builtin\" in ('my','all')"
+          "value": "\"task_view_builtin\".\"builtin\" in ('my','all','waiting')"
         }
       },
       "isRLSEnabled": false

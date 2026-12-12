@@ -23,13 +23,14 @@
  *         name: today
  *         schema: { type: string, format: date, description: "The viewer's calendar date due filters are measured from" }
  *     responses:
- *       200: { description: "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`" }
+ *       200: { description: "`{ views: { focus, my, all, waiting, [viewId]: number }, projects: { [projectId or personal]: number }, projectsMine: { [projectId or personal]: number } }` (`projectsMine`: open tasks assigned to the caller per project)" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       409: { description: No workspace yet }
  */
 import { isSingleProjectFilter, viewStateFromConfig, type TaskViewConfig } from '~/lib/task-view-config'
 import type { DueFilter } from '~/lib/task-due'
+import type { TaskReadinessFilter } from '~/lib/task-dependencies'
 import { TASK_STATUSES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
 import { listBuiltinViews } from '~/server/services/tasks/builtin-views'
 import { countOpenTasksBySpace, countTasksAcross, type AcrossFilters } from '~/server/services/tasks/tasks'
@@ -71,6 +72,8 @@ export default defineEventHandler(async (event) => {
       today: query.today,
       labels: state.labels === 'none' ? 'none' : state.labels ? state.labels.split(',') : undefined,
       epicId: isSingleProjectFilter(state.project) && state.epic ? state.epic : undefined,
+      readiness: (state.readiness || undefined) as TaskReadinessFilter | undefined,
+      area: state.area || undefined,
     }
     return countTasksAcross({
       projectIds: scope.projectIds,
@@ -92,7 +95,13 @@ export default defineEventHandler(async (event) => {
     }),
   ])
   for (const entry of counted) if (entry) views[entry[0]] = entry[1]
-  const projects = await countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId })
-  for (const id of [...all.projectIds, 'personal']) projects[id] ??= 0
-  return createSuccessResponse({ views, projects })
+  const [projects, projectsMine] = await Promise.all([
+    countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId }),
+    countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId, assignedTo: userId }),
+  ])
+  for (const id of [...all.projectIds, 'personal']) {
+    projects[id] ??= 0
+    projectsMine[id] ??= 0
+  }
+  return createSuccessResponse({ views, projects, projectsMine })
 })

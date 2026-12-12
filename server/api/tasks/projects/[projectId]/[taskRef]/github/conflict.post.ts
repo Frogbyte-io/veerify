@@ -97,7 +97,7 @@ export default defineEventHandler(async (event) => {
     actorUserId: session.user.id,
     resolutions: body.fields,
   })
-  const task = await getTask(project.id, existing.id)
+  const task = await getTask(project.id, existing.id, session.user.id)
   await publishTasksChanged(project.id)
   const actor = { id: session.user.id, name: session.user.name }
   if (task && mentionedUserIds.length) {

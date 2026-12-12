@@ -232,7 +232,7 @@ export async function addTasksFromLibrary(
     return { inserted, skipped }
   })
 
-  return { created: await taskRowsToDtos(settings!.key, inserted), skipped }
+  return { created: await taskRowsToDtos(settings!.key, inserted, actorUserId), skipped }
 }
 
 /** A blueprint's texts with the variables filled, its non-URL links moved into the description. */

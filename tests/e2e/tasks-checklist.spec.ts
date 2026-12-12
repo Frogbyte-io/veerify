@@ -66,10 +66,10 @@ test.describe('on a wide window', () => {
     const pane = page.getByTestId('task-detail-panel')
     const checklist = pane.getByTestId('task-checklist')
     await expect(checklist).toBeVisible({ timeout: PAGE_LOAD })
-    // Above the description.
+    // After the description and the fields (12A decision 18: the description comes first, under the title).
     const checklistBox = await checklist.boundingBox()
     const descriptionBox = await pane.getByText('No description.').boundingBox()
-    expect(checklistBox!.y).toBeLessThan(descriptionBox!.y)
+    expect(checklistBox!.y).toBeGreaterThan(descriptionBox!.y)
 
     const add = checklist.getByTestId('task-checklist-add')
     for (const text of ['Order parts', 'Update BOM', 'Upload files']) {
@@ -105,13 +105,16 @@ test.describe('on a wide window', () => {
     await expect(row.getByTestId('task-checklist-chip')).toHaveText('1/2', { timeout: PAGE_LOAD })
 
     // Everything was saved: a fresh read shows the same, and so does the board card.
-    const saved = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/checklist`)
-    expect(
-      ((await saved.json()).data as { text: string; done: boolean }[]).map((item) => [item.text, item.done])
-    ).toEqual([
-      ['Order parts', true],
-      ['Upload files', false],
-    ])
+    // The chip can update when an earlier write lands, before the delete has: poll until it is saved.
+    await expect
+      .poll(async () => {
+        const saved = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/checklist`)
+        return ((await saved.json()).data as { text: string; done: boolean }[]).map((item) => [item.text, item.done])
+      })
+      .toEqual([
+        ['Order parts', true],
+        ['Upload files', false],
+      ])
     await page.goto(`/tasks?view=all&project=${projectId}&layout=board`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId(`task-card-${task.key}`).getByTestId('task-checklist-chip')).toHaveText('1/2', {
       timeout: PAGE_LOAD,

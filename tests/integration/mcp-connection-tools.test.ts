@@ -13,7 +13,9 @@ import { connectionTools } from '../../server/mcp/connection/tools'
 import type { ConnectionContext } from '../../server/mcp/connection/context'
 import { revokeConnectedApp } from '../../server/services/oauth/flow'
 import { saveAgentWebhook, setHandoffSenderForTests, verifyHandoffSignature } from '../../server/services/agent-handoff'
+import { addDefaultAreas } from '../../server/services/tasks/areas'
 import { createLabel } from '../../server/services/tasks/labels'
+import { setDayPicks } from '../../server/services/tasks/day-picks'
 import { createPersonalTask, createTask } from '../../server/services/tasks/tasks'
 import { taskFixture } from './task-fixtures'
 import { cleanupClients, connect } from './oauth-helpers'
@@ -169,6 +171,41 @@ describe('OAuth connection tools (real Postgres)', () => {
       await expectToolError(full, 'list_my_tasks', { project: f.other.id }, 'PROJECT_NOT_ALLOWED')
     })
 
+    it("get_my_focus shows only the grant's picks and suggestions", async () => {
+      const day = (await call(full, 'get_my_focus', {})).body.day as string
+      const add = (d: number) => new Date(Date.parse(`${day}T00:00:00Z`) + d * 86400000).toISOString().slice(0, 10)
+      const inGrant = await createTask(f.proj, f.ownerId, { title: 'Focus here', status: 'todo' })
+      const outside = await createTask(f.other, f.ownerId, { title: 'Focus outside', status: 'todo' })
+      const personal = await createPersonalTask(f.memberId, { title: 'Focus personal' })
+      await createTask(f.proj, f.ownerId, {
+        title: 'Due in grant',
+        status: 'todo',
+        dueDate: add(1),
+        assigneeIds: [f.memberId],
+      })
+      await createTask(f.other, f.ownerId, {
+        title: 'Due outside grant',
+        status: 'todo',
+        dueDate: add(1),
+        assigneeIds: [f.memberId],
+      })
+      await setDayPicks(f.orgId, f.memberId, day, [inGrant.id, outside.id, personal.id])
+      try {
+        const got = await call(full, 'get_my_focus', {})
+        expect(got.isError).toBe(false)
+        expect(got.body.today.map((t: { title: string }) => t.title)).toEqual(['Focus here', 'Focus personal'])
+        const suggested = got.body.suggestions.map((t: { title: string }) => t.title)
+        expect(suggested).toContain('Due in grant')
+        expect(suggested).not.toContain('Due outside grant')
+        expect(JSON.stringify(got.body)).not.toContain('Focus outside')
+        // Personal tasks not shared: no personal pick.
+        const ro = await call(readOnly, 'get_my_focus', {})
+        expect(ro.body.today.map((t: { title: string }) => t.title)).toEqual(['Focus here'])
+      } finally {
+        await setDayPicks(f.orgId, f.memberId, day, [])
+      }
+    })
+
     it('creates, updates, comments and sets reminders through the task services', async () => {
       const created = await call(full, 'create_task', { project: f.proj.id, title: 'From the dot', assignToMe: true })
       expect(created.isError).toBe(false)
@@ -200,6 +237,36 @@ describe('OAuth connection tools (real Postgres)', () => {
 
       const personal = await call(full, 'create_task', { project: 'personal', title: 'Personal from dot' })
       expect(personal.body.key).toMatch(/^ME-\d+$/)
+    })
+
+    it('sets and reads a task area by name (Stage 12G)', async () => {
+      const none = await expectToolError(
+        full,
+        'create_task',
+        { project: f.proj.id, title: 'x', area: 'Firmware' },
+        'UNKNOWN_AREA'
+      )
+      expect(none.body.error.message).toMatch(/no areas yet/)
+      await addDefaultAreas(f.proj.id, f.ownerId)
+      const created = await call(full, 'create_task', {
+        project: f.proj.id,
+        title: 'Area from the dot',
+        area: 'firmware',
+      })
+      expect(created.isError, JSON.stringify(created.body)).toBe(false)
+      const key = created.body.key
+      expect((await call(full, 'get_task', { key })).body.area).toEqual({ name: 'Firmware', fromEpic: false })
+      const unknown = await expectToolError(full, 'update_task', { key, area: 'Plumbing' }, 'UNKNOWN_AREA')
+      expect(unknown.body.error.message).toContain('Hardware')
+      const updated = await call(full, 'update_task', { key, area: 'Software' })
+      expect(updated.body.area).toBe('Software')
+      expect((await call(full, 'update_task', { key, area: null })).body.area).toBeNull()
+      await expectToolError(
+        full,
+        'create_task',
+        { project: 'personal', title: 'x', area: 'Software' },
+        'VALIDATION_ERROR'
+      )
     })
 
     it('reads and changes a checklist through get_task and update_task', async () => {

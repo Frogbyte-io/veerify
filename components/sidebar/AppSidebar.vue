@@ -7,9 +7,9 @@ import {
   loadActiveProject as loadSharedActiveProject,
   type ActiveProjectContext,
 } from '~/lib/active-project'
-import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems } from '~/lib/sidebar-nav'
+import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, navHref, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
-import { mobileShell, navVisibilityContext } from '~/lib/mobile-shell'
+import { mobileShell, navVisibilityContext, sidebarActiveUrl } from '~/lib/mobile-shell'
 import { toast } from 'vue-sonner'
 import { LOCKED_NAV_KEYS, applyNavPreferences, groupNavKey, toggleHiddenKey } from '~/lib/nav-preferences'
 import { ensureNavPreferences, saveNavPreferences, useNavPreferences } from '~/lib/nav-preferences-client'
@@ -177,6 +177,11 @@ const visibleGroups = computed(() =>
   editing.value ? allowedGroups.value : applyNavPreferences(allowedGroups.value, navPrefs.value)
 )
 
+// The entry for the current page (lib/mobile-shell.ts): query entries such as Notifications match exactly, others
+// by the longest path; the two Tasks entries are told apart by the query.
+const route = useRoute()
+const currentNavUrl = computed(() => sidebarActiveUrl(visibleGroups.value, route.path, route.query))
+
 function isHidden(key: string) {
   return Boolean(navPrefs.value?.hidden?.includes(key))
 }
@@ -280,8 +285,9 @@ function productUrl(base: string, product: ProductSummary) {
                     :tooltip="item.title"
                     class="group-data-[collapsible=icon]:mx-auto"
                     :class="editing ? ['pr-9', isHidden(item.url) ? 'opacity-50' : ''] : ''"
+                    :is-active="!editing && item.url === currentNavUrl"
                   >
-                    <NuxtLink :to="item.url" prefetch-on="interaction">
+                    <NuxtLink :to="navHref(item.url, visibilityContext.activeProjectId)" prefetch-on="interaction">
                       <Icon :name="item.icon" class="size-4 shrink-0" />
                       <span class="group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </NuxtLink>

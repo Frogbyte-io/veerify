@@ -18,6 +18,7 @@ import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { feedback, project } from './feedback'
 import { conversation } from './support'
+import type { PlanChange } from '../../../lib/task-plan'
 
 /**
  * Tasks (the Tasks tool, `project.settings.tasksEnabled`). See `docs/plans/2026-12-06-tasks-module/design.md`
@@ -92,14 +93,29 @@ export const task = pgTable(
     ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'cascade' }),
     number: integer('number').notNull(),
     epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
+    // The task's own area (Stage 12G), overriding its epic's; null takes the epic's (or its parent's).
+    areaId: text('area_id').references((): AnyPgColumn => taskArea.id, { onDelete: 'set null' }),
     // 'bug' | 'story' | 'task'
     type: text('type').notNull().default('task'),
-    // 'backlog' | 'todo' | 'in_progress' | 'review' | 'done'
+    // 'backlog' | 'todo' | 'in_progress' | 'waiting' | 'review' | 'done'
     status: text('status').notNull().default('backlog'),
+    // Waiting (Stage 12A): why, and the date it comes back to To do by itself (`tasks:due-reminders` job). Meaningful
+    // only while `status = 'waiting'`: our writers clear them on leaving, readers ignore them for any other status.
+    waitingReason: text('waiting_reason'),
+    waitingUntil: date('waiting_until', { mode: 'string' }),
+    waitingSince: timestamp('waiting_since'),
     // 'none' | 'low' | 'medium' | 'high' | 'urgent'
     priority: text('priority').notNull().default('none'),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    // AI summary of a long description (Stage 12K, `tasks:summaries` job): the text, the SHA-256 (hex) of the
+    // description it was written from (shown only while that still matches) and when. `…Tried…`: the last attempt,
+    // success or not, so a failing one is retried only after a while or when the description changes.
+    descriptionSummary: text('description_summary'),
+    descriptionSummaryHash: text('description_summary_hash'),
+    descriptionSummaryAt: timestamp('description_summary_at'),
+    descriptionSummaryTriedHash: text('description_summary_tried_hash'),
+    descriptionSummaryTriedAt: timestamp('description_summary_tried_at'),
     // Order within a status column.
     position: doublePrecision('position').notNull(),
     // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.
@@ -138,15 +154,48 @@ export const task = pgTable(
       table.position
     ),
     epicIdx: index('task_epic_idx').on(table.epicId),
+    areaIdx: index('task_area_idx').on(table.areaId),
     previousTaskIdx: uniqueIndex('task_previous_task_idx').on(table.previousTaskId),
     inboxConversationIdx: index('task_inbox_conversation_idx').on(table.inboxConversationId),
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
-    statusCheck: check('task_status_check', sql`${table.status} in ('backlog','todo','in_progress','review','done')`),
+    statusCheck: check(
+      'task_status_check',
+      sql`${table.status} in ('backlog','todo','in_progress','waiting','review','done')`
+    ),
+    waitingUntilIdx: index('task_waiting_until_idx')
+      .on(table.waitingUntil)
+      .where(sql`${table.status} = 'waiting' and ${table.deletedAt} is null`),
     priorityCheck: check('task_priority_check', sql`${table.priority} in ('none','low','medium','high','urgent')`),
     datesCheck: check(
       'task_dates_check',
       sql`${table.startDate} is null or ${table.dueDate} is null or ${table.startDate} <= ${table.dueDate}`
     ),
+  })
+)
+
+/**
+ * Task dependencies (Stage 12A): `taskId` needs `needsTaskId` done first ("Needs" / "Unlocks"). Both tasks are in
+ * projects of one workspace, or both personal tasks of one owner; no self-links, no cycles
+ * (`server/services/tasks/dependencies.ts`, which also decides who sees which link). Ready / Blocked is computed.
+ */
+export const taskDependency = pgTable(
+  'task_dependency',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references((): AnyPgColumn => task.id, { onDelete: 'cascade' }),
+    needsTaskId: text('needs_task_id')
+      .notNull()
+      .references((): AnyPgColumn => task.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.needsTaskId] }),
+    needsIdx: index('task_dependency_needs_idx').on(table.needsTaskId),
+    selfCheck: check('task_dependency_self_check', sql`${table.taskId} <> ${table.needsTaskId}`),
   })
 )
 
@@ -260,6 +309,9 @@ export const epic = pgTable(
     // 'open' | 'closed'
     status: text('status').notNull().default('open'),
     targetDate: date('target_date', { mode: 'string' }),
+    // Stage 12G: the epic's area (its tasks inherit it) and its parent epic (one level, same project; see epics.ts).
+    areaId: text('area_id').references((): AnyPgColumn => taskArea.id, { onDelete: 'set null' }),
+    parentEpicId: text('parent_epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -271,6 +323,77 @@ export const epic = pgTable(
   (table) => ({
     projectNumberIdx: uniqueIndex('epic_project_number_idx').on(table.projectId, table.number),
     statusCheck: check('epic_status_check', sql`${table.status} in ('open','closed')`),
+    parentIdx: index('epic_parent_idx').on(table.parentEpicId),
+    areaIdx: index('epic_area_idx').on(table.areaId),
+    parentCheck: check('epic_parent_check', sql`${table.parentEpicId} is null or ${table.parentEpicId} <> ${table.id}`),
+  })
+)
+
+/**
+ * A project's areas (Stage 12G): Hardware, Firmware, Software… A name unique in the project ignoring case, a colour
+ * token (`AREA_COLORS` in `lib/task-areas.ts`) and a position (lane and group order). Project admins manage them
+ * (`server/services/tasks/areas.ts`); epics and tasks point at them, cleared when the area is deleted.
+ */
+export const taskArea = pgTable(
+  'task_area',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    position: doublePrecision('position').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNameIdx: uniqueIndex('task_area_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
+    projectPositionIdx: index('task_area_project_position_idx').on(table.projectId, table.position),
+    colorCheck: check(
+      'task_area_color_check',
+      sql`${table.color} in ('orange','teal','violet','green','slate','pink','olive','blue','red','amber')`
+    ),
+    nameCheck: check('task_area_name_check', sql`char_length(${table.name}) between 1 and 40`),
+  })
+)
+
+/**
+ * Plan suggestions (Stage 12I): changes to a project's structure proposed by Plan with AI (`ai`) or an agent over MCP
+ * (`agent`), reviewed and applied by people (`server/services/tasks/plan-proposals.ts`, `lib/task-plan.ts`).
+ */
+export const taskPlanProposal = pgTable(
+  'task_plan_proposal',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    status: text('status').notNull().default('open'),
+    summary: text('summary'),
+    tasksRead: integer('tasks_read').notNull().default(0),
+    changes: jsonb('changes').$type<PlanChange[]>().notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectStatusIdx: index('task_plan_proposal_project_status_idx').on(table.projectId, table.status, table.createdAt),
+    sourceCheck: check('task_plan_proposal_source_check', sql`${table.source} in ('ai','agent')`),
+    statusCheck: check('task_plan_proposal_status_check', sql`${table.status} in ('open','applied','dismissed')`),
   })
 )
 
@@ -630,7 +753,7 @@ export const taskViewBuiltin = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    // 'my' | 'all'
+    // 'my' | 'all' | 'waiting' | 'focus'
     builtin: text('builtin').notNull(),
     userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
     config: jsonb('config').$type<Record<string, unknown>>().notNull(),
@@ -642,7 +765,61 @@ export const taskViewBuiltin = pgTable(
     oneEach: unique('task_view_builtin_one_idx')
       .on(table.organizationId, table.builtin, table.userId)
       .nullsNotDistinct(),
-    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all')`),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all','waiting','focus')`),
+  })
+)
+
+/**
+ * Stage 12E: the tasks a person picked for one calendar day (Plan my day, Today). Nothing carries over: the next day
+ * simply has no rows. Old days are pruned by the person's next write. A day is planned per workspace: personal tasks
+ * belong to none, so the row says which workspace's plan it is part of.
+ */
+export const taskDayPick = pgTable(
+  'task_day_pick',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    day: date('day', { mode: 'string' }).notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.organizationId, table.day, table.taskId] }),
+    taskIdx: index('task_day_pick_task_idx').on(table.taskId),
+    orgIdx: index('task_day_pick_org_idx').on(table.organizationId),
+  })
+)
+
+/**
+ * Stage 12E: "Not now" on a suggestion. The suggestion stays hidden while its reason key is still this one; when the
+ * reason changes it comes back. One row per person and task.
+ */
+export const taskSuggestionDismissal = pgTable(
+  'task_suggestion_dismissal',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    reasonKey: text('reason_key').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.userId, table.taskId] }),
+    taskIdx: index('task_suggestion_dismissal_task_idx').on(table.taskId),
   })
 )
 
@@ -653,9 +830,11 @@ export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
 export type TaskChecklistItemRow = typeof taskChecklistItem.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
+export type TaskAreaRow = typeof taskArea.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
 export type TaskImageRow = typeof taskImage.$inferSelect
 export type TaskBlueprintRow = typeof taskBlueprint.$inferSelect
 export type TaskKitRow = typeof taskKit.$inferSelect
+export type TaskPlanProposalRow = typeof taskPlanProposal.$inferSelect

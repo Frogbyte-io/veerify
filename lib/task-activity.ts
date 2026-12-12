@@ -28,6 +28,15 @@ export const TASK_ACTIVITY_KINDS = [
   'restored',
   'handed_to_agent',
   'checklist_changed',
+  // Stage 12A: `data.key` of the other task as it was then, when both are in one project (else no key).
+  'dependency_added',
+  'dependency_removed',
+  'unlock_added',
+  'unlock_removed',
+  'dependencies_dropped',
+  // Stage 12G: the task's own area changed (`to` null: it takes its epic's again).
+  'area_changed',
+  'sort_reviewed',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -39,6 +48,8 @@ export type TaskSnapshot = {
   priority: string
   title: string
   epicId: string | null
+  /** The task's own area (Stage 12G); absent counts as none. */
+  areaId?: string | null
   assigneeIds: string[]
   /** Calendar dates `YYYY-MM-DD`; absent counts as no date. */
   startDate?: string | null
@@ -48,7 +59,7 @@ export type TaskSnapshot = {
 }
 
 const FIELD_KINDS: [
-  keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate' | 'recurrence'>,
+  keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate' | 'recurrence' | 'areaId'>,
   TaskActivityKind,
 ][] = [
   ['title', 'title_changed'],
@@ -63,6 +74,9 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   const entries: TaskActivityEntry[] = []
   for (const [field, kind] of FIELD_KINDS) {
     if (before[field] !== after[field]) entries.push({ kind, data: { from: before[field], to: after[field] } })
+  }
+  if ((before.areaId ?? null) !== (after.areaId ?? null)) {
+    entries.push({ kind: 'area_changed', data: { from: before.areaId ?? null, to: after.areaId ?? null } })
   }
   const added = after.assigneeIds.filter((id) => !before.assigneeIds.includes(id))
   const removed = before.assigneeIds.filter((id) => !after.assigneeIds.includes(id))
@@ -145,6 +159,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       }
       return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
+      if (entry.data.reason === 'waiting_back') return `came back from Waiting to ${label(TASK_STATUS_LABELS, to)}`
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
     case 'priority_changed':
       return `changed priority to ${label(TASK_PRIORITY_LABELS, to)}`
@@ -154,6 +169,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `renamed it to "${String(to)}"`
     case 'epic_changed':
       return to ? 'changed the epic' : 'removed the epic'
+    case 'area_changed':
+      return to ? 'changed the area' : 'set the area to follow the epic'
     case 'dates_changed':
       return describeDates(from, to)
     case 'recurrence_changed': {
@@ -243,6 +260,20 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
         : 'handed the task to an agent'
     case 'checklist_changed':
       return describeChecklistChange(entry.data)
+    case 'dependency_added':
+      return `made it need ${String(entry.data.key ?? 'a task in another project')}`
+    case 'dependency_removed':
+      return `removed its need for ${String(entry.data.key ?? 'a task in another project')}`
+    case 'unlock_added':
+      return `made ${String(entry.data.key ?? 'a task in another project')} need it`
+    case 'unlock_removed':
+      return `made ${String(entry.data.key ?? 'a task in another project')} no longer need it`
+    case 'dependencies_dropped': {
+      const count = Number(entry.data.count) || 0
+      return `dropped ${count === 1 ? '1 dependency' : `${count} dependencies`} when it moved`
+    }
+    case 'sort_reviewed':
+      return 'sorted the task and kept it as it was'
     default:
       return 'changed the task'
   }

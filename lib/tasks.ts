@@ -1,5 +1,8 @@
-export const TASK_STATUSES = ['backlog', 'todo', 'in_progress', 'review', 'done'] as const
+export const TASK_STATUSES = ['backlog', 'todo', 'in_progress', 'waiting', 'review', 'done'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
+
+/** Longest reason a Waiting task may give (Stage 12A). */
+export const TASK_WAITING_REASON_MAX = 200
 
 export const TASK_TYPES = ['bug', 'story', 'task'] as const
 export type TaskType = (typeof TASK_TYPES)[number]
@@ -11,6 +14,7 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   backlog: 'Backlog',
   todo: 'Todo',
   in_progress: 'In progress',
+  waiting: 'Waiting',
   review: 'Review',
   done: 'Done',
 }

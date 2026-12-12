@@ -32,12 +32,16 @@ export type NotificationType =
   | 'task_activity'
   /** A task of theirs is due today (`server/services/tasks/reminders.ts`). */
   | 'task_due'
+  /** A Waiting task of theirs came back to To do on its date (`server/services/tasks/waiting.ts`). */
+  | 'task_waiting_back'
   /** A reminder the user set on a task (`server/services/tasks/custom-reminders.ts`); no toggle: they asked for it. */
   | 'task_reminder'
   /** A GitHub issue assigned to the user became a task (`server/services/github/sync-inbound.ts`). */
   | 'task_imported'
   /** A task assigned to the user and its GitHub issue were changed differently (Stage 07B). */
   | 'task_sync_conflict'
+  /** An agent or teammate proposed plan changes in a project the user administers (Stage 12I, `plan-notify.ts`). */
+  | 'task_plan_proposed'
 
 /**
  * Merges `patch` into the user's stored notification preferences in one UPDATE, so two saves of different keys at
