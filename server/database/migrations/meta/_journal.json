@@ -925,6 +925,13 @@
       "when": 1797118203057,
       "tag": "0131_stormy_kabuki",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1797183190360,
+      "tag": "0132_unusual_wilson_fisk",
+      "breakpoints": true
     }
   ]
 }

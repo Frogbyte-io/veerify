@@ -21,7 +21,7 @@
  *         name: status
  *         schema: { type: string, enum: [open, closed] }
  *     responses:
- *       200: { description: "Array of epics. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total" }
+ *       200: { description: "Array of epics. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area, parentEpicId, parent, children, leadUserId, lead (id, name, image), summary (AI summary of a long description, or null)" }
  *       400: { description: "Invalid query" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "No access to this project, or Tasks is off" }

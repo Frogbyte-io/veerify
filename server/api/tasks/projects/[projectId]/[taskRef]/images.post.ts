@@ -44,13 +44,11 @@
  *       429: { description: Too many uploads }
  */
 import { TASK_IMAGE_MAX_BYTES } from '~/lib/task-images'
-import { requireTaskImageType, storeTaskImage } from '~/server/services/tasks/images'
+import { requireTaskImageType, storeTaskImage, TASK_IMAGE_UPLOADS_PER_MINUTE } from '~/server/services/tasks/images'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { loadSpaceRouteTask } from '~/server/utils/task-route'
-
-export const TASK_IMAGE_UPLOADS_PER_MINUTE = 30
 
 export default defineEventHandler(async (event) => {
   const { session, task } = await loadSpaceRouteTask(event)

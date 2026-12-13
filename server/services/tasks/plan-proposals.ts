@@ -661,7 +661,8 @@ export async function applyPlanProposal(
       await updateEpic(
         projectId,
         change.epicId!,
-        change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { parentEpicId: change.parentEpicId ?? null }
+        change.kind === 'set_area' ? { areaId: change.areaId ?? null } : { parentEpicId: change.parentEpicId ?? null },
+        actorUserId
       )
       projectChanged = true
       done(change)

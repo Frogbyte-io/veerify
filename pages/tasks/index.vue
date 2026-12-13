@@ -109,6 +109,19 @@
               />
               <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
             </button>
+            <!-- Stage 12J: the list is one epic's tasks: the epic itself, in the pane. -->
+            <Button
+              v-if="filteredEpic"
+              variant="outline"
+              size="sm"
+              class="h-8 shrink-0 px-2.5"
+              title="Open the epic: description, progress and comments"
+              data-testid="tasks-open-epic"
+              @click="openEpicPanel(filteredEpic)"
+            >
+              <TaskEpicIcon :size="14" class="mr-1.5" />
+              Open epic
+            </Button>
             <DropdownMenu v-if="singleProjectId">
               <DropdownMenuTrigger as-child>
                 <Button
@@ -502,6 +515,7 @@
             @update:epic-ref="setMapEpic"
             @select-project="setFilter('project', $event)"
             @open="openTaskFromMap"
+            @open-epic="openEpicPanel"
             @plan="planOpen ? closePlan() : openPlan()"
           />
           <!-- Stage 12I: Plan suggestions docked next to the map from 1024px (a sheet below). -->
@@ -687,7 +701,20 @@
           />
         </div>
         <div class="relative h-full overflow-hidden rounded-lg border">
+          <!-- Stage 12J: an epic key (KEY-E<n>) opens the epic instead. -->
+          <TaskEpicPanel
+            v-if="openIsEpic"
+            docked
+            :open="true"
+            :epic-key="openTaskKey"
+            :project-id="openTaskProject"
+            :projects="realProjects"
+            :compact="paneCompact"
+            :reload-token="paneReload"
+            v-bind="epicPanelHandlers"
+          />
           <TaskDetailPanel
+            v-else
             docked
             :open="Boolean(openTaskKey)"
             :task-key="openTaskKey"
@@ -843,9 +870,17 @@
       The sheet (below 1024px, or with the pane hidden). Mounted from the first render, before the dialogs below: a
       portal's place in <body> is fixed when it mounts, and the Move dialog must stay above it.
     -->
+    <TaskEpicPanel
+      :open="openIsEpic && paneDocked === false && !modalOpen"
+      :epic-key="openIsEpic ? openTaskKey : ''"
+      :project-id="openIsEpic ? openTaskProject : ''"
+      :projects="realProjects"
+      :reload-token="paneReload"
+      v-bind="epicPanelHandlers"
+    />
     <TaskDetailPanel
-      :open="Boolean(openTaskKey) && paneDocked === false && !modalOpen"
-      :task-key="openTaskKey"
+      :open="Boolean(openTaskKey) && !openIsEpic && paneDocked === false && !modalOpen"
+      :task-key="openIsEpic ? '' : openTaskKey"
       :hint="openTaskHint"
       :task-project="openTaskProject"
       :projects="realProjects"
@@ -869,6 +904,9 @@
       :has-previous="modalIndex > 0"
       :has-next="modalIndex >= 0 && modalIndex < modalOrder.length - 1"
       :page-link="modalPageLink"
+      :project-name="openEpicProject?.name || ''"
+      :can-manage="Boolean(openEpicProject?.canManage)"
+      :reload-token="paneReload"
       @close="closeTaskModal"
       @step="stepTaskModal"
       @navigate="onModalNavigate"
@@ -939,6 +977,7 @@
       :project-id="singleProjectId"
       :project-name="sortProjectName"
       :sort-enabled="sortEnabled"
+      :can-manage="Boolean(settingsLink)"
       :organization-id="listOrganizationId || ''"
       @close="onMeetingClose"
     />
@@ -1010,6 +1049,7 @@ import {
   savePanePrefs,
   stepTaskKey,
 } from '~/lib/task-pane'
+import { epicPageLink, epicPanelQuery, isEpicKey } from '~/lib/task-epic'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, isQuickCreateKey, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
@@ -1087,6 +1127,8 @@ export default {
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
       showLibrary: false,
+      // Stage 12J: From library on an epic: its project and epic instead of the list's.
+      libraryOverride: null,
       // Plan with AI's missing tasks opening From library: { epicId, titles } (null for New task ▾ From library).
       librarySuggestion: null,
       // What the new task's description starts with (`?text=`, the command palette's "Create task" from a search).
@@ -1452,6 +1494,33 @@ export default {
     openTaskHint() {
       return this.tasks.find((task) => task.key === this.openTaskKey) || null
     },
+    /** Stage 12J: `?task=` names an epic (`KEY-E<n>`): the epic panel and the epic's large view show it. */
+    openIsEpic() {
+      return isEpicKey(this.openTaskKey)
+    },
+    openEpicProject() {
+      return this.openIsEpic ? this.realProjects.find((project) => project.id === this.openTaskProject) || null : null
+    },
+    /** The one epic the list is filtered to (a project's epic preset or filter), for "Open epic". */
+    filteredEpic() {
+      const id = this.state.epic
+      if (!this.singleProjectId || !id || id === 'none' || id.includes(',')) return null
+      const epic = this.epics.find((item) => item.id === id)
+      return epic ? { key: epic.key, projectId: this.singleProjectId } : null
+    },
+    /** What the epic panel asks of the page (docked and sheet). */
+    epicPanelHandlers() {
+      return {
+        onClose: this.closeTaskPanel,
+        onOpenFull: (epic) => this.openEpicPanel({ key: epic.key, projectId: this.openTaskProject }, { full: true }),
+        onOpenTask: (task) => this.$router.push(this.taskLink(task)),
+        onOpenEpic: (epic) => this.openEpicPanel(epic),
+        onAddTask: (epic) => this.openEpicCreate(epic),
+        onFromLibrary: (epic) => this.openEpicLibrary(epic),
+        onOpenMap: (epic) => this.openEpicMap(epic),
+        onChanged: () => this.refresh(),
+      }
+    },
     /** The large task modal is open (`?full=1` with a task). */
     modalOpen() {
       return this.$route.query.full === '1' && Boolean(this.openTaskKey)
@@ -1480,6 +1549,7 @@ export default {
     },
     modalPageLink() {
       if (!this.openTaskKey) return null
+      if (this.openIsEpic) return epicPageLink({ key: this.openTaskKey, projectId: this.openTaskProject })
       const space = this.openTaskProject
       return taskHref(
         { key: this.openTaskKey, projectId: space && space !== PERSONAL_SPACE ? space : null },
@@ -1517,9 +1587,11 @@ export default {
     },
     /** The library dialog's project: the one in view, else the first real project. */
     libraryProjectId() {
+      if (this.libraryOverride) return this.libraryOverride.projectId
       return this.singleProjectId || ''
     },
     libraryEpicId() {
+      if (this.libraryOverride) return this.libraryOverride.epicId
       if (this.librarySuggestion) return this.librarySuggestion.epicId
       const epic = this.state.epic
       return this.singleProjectId && epic && epic !== 'none' ? epic : ''
@@ -2321,6 +2393,16 @@ export default {
     onModalNavigate(location, options = {}) {
       const query = { ...this.$route.query }
       const path = typeof location === 'string' ? location.split('?')[0] : location?.path || ''
+      // Stage 12J: another epic, a task of an epic, its map or (after Delete) the list, from the epic's large view.
+      const epicKey = /^\/tasks\/epics\/([^/]+)$/.exec(path)?.[1]
+      if (epicKey && typeof location === 'object') {
+        this.openEpicPanel({ key: epicKey.toUpperCase(), projectId: location.query?.project }, { full: true })
+        return
+      }
+      if (path === '/tasks' && typeof location === 'object' && location.query?.mapEpic) {
+        this.openEpicMap({ key: location.query.mapEpic, projectId: location.query.project })
+        return
+      }
       const key = /^\/tasks\/([^/]+)$/.exec(path)?.[1]
       if (key && !options.deleted && !['personal', 'mine', 'settings', 'epics'].includes(key.toLowerCase())) {
         const project = typeof location === 'object' ? location.query?.project : ''
@@ -2442,13 +2524,41 @@ export default {
 
     /** New task ▾ From library (Stage 12F): opens on the project and epic in view. */
     openLibrary() {
+      this.libraryOverride = null
       this.librarySuggestion = null
       this.showLibrary = true
     },
     /** Plan with AI's missing tasks → From library on that epic, the blueprints with those titles ticked (#287). */
     openPlanLibrary({ epicId, titles }) {
+      this.libraryOverride = null
       this.librarySuggestion = { epicId: epicId || '', titles: Array.isArray(titles) ? titles : [] }
       this.showLibrary = true
+    },
+
+    /** Stage 12J: opens an epic in the pane / sheet over this list (`full`: the large view). */
+    openEpicPanel(epic, options = {}) {
+      if (!epic?.key) return
+      clearTimeout(this.rowClickTimer)
+      const projectId = epic.projectId || this.openTaskProject || this.singleProjectId
+      this.$router.push({ query: epicPanelQuery(this.$route.query, { key: epic.key, projectId }, options) })
+    },
+    /** + Task on an epic: New task in its project and epic. */
+    openEpicCreate(epic) {
+      this.createEpicId = epic.id
+      this.createTitle = ''
+      this.openCreate(epic.projectId)
+    },
+    openEpicLibrary(epic) {
+      this.librarySuggestion = null
+      this.libraryOverride = { projectId: epic.projectId, epicId: epic.id }
+      this.showLibrary = true
+    },
+    /** Map on an epic: the epic's map in its project (the pane closes). */
+    openEpicMap(epic) {
+      const next = { ...this.state, layout: 'map', project: epic.projectId }
+      const query = { ...this.viewQueryFor(next), mapEpic: epic.key }
+      this.state = next
+      this.$router.push({ query })
     },
 
     /** After adding from the library: show where the tasks went (the project, and the epic when one was picked). */

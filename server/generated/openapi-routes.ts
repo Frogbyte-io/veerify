@@ -24394,7 +24394,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Array of epics. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+          "description": "Array of epics. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area, parentEpicId, parent, children, leadUserId, lead (id, name, image), summary (AI summary of a long description, or null)"
         },
         "400": {
           "description": "Invalid query"
@@ -24476,6 +24476,11 @@ export const openapiPaths = {
                   "type": "string",
                   "nullable": true,
                   "description": "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)"
+                },
+                "leadUserId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "The epic's lead: someone who can open the project (400 EPIC_LEAD otherwise)"
                 }
               }
             }
@@ -24484,7 +24489,7 @@ export const openapiPaths = {
       },
       "responses": {
         "201": {
-          "description": "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)"
+          "description": "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status, done, total), leadUserId, lead (id, name, image), summary (text, generatedAt: AI summary of a long description, or null)"
         },
         "400": {
           "description": "Validation failed"
@@ -24556,7 +24561,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get an epic",
-      "description": "One epic by id or key (VEER-E12, any case), with task counts per status. Its tasks: list tasks with `epic=<id>`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "One epic by id or key (VEER-E12, any case), with task counts per status. Its tasks: list tasks with `epic=<id>`; its comments and activity: `…/comments`, `…/activity`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTaskEpic",
       "security": [
         {
@@ -24587,7 +24592,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)"
+          "description": "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status, done, total), leadUserId, lead (id, name, image), summary (text, generatedAt: AI summary of a long description, or null)"
         },
         "401": {
           "description": "Not authenticated"
@@ -24605,7 +24610,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Update an epic",
-      "description": "Changes any of title, description, status (open or closed) and target date. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Changes any of title, description, status (open or closed), target date, area, parent and lead. Each change is recorded in the epic's activity (`GET …/activity`). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskEpic",
       "security": [
         {
@@ -24673,6 +24678,11 @@ export const openapiPaths = {
                   "type": "string",
                   "nullable": true,
                   "description": "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)"
+                },
+                "leadUserId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "The epic's lead: someone who can open the project (400 EPIC_LEAD otherwise); null clears it"
                 }
               }
             }
@@ -24694,6 +24704,419 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}/activity": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Epic activity",
+      "description": "Who changed what on the epic, newest first (at most 200). Kinds: created, title, description, status, target_date, lead, area, parent, comment_deleted; `data` holds from / to (area and parent also the name they had). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listEpicActivity",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of activity rows: id, kind, data, actor (id, name), createdAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}/comments": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List epic comments",
+      "description": "The epic's comments, oldest first. `kind` is `comment` (written by someone; mentions in `body` are `@[Name](user:<id>)`) or `recap` (the decisions a meeting took about the epic's tasks, with `meetingId`). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listEpicComments",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of comments. Comment: id, epicId, kind (comment, recap), meetingId, author (id, name, image), body, createdAt, updatedAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Comment on an epic",
+      "description": "Adds a comment. People mentioned as `@[Name](user:<id>)` must be able to open the project and are notified; the epic's lead, its creator and earlier commenters are told about the comment. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createEpicComment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20000,
+                  "description": "Markdown; mention people as @[Name](user:<id>)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Comment created. Comment: id, epicId, kind, meetingId, author, body, createdAt, updatedAt"
+        },
+        "400": {
+          "description": "Validation failed, or a mentioned person cannot open the project"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}/comments/{commentId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete an epic comment",
+      "description": "Deletes your own comment; project admins can delete any comment, recaps too. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteEpicComment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        },
+        {
+          "in": "path",
+          "name": "commentId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not your comment and not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, epic or comment not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Edit an epic comment",
+      "description": "Changes the text of your own comment (recaps cannot be edited). People newly mentioned are notified. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateEpicComment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        },
+        {
+          "in": "path",
+          "name": "commentId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20000
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The updated comment"
+        },
+        "400": {
+          "description": "Validation failed, or a mentioned person cannot open the project"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not your comment, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, epic or comment not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}/images": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Upload an image for an epic's description",
+      "description": "Stores an image for the epic and returns its URL and the markdown to put in the description (`![name](/api/tasks/images/<id>)`). Send the image bytes as the request body with its `Content-Type` (PNG, JPEG, WebP or GIF, at most 10 MB) and its file name in `name`. The bytes must match the type; metadata is removed. Any project member with Tasks on may upload; the image is served to whoever can open the project's Tasks. Rate limited to 30 uploads per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "uploadEpicImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        },
+        {
+          "in": "query",
+          "name": "name",
+          "schema": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "The image's file name (default: image)"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/jpeg": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/webp": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/gif": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ id, url, markdown, fileName, contentType, sizeBytes, width, height }`"
+        },
+        "400": {
+          "description": "Not an image of an allowed type, or the bytes do not match it"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Project or epic not found"
+        },
+        "413": {
+          "description": "Larger than 10 MB"
+        },
+        "429": {
+          "description": "Too many uploads"
         }
       }
     }

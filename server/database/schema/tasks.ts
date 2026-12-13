@@ -230,6 +230,8 @@ export const taskImage = pgTable(
     id: text('id').primaryKey(),
     // Null once the task is gone for good: the cleanup job then removes the bytes and the row.
     taskId: text('task_id').references(() => task.id, { onDelete: 'set null' }),
+    // Stage 12J: an image in an epic's description instead (null once the epic is deleted; then cleaned up).
+    epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     storageKey: text('storage_key').notNull(),
     fileName: text('file_name').notNull(),
     contentType: text('content_type').notNull(),
@@ -243,6 +245,7 @@ export const taskImage = pgTable(
   },
   (table) => ({
     taskIdx: index('task_image_task_idx').on(table.taskId),
+    epicIdx: index('task_image_epic_idx').on(table.epicId),
   })
 )
 
@@ -312,6 +315,14 @@ export const epic = pgTable(
     // Stage 12G: the epic's area (its tasks inherit it) and its parent epic (one level, same project; see epics.ts).
     areaId: text('area_id').references((): AnyPgColumn => taskArea.id, { onDelete: 'set null' }),
     parentEpicId: text('parent_epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
+    // Stage 12J: the epic's lead (optional; someone who can open the project when set).
+    leadUserId: text('lead_user_id').references(() => user.id, { onDelete: 'set null' }),
+    // AI summary of a long description (Stage 12J, same rule and job as tasks, see `task.description_summary`).
+    descriptionSummary: text('description_summary'),
+    descriptionSummaryHash: text('description_summary_hash'),
+    descriptionSummaryAt: timestamp('description_summary_at'),
+    descriptionSummaryTriedHash: text('description_summary_tried_hash'),
+    descriptionSummaryTriedAt: timestamp('description_summary_tried_at'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -326,6 +337,62 @@ export const epic = pgTable(
     parentIdx: index('epic_parent_idx').on(table.parentEpicId),
     areaIdx: index('epic_area_idx').on(table.areaId),
     parentCheck: check('epic_parent_check', sql`${table.parentEpicId} is null or ${table.parentEpicId} <> ${table.id}`),
+    leadIdx: index('epic_lead_idx').on(table.leadUserId),
+  })
+)
+
+/**
+ * A comment on an epic (Stage 12J). `comment`: written by someone, mentions as `@[Name](user:<id>)`. `recap`: the
+ * decisions a meeting took about the epic's tasks (12H), one per meeting and epic (`meeting_id` is the
+ * `task_meeting` id; no foreign key, the recap stays when meetings are cleaned up).
+ */
+export const epicComment = pgTable(
+  'epic_comment',
+  {
+    id: text('id').primaryKey(),
+    epicId: text('epic_id')
+      .notNull()
+      .references(() => epic.id, { onDelete: 'cascade' }),
+    authorUserId: text('author_user_id').references(() => user.id, { onDelete: 'set null' }),
+    // 'comment' | 'recap'
+    kind: text('kind').notNull().default('comment'),
+    meetingId: text('meeting_id'),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    deletedAt: timestamp('deleted_at'),
+  },
+  (table) => ({
+    epicIdx: index('epic_comment_epic_idx').on(table.epicId, table.createdAt),
+    recapUnique: uniqueIndex('epic_comment_recap_idx')
+      .on(table.epicId, table.meetingId)
+      .where(sql`${table.kind} = 'recap'`),
+    kindCheck: check('epic_comment_kind_check', sql`${table.kind} in ('comment','recap')`),
+    recapCheck: check('epic_comment_recap_check', sql`(${table.kind} = 'recap') = (${table.meetingId} is not null)`),
+  })
+)
+
+/** Who changed what on an epic, and when (Stage 12J; `lib/task-epic.ts` lists the kinds). */
+export const epicActivity = pgTable(
+  'epic_activity',
+  {
+    id: text('id').primaryKey(),
+    epicId: text('epic_id')
+      .notNull()
+      .references(() => epic.id, { onDelete: 'cascade' }),
+    actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    epicIdx: index('epic_activity_epic_idx').on(table.epicId, table.createdAt),
   })
 )
 
@@ -830,6 +897,8 @@ export const taskSuggestionDismissal = pgTable(
 
 export type TaskRow = typeof task.$inferSelect
 export type EpicRow = typeof epic.$inferSelect
+export type EpicCommentRow = typeof epicComment.$inferSelect
+export type EpicActivityRow = typeof epicActivity.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect

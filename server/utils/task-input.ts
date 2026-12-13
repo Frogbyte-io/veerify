@@ -518,6 +518,8 @@ const epicFields = {
   // Stage 12G: an area of the project, and a top-level epic of the project to nest under (one level).
   areaId: z.string().min(1).max(200).nullable(),
   parentEpicId: z.string().min(1).max(200).nullable(),
+  // Stage 12J: the epic's lead, someone who can open the project.
+  leadUserId: z.string().min(1).max(200).nullable(),
 }
 
 export const createEpicSchema = z.object({
@@ -527,6 +529,7 @@ export const createEpicSchema = z.object({
   targetDate: epicFields.targetDate.optional(),
   areaId: epicFields.areaId.optional(),
   parentEpicId: epicFields.parentEpicId.optional(),
+  leadUserId: epicFields.leadUserId.optional(),
 })
 
 export const updateEpicSchema = createEpicSchema
@@ -547,6 +550,10 @@ export const createTaskCommentSchema = z.object({
 export const updateTaskCommentSchema = createTaskCommentSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+/** Stage 12J: a comment on an epic (no Internal: epics never leave Veerify). */
+export const createEpicCommentSchema = z.object({ body: commentBody })
+export const updateEpicCommentSchema = createEpicCommentSchema
 
 export const addTaskLinkSchema = z.object({
   kind: z.enum(TASK_LINK_KINDS).optional(),
@@ -691,6 +698,7 @@ export type ChecklistChangesInput = z.infer<typeof checklistChangesSchema>
 export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
+export type CreateEpicCommentInput = z.infer<typeof createEpicCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
 export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
 export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>

@@ -402,6 +402,25 @@ null }`).
    `GET …/epics/{epicKey}/map` (the epic's tasks, linked tasks outside it and the dependency edges) are what the Map
    layout draws; `set_task_dependencies` adds the arrows.
 
+### "Write an update on the epic and tag its lead"
+
+An epic has its own page (Stage 12J): a lead, a description with an AI summary when it is long, its tasks, the epics
+inside it, comments and an activity history. All of it is on the epic routes (`call_api`, project access with Tasks
+on):
+
+1. `GET /api/tasks/projects/{projectId}/epics/{epicKey}` returns the epic with `leadUserId`, `lead`, `summary`
+   (`{ text, generatedAt }` or null; read `description` before acting on it), `children` (each with `done` and
+   `total`) and `counts`. Its tasks: `GET /api/tasks/projects/{projectId}?epic={epicId}` (each with `readiness` and
+   `needs`).
+2. `PATCH …/epics/{epicKey}` `{ "leadUserId": "…" }` sets the lead (someone who can open the project; 400 `EPIC_LEAD`
+   otherwise, `null` clears it). Every change is in `GET …/epics/{epicKey}/activity`.
+3. `GET` / `POST …/epics/{epicKey}/comments` read and add comments (`{ "body": "…" }`; mention people as
+   `@[Name](user:<id>)`, ids from `GET …/assignees`). Mentioned people are notified; the lead, the creator and earlier
+   commenters hear about the comment. `PATCH` / `DELETE …/comments/{commentId}` edit or delete your own. Comments with
+   `kind: "recap"` are the decisions a weekly meeting took about the epic's tasks.
+4. Images for the description: `POST …/epics/{epicKey}/images` (raw image body, like task images), then put the
+   returned `markdown` in the description with `PATCH`.
+
 ### "Plan this project with an agent, and let people approve it"
 
 Planning reads the whole project and suggests many changes at once; people decide (Stage 12I).

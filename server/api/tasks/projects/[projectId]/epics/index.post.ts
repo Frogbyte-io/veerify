@@ -31,8 +31,9 @@
  *               targetDate: { type: string, format: date, nullable: true }
  *               areaId: { type: string, nullable: true, description: "An area of this project; its tasks take it unless they choose their own" }
  *               parentEpicId: { type: string, nullable: true, description: "A top-level epic of this project to nest under (one level; 400 EPIC_NESTING otherwise)" }
+ *               leadUserId: { type: string, nullable: true, description: "The epic's lead: someone who can open the project (400 EPIC_LEAD otherwise)" }
  *     responses:
- *       201: { description: "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status)" }
+ *       201: { description: "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total, areaId, area (effective: own or the parent's), parentEpicId, parent (id, key, title), children (id, key, title, status, done, total), leadUserId, lead (id, name, image), summary (text, generatedAt: AI summary of a long description, or null)" }
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "No access to this project, or Tasks is off" }
