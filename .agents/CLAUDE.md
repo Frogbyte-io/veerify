@@ -316,6 +316,11 @@ project is a filter (`lib/task-view-config.ts`).
 - AI summaries (12K, `server/services/tasks/summary.ts`, job `tasks:summaries`): long descriptions (`lib/task-summary.ts`)
   get one or two sentences from the workspace key, stored with the description's SHA-256 and shown only while it
   matches. Never log descriptions or summaries; never bump `updated_at` when writing one.
+- Epic page (Stage 12J, `docs/plans/2026-12-12-task-planning/stage-12j-epic-page.md`): `?task=KEY-E<n>` opens an
+  epic wherever a task opens (`isEpicKey`, `TaskEpicPanel` / `TaskEpicFullView`, both on `TaskEpicBody`); build links
+  with `epicPanelQuery` / `epicPageLink` (`lib/task-epic.ts`). Epic comments (`epic_comment`, recaps from meetings via
+  `postEpicRecaps`) and activity (`epic_activity`) live in `server/services/tasks/epic-comments.ts`; record activity
+  with `recordEpicActivity` in the write's transaction. Epic summaries run in the `tasks:summaries` job.
 - Description images (`task_image`, `server/services/tasks/images.ts`, `lib/task-images.ts`): pasted, dropped or picked
   on the task page, checked like feedback attachments (images only, 10 MB), linked as
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
@@ -777,6 +782,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/tasks/projects/[projectId]/[taskRef]/images`, `GET /api/tasks/images/[imageId]`                          | Required | Upload: anyone who can open the task (raw image body, 10 MB, 30/min per user). Read: whoever can open the task now (else 404)                                                                                          |
 | `/api/tasks/library` (+ `/blueprints`, `/kits`, `/starter-kit`)                                                     | Required | Any workspace member reads and edits the task library (Stage 12F); deleting a blueprint or kit: its creator or owners/admins                                                                                           |
 | `/api/tasks/projects/[projectId]/from-library`, `…/[taskRef]/save-to-library`                                       | Required | Project access with Tasks on: add tasks from the library (variables, kit order) and save a task as a blueprint (personal tasks too)                                                                                    |
+| `/api/tasks/projects/[projectId]/epics/[epicRef]/comments` (+ `/[commentId]`), `…/activity`, `…/images`             | Required | Project members with Tasks on: read and add comments, edit and delete their own (project admins delete any), read activity, upload description images                                                                  |
 | `POST /api/tasks/title-suggestion`                                                                                  | Required | Project access with Tasks on (`projectId`), else a workspace member; 20/min per user; uses the workspace AI key and budget                                                                                             |
 | `GET /api/tasks/list`, `GET /api/tasks/counts`                                                                      | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
 | `/api/tasks/views/builtin` (+ `/[key]`)                                                                             | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves (`target: me`, the default); the workspace default (`target: workspace`) is owners/admins only                                                     |

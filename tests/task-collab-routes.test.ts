@@ -177,7 +177,7 @@ describe('epic routes', () => {
     mocks.updateEpic.mockResolvedValue({ ...epic, status: 'closed' })
     const handler = await route('projects/[projectId]/epics/[epicRef].patch')
     await handler(event)
-    expect(mocks.updateEpic).toHaveBeenCalledWith('p1', 'e1', { status: 'closed' })
+    expect(mocks.updateEpic).toHaveBeenCalledWith('p1', 'e1', { status: 'closed' }, 'u1')
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
 

@@ -72,18 +72,16 @@ export async function recordEpicActivity(
 ): Promise<void> {
   if (!entries.length) return
   const at = new Date()
-  await tx
-    .insert(epicActivity)
-    .values(
-      entries.map((entry) => ({
-        id: randomUUID(),
-        epicId,
-        actorUserId,
-        kind: entry.kind,
-        data: entry.data,
-        createdAt: at,
-      }))
-    )
+  await tx.insert(epicActivity).values(
+    entries.map((entry) => ({
+      id: randomUUID(),
+      epicId,
+      actorUserId,
+      kind: entry.kind,
+      data: entry.data,
+      createdAt: at,
+    }))
+  )
 }
 
 /** What an update changed, as activity rows; area and parent carry the name they had at the time. */

@@ -124,4 +124,35 @@ todo }` from the epic's live tasks.
 
 ## Decisions made without the user
 
-(Filled in while building.)
+1. **Epics reuse the task's URL parameters** (`?task=KEY-E<n>&taskProject=…`, `&full=1`) instead of a new `?epic=`.
+   Every place that opens the pane, the sheet or the large view, Back, Close and shared links work for epics without
+   a second set of wiring, and epic keys never collide with task keys (`parseEpicRef` / `parseTaskRef`).
+2. **The side column is left as it is** (an epic there stays a filter). With an epic filtered, the list's header shows
+   **Open epic** next to the title, which is one click from the column. #287 is changing that column's epic list in
+   parallel (nesting); a second button in the same rows would collide with it.
+3. **No mention table for epic comments.** Who to notify is the difference between the text before and after the
+   write, decided under the epic's row lock. Tasks keep `task_mention` because descriptions and GitHub sync need the
+   stored rows; epics have neither, so a table would only duplicate the text.
+4. **Who hears about an epic comment:** mentioned people (`task_mention`) and the lead, the creator and earlier
+   commenters (`task_activity`), checked for project access right before sending. Epics have no followers list; these
+   three are the people who care, without a new table and settings. Notifications link to the epic's page.
+5. **Recap comments** are written when the meeting's recap goes out (the same three places that queue the Discord
+   recap), grouped by the epic each task is in at that moment, one per meeting and epic (unique index), authored by
+   whoever started the meeting and without notifications. `meeting_id` has no foreign key, so a recap outlives the
+   meeting row.
+6. **Epic images use `task_image`** with a new nullable `epic_id` (a row has a task or an epic). The read route, the
+   markdown and the cleanup stay one path; an epic's images are served to anyone who can open the project's Tasks and
+   are cleaned up once the epic is deleted. The panel shows images; uploading is in the full view's editor.
+7. **Progress and the risk hint are computed in the browser** from the epic's task list (`lib/task-epic.ts`), which the
+   page loads anyway, so the epic DTO and list reads stay as cheap as before. The rule is deliberately simple
+   (target passed with open tasks, or target within 14 days and a blocked task) and unit tested; agents can apply it
+   from the same data.
+8. **Epic summaries run in the same `tasks:summaries` job** (`runEpicSummaries` after `runTaskSummaries`), with the
+   same rule, debounce, retry and budget, so there is no new job or setting.
+9. **Activity rows are written in the update's transaction** against the locked row, only for fields that really
+   changed. Tasks moving in or out of an epic stay in the tasks' own activity.
+10. **The large view of an epic has no previous / next**: epics are not part of the list's order.
+11. **From the meeting**, the epic opens in a sheet over it; its ⤢ and task rows open their pages in a new tab, so
+    the meeting keeps running.
+12. **The OAuth connection's tools are unchanged**; personal-key agents reach every epic route through `call_api`
+    (`docs/mcp.md`, "Write an update on the epic and tag its lead").
