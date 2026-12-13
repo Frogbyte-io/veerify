@@ -5,7 +5,7 @@
  * workspace (plus personal tasks), or for an OAuth grant's projects, and applies "Not now" (`task_suggestion_dismissal`).
  */
 import { createError } from 'h3'
-import { and, eq, gte, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { isOpenStatus } from '~/lib/task-dependencies'
 import {
   isDueNotStarted,
@@ -27,8 +27,8 @@ import { listTaskProjectRefs, listTasksAcross, type TaskDto } from './tasks'
 const MINE_LIMIT = 300
 /** How far back a finished task still makes its area (or project) one of yours. */
 const WORKED_WITHIN_DAYS = 30
-/** Unowned ready tasks read before keeping those in your areas (at most 3 are shown). */
-const GRAB_CANDIDATES_READ = 60
+/** Unowned ready tasks in your areas read (at most 3 are shown, after dismissals and picks). */
+const GRAB_CANDIDATES_READ = 20
 
 /**
  * Where your unowned ready tasks come from: your areas. Per project you work in (an open task assigned to you, or one
@@ -70,6 +70,16 @@ export async function suggestionAreasFor(
   }
   for (const [projectId, areas] of places) if (!areas?.size) places.set(projectId, null)
   return places
+}
+
+/** Tasks of the whole projects (null) or, per project, of your areas there (effective area). */
+function inYourAreasCondition(places: Map<string, Set<string> | null>): SQL {
+  const whole = [...places].filter(([, areas]) => areas === null).map(([projectId]) => projectId)
+  const parts: SQL[] = whole.length ? [inArray(task.projectId, whole)] : []
+  for (const [projectId, areas] of places) {
+    if (areas?.size) parts.push(and(eq(task.projectId, projectId), inArray(effectiveTaskAreaId, [...areas]))!)
+  }
+  return or(...parts) ?? sql`false`
 }
 
 /** Who (other than `userId`) is assigned to each of these tasks, by task id; open tasks only. */
@@ -178,6 +188,8 @@ export async function suggestionsIn(
         personalOwnerId: null,
         actorUserId: userId,
         filters: { assignee: 'none', status: ['todo'], readiness: 'ready' },
+        // Your areas in SQL, so tasks of other areas never use up the read.
+        where: inYourAreasCondition(places),
         sort: 'due',
         limit: GRAB_CANDIDATES_READ,
         offset: 0,
@@ -185,12 +197,8 @@ export async function suggestionsIn(
       listTaskProjectRefs(worked),
     ])
     const names = new Map(refs.map((ref) => [ref.id, ref.name]))
-    const inYourAreas = (t: TaskDto) => {
-      const areas = places.get(t.projectId ?? '')
-      return areas === null || Boolean(t.area && areas?.has(t.area.id))
-    }
     const unlocksOf = (t: TaskDto) => openUnlocks(t).length
-    const ordered = grabs.filter(inYourAreas).sort((a, b) => unlocksOf(b) - unlocksOf(a))
+    const ordered = [...grabs].sort((a, b) => unlocksOf(b) - unlocksOf(a))
     for (const t of ordered) {
       candidates.push({
         kind: 'grab',

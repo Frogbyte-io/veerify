@@ -6,10 +6,11 @@
       :variant="chip.kind === 'ready' ? 'info' : 'outline'"
       :class="chipClass(chip.kind)"
       :title="chip.title"
+      :aria-label="iconOnly(chip) ? chip.text : undefined"
       :data-testid="`task-chip-${chip.kind}`"
     >
       <Icon v-if="chip.icon" :name="chip.icon" class="shrink-0" />
-      <span class="min-w-0 truncate">{{ chip.text }}</span>
+      <span class="min-w-0 truncate" :class="iconOnly(chip) ? 'max-sm:hidden' : ''">{{ chip.text }}</span>
     </Badge>
   </span>
 </template>
@@ -27,6 +28,8 @@ export default {
   name: 'TaskStateChips',
   props: {
     task: { type: Object, required: true },
+    /** On phones the Ready chip shows only its icon (its text is the tooltip and aria-label): list rows keep one line. */
+    compactReady: { type: Boolean, default: false },
   },
   computed: {
     chips() {
@@ -55,7 +58,7 @@ export default {
           text: dependency.text,
           title:
             dependency.kind === 'ready'
-              ? 'Nothing it needs is still open'
+              ? `${dependency.text}: nothing it needs is still open`
               : `Needs first: ${open.map((ref) => `${ref.key} ${ref.title}`).join(', ') || 'a task you cannot open'}`,
         })
       }
@@ -63,6 +66,9 @@ export default {
     },
   },
   methods: {
+    iconOnly(chip) {
+      return this.compactReady && chip.kind === 'ready'
+    },
     chipClass(kind) {
       // As tall as the line it sits on. Badges never shrink by default; these do (and truncate their text), so a chip
       // never paints over its neighbours when the meta line is short of room. Only the text span shrinks (start-aligned,

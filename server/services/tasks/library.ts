@@ -236,12 +236,15 @@ async function assertBlueprintsOf(tx: Tx, organizationId: string, ids: string[])
   if (rows.length !== new Set(ids).size) fail(400, ErrorCode.VALIDATION_ERROR, 'Unknown blueprint in the list')
 }
 
-/** Inserts a blueprint (the caller holds the library lock and checked the cap). */
-/** A blueprint's area name as stored: spaces collapsed, at most 40 characters, null for none. */
+/**
+ * A blueprint's area name as stored: spaces collapsed, at most 40 characters, null for none. The routes' schema does
+ * the same; services called directly (MCP, Save to library, tests) rely on this.
+ */
 function blueprintAreaName(value: string | null | undefined): string | null {
   return normalizeAreaName(value ?? '').slice(0, AREA_NAME_MAX) || null
 }
 
+/** Inserts a blueprint (the caller holds the library lock and checked the cap). */
 async function insertBlueprint(
   tx: Tx,
   organizationId: string,

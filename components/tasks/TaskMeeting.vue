@@ -70,7 +70,7 @@
     </div>
     <div
       v-else
-      class="relative grid min-h-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_280px]"
+      class="relative grid min-h-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)_280px]"
     >
       <!-- Agenda (from 768px; phones step with Back / Next). -->
       <nav class="hidden content-start gap-0.5 overflow-y-auto border-r bg-card p-2 md:grid" aria-label="Agenda">
@@ -93,7 +93,8 @@
             <Icon v-if="index < stepIndex" name="lucide:check" class="h-3 w-3" />
             <template v-else>{{ index + 1 }}</template>
           </span>
-          <span class="truncate">{{ entry.name }}</span>
+          <!-- Step names wrap rather than truncate (the rail is wide enough for most on one line). -->
+          <span class="min-w-0 break-words leading-snug">{{ entry.name }}</span>
           <span class="font-mono text-xs text-muted-foreground tabular-nums">{{ entry.count }}</span>
         </button>
       </nav>
@@ -101,7 +102,9 @@
       <!-- The step. -->
       <section class="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto]" data-testid="task-meeting-stage">
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b px-5 py-3">
-          <h2 class="text-base font-semibold" data-testid="task-meeting-step-title">{{ step.name }}</h2>
+          <h2 class="min-w-0 break-words text-base font-semibold" data-testid="task-meeting-step-title">
+            {{ step.name }}
+          </h2>
           <span class="text-xs text-muted-foreground">Step {{ stepIndex + 1 }} of {{ steps.length }}</span>
         </div>
 
@@ -1000,11 +1003,18 @@ export default {
       if (!task?.id) return
       await this.decide({ step: 'missing', action: 'create', taskId: task.id }, { advance: false })
     },
-    /** Tasks added from the library count as created in the meeting, one decision each (each can be undone). */
+    /**
+     * Tasks added from the library count as created in the meeting, one decision each (each can be undone). Every
+     * task is tried (one at a time, after any decision still saving); the ones that could not be logged are named.
+     */
     async onLibraryAdded({ created } = {}) {
+      const missed = []
       for (const task of created || []) {
-        if (!(await this.decide({ step: 'missing', action: 'create', taskId: task.id }, { advance: false }))) break
+        while (this.busy) await new Promise((resolve) => setTimeout(resolve, 50))
+        const decision = await this.decide({ step: 'missing', action: 'create', taskId: task.id }, { advance: false })
+        if (!decision) missed.push(task.key)
       }
+      if (missed.length) toast.error(`Added, but not logged in this meeting: ${missed.join(', ')}`)
     },
     async finish() {
       if (this.busy || !this.meeting) return

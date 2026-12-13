@@ -87,7 +87,8 @@ export default defineEventHandler(async (event) => {
   const [tasks, people, hints, areas] = await Promise.all([
     loadTasksForSuggestion(
       project.id,
-      body.tasks.map((item) => item.id)
+      body.tasks.map((item) => item.id),
+      { areas: body.round === 'where' }
     ),
     listSortPeople(project),
     loadOwnerHints(project.id),

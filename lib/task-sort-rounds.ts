@@ -3,6 +3,7 @@
  * which cards a round shows, placing / undoing, the rule suggestions and the changes a finished sort makes. The sort
  * view (`TaskSortRounds`), the suggestion service and the MCP tool `sort_tasks` all use these, so they agree.
  */
+import { escapeRegExp } from './utils'
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, type TaskPriority, type TaskStatus, type TaskType } from './tasks'
 
 /** New tasks: created within this many days. */
@@ -415,10 +416,6 @@ function daysUntil(date: string, today: string): number {
 }
 
 const TYPE_PLURAL: Record<TaskType, string> = { bug: 'bugs', story: 'stories', task: 'tasks' }
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 /** Where: the area the task has (kept), else an area named in its title or description, else No area. */
 function whereRule(task: SortTask, areas: SortArea[]): { column: string; reason: string } {

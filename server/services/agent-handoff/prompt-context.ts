@@ -1,8 +1,9 @@
 /**
  * What the agent prompt says about a task beyond its own row (Stage 12C): epic, labels, links, and from the planning
- * stages (#287) its checklist (12B), the tasks it needs and unlocks (12A) and its area (12G). Read in the caller's
- * transaction where the data is the task's own (epic, labels, links, checklist, the Start rule's readiness and area);
- * needs / unlocks go through `dependencyInfoOfTasks`, which hides tasks of projects the person cannot open.
+ * stages (#287) its checklist (12B), the tasks it needs and unlocks (12A) and its area (12G). Epic, labels, links and
+ * checklist are read with the caller's executor (the handoff's transaction); needs / unlocks and the area come from
+ * `loadPromptLinkedParts`, which reads through the pool (`dependencyInfoOfTasks` hides tasks of projects the person
+ * cannot open), so a caller holding a transaction reads them before it opens one and passes them in.
  *
  * `agentRuleOf` gives `agentHandoffBlocker` its readiness and area inputs, so the panel and `handOffTask` apply the
  * same Start rule.
@@ -12,7 +13,7 @@ import { alias } from 'drizzle-orm/pg-core'
 import { db } from '~/server/database/drizzle'
 import { epic, task, taskArea, taskChecklistItem, taskDependency, taskLink } from '~/server/database/schema/tasks'
 import { labelsByTask } from '~/server/services/tasks/labels'
-import { areasOfTasks, effectiveTaskAreaId } from '~/server/services/tasks/areas'
+import { areasOfTasks } from '~/server/services/tasks/areas'
 import { dependencyInfoOfTasks } from '~/server/services/tasks/dependencies'
 import type { AgentHandoffRuleInput, AgentPromptInput, AgentPromptTaskRef } from '~/lib/agent-prompt'
 import { readinessOf, type TaskDependencyRef } from '~/lib/task-dependencies'
@@ -56,13 +57,28 @@ function toRefs(refs: TaskDependencyRef[]): AgentPromptTaskRef[] {
     .map((ref) => ({ key: ref.key, title: ref.title, done: ref.status === 'done' }))
 }
 
+/** Needs, unlocks (as `viewerUserId` may see them) and the effective area's name, through the pool. */
+export async function loadPromptLinkedParts(
+  row: PromptRow,
+  viewerUserId: string | null
+): Promise<Pick<KnownPromptParts, 'needs' | 'unlocks' | 'area'>> {
+  const [deps, areas] = await Promise.all([
+    dependencyInfoOfTasks([{ ...row, ownerUserId: row.ownerUserId ?? null }], viewerUserId),
+    areasOfTasks([{ id: row.id, projectId: row.projectId, areaId: row.areaId ?? null, epicId: row.epicId }]),
+  ])
+  const info = deps.get(row.id)
+  return { needs: info?.needs ?? [], unlocks: info?.unlocks ?? [], area: areas.get(row.id)?.name ?? null }
+}
+
 export async function loadAgentPromptContext(
   row: PromptRow,
   /** The task key prefix of the task's space (VEER, ME), for the epic key. */
   keyPrefix: string,
   executor: Tx | typeof db = db,
+  /** Everything the task DTO already carries: then only links and the checklist are read. */
   known?: KnownPromptParts,
-  /** Who the prompt is for: needs and unlocks in projects they cannot open are left out. */
+  /** Needs, unlocks and area read beforehand (`loadPromptLinkedParts`); else read here through the pool. */
+  linked?: Pick<KnownPromptParts, 'needs' | 'unlocks' | 'area'>,
   viewerUserId?: string | null
 ): Promise<AgentPromptContext> {
   const [links, checklist] = await Promise.all([
@@ -89,19 +105,15 @@ export async function loadAgentPromptContext(
           .limit(1)
       : []
   const labels = await labelsByTask([row], executor)
-  const [deps, areas] = await Promise.all([
-    dependencyInfoOfTasks([{ ...row, ownerUserId: row.ownerUserId ?? null }], viewerUserId),
-    areasOfTasks([{ id: row.id, projectId: row.projectId, areaId: row.areaId ?? null, epicId: row.epicId }]),
-  ])
-  const info = deps.get(row.id)
+  const parts = linked ?? (await loadPromptLinkedParts(row, viewerUserId ?? null))
   return {
     epic: epicRow ? { key: formatEpicKey(keyPrefix, epicRow.number), title: epicRow.title } : null,
     labels: (labels.get(row.id) ?? []).map((label) => label.name).sort((a, b) => a.localeCompare(b)),
     links,
     checklist,
-    needs: toRefs(info?.needs ?? []),
-    unlocks: toRefs((info?.unlocks ?? []).filter((ref) => ref.status !== 'done')),
-    area: areas.get(row.id)?.name ?? null,
+    needs: toRefs(parts.needs ?? []),
+    unlocks: toRefs((parts.unlocks ?? []).filter((ref) => ref.status !== 'done')),
+    area: parts.area ?? null,
   }
 }
 
@@ -124,26 +136,43 @@ function loadPromptChecklist(taskId: string, executor: Tx | typeof db) {
 }
 
 /**
- * The Start rule's task inputs, read now: readiness (open needs, counting every need, also those the person cannot
- * open) and whether the task's effective area lets agents work on it (no area: any). Project tasks only.
+ * The Start rule's task inputs, read now with `executor`: readiness (open needs, counting every need, also those the
+ * person cannot open; taken from `known.readiness` when the caller has it) and whether the task's effective area lets
+ * agents work on it (no area: any). The effective area is as `areasOfTasks` has it: the task's own area of its
+ * project, else its epic's, else that epic's parent's. Project tasks only.
  */
 export async function agentRuleOf(
   row: { id: string; status: string },
-  executor: Tx | typeof db = db
+  executor: Tx | typeof db = db,
+  known: { readiness?: AgentHandoffRuleInput['readiness'] } = {}
 ): Promise<Pick<AgentHandoffRuleInput, 'readiness' | 'agentArea'>> {
   const needed = alias(task, 'needed')
-  const [[open], [area]] = await Promise.all([
-    executor
-      .select({ n: sql<number>`count(*)::int` })
-      .from(taskDependency)
-      .innerJoin(needed, eq(needed.id, taskDependency.needsTaskId))
-      .where(and(eq(taskDependency.taskId, row.id), isNull(needed.deletedAt), ne(needed.status, 'done'))),
+  const openNeeds =
+    known.readiness !== undefined
+      ? null
+      : executor
+          .select({ n: sql<number>`count(*)::int` })
+          .from(taskDependency)
+          .innerJoin(needed, eq(needed.id, taskDependency.needsTaskId))
+          .where(and(eq(taskDependency.taskId, row.id), isNull(needed.deletedAt), ne(needed.status, 'done')))
+  // Only areas of the task's own project count, at every step (a stale id from before a move is skipped).
+  const areaId = sql`coalesce(
+    (select own.id from ${taskArea} own where own.id = ${task.areaId} and own.project_id = ${task.projectId}),
+    (select coalesce(ea.id, pa.id)
+       from ${epic} e
+       left join ${taskArea} ea on ea.id = e.area_id and ea.project_id = e.project_id
+       left join ${epic} p on p.id = e.parent_epic_id and p.project_id = e.project_id
+       left join ${taskArea} pa on pa.id = p.area_id and pa.project_id = p.project_id
+      where e.id = ${task.epicId} and e.project_id = ${task.projectId}))`
+  const [openRows, [area]] = await Promise.all([
+    openNeeds ?? Promise.resolve(null),
     executor
       .select({ agents: taskArea.agents })
       .from(task)
-      .innerJoin(taskArea, and(eq(taskArea.id, effectiveTaskAreaId), eq(taskArea.projectId, task.projectId)))
+      .innerJoin(taskArea, eq(taskArea.id, areaId))
       .where(eq(task.id, row.id))
       .limit(1),
   ])
-  return { readiness: readinessOf(row.status, Number(open?.n ?? 0)), agentArea: area ? area.agents : null }
+  const readiness = openRows ? readinessOf(row.status, Number(openRows[0]?.n ?? 0)) : (known.readiness ?? null)
+  return { readiness, agentArea: area ? area.agents : null }
 }

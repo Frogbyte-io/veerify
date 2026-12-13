@@ -6,6 +6,7 @@
         :class="chipClass"
         :disabled="disabled"
         :aria-label="`Area: ${label}`"
+        :title="`Area: ${label}`"
         data-testid="task-detail-area"
       >
         <template v-if="task.area">
@@ -29,7 +30,7 @@
         @select="pick(area.id)"
       >
         <span class="mr-2 h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorVar(area.color) }" />
-        <span class="truncate">{{ area.name }}</span>
+        <span class="truncate" :title="area.name">{{ area.name }}</span>
         <Icon v-if="area.id === task.areaId" name="lucide:check" class="ml-auto h-4 w-4" />
       </DropdownMenuItem>
       <template v-if="task.areaId">

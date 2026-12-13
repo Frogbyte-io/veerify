@@ -30,7 +30,7 @@
             :data-testid="`task-view-${view.id}`"
             @click="$emit('select-view', view.id)"
           >
-            <span class="min-w-0 flex-1 truncate">{{ view.name }}</span>
+            <span class="min-w-0 flex-1 truncate" :title="view.name">{{ view.name }}</span>
             <Icon
               v-if="view.visibility === 'workspace'"
               name="lucide:users"
@@ -96,7 +96,7 @@
         class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         :data-testid="`${testid}-mine`"
       >
-        <span class="min-w-0 flex-1 truncate">Your tasks in every project</span>
+        <span class="min-w-0 flex-1">Your tasks in every project</span>
         <Icon name="lucide:chevron-right" class="h-4 w-4 shrink-0" />
       </NuxtLink>
     </section>

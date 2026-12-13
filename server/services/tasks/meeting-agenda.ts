@@ -190,7 +190,8 @@ export async function buildMeetingAgenda(projectId: string, ctx: AgendaContext):
   const todo = await db
     .select({ id: task.id })
     .from(task)
-    .where(and(live, eq(task.status, 'todo'), unassigned))
+    // Ready only (no open need) in SQL, so blocked tasks never use up the read.
+    .where(and(live, eq(task.status, 'todo'), unassigned, readinessCondition('ready')))
     .orderBy(asc(task.position), asc(task.number))
     .limit(MEETING_LIMITS.unowned + stuckIds.size)
   let unownedIds = todo.map((row) => row.id).filter((id) => !stuckIds.has(id))

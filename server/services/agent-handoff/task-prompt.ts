@@ -60,7 +60,8 @@ export async function getTaskAgentPrompt(params: {
       unlocks: task.unlocks,
       area: task.area?.name ?? null,
     }),
-    personal ? Promise.resolve({}) : agentRuleOf(task),
+    // Readiness is on the DTO already; only the area's agents switch is read.
+    personal ? Promise.resolve({}) : agentRuleOf(task, db, { readiness: task.readiness }),
     params.organizationId && !personal ? getAgentWebhook(params.organizationId) : Promise.resolve(null),
     personal
       ? Promise.resolve([])

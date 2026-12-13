@@ -89,7 +89,12 @@ export async function loadSortCandidates(
 }
 
 /** Live tasks of the project among `ids`, as the suggestions need them. Others are left out. */
-export async function loadTasksForSuggestion(projectId: string, ids: string[]): Promise<SortTask[]> {
+/** The tasks of a suggestion request; with `areas`, also their own and effective area (the Where round only). */
+export async function loadTasksForSuggestion(
+  projectId: string,
+  ids: string[],
+  options: { areas?: boolean } = {}
+): Promise<SortTask[]> {
   if (!ids.length) return []
   const rows = await db
     .select({
@@ -126,7 +131,7 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
     list.push({ id: row.userId, name: '' })
     assigneesOf.set(row.taskId, list)
   }
-  const areas = await areasOfTasks(rows.map((row) => ({ ...row, projectId })))
+  const areas = options.areas ? await areasOfTasks(rows.map((row) => ({ ...row, projectId }))) : new Map()
   const order = new Map(ids.map((id, index) => [id, index]))
   return rows
     .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))

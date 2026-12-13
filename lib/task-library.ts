@@ -2,6 +2,7 @@
  * Task library (Stage 12F): limits, variables and pure helpers shared by the server, the library dialog, the library
  * settings and MCP. Blueprints and kits live per workspace (`task_blueprint`, `task_kit`, `task_kit_item`).
  */
+import { escapeRegExp } from './utils'
 import type { TaskPriority, TaskType } from './tasks'
 
 /** Blueprints one workspace can keep. */
@@ -151,7 +152,7 @@ export function blueprintsMatchingTitles(
       const pattern = new RegExp(
         `^${words
           .split(/(\{(?:product|rev|folder)\})/)
-          .map((part) => (/^\{(product|rev|folder)\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+          .map((part) => (/^\{(product|rev|folder)\}$/.test(part) ? '.+' : escapeRegExp(part)))
           .join('')}$`
       )
       return wanted.some((title) => title === words || pattern.test(title))

@@ -20,7 +20,13 @@ import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/se
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
 import { agentHandoffBlocker, agentHandoffBlockerText, buildAgentPrompt } from '~/lib/agent-prompt'
-import { agentRuleOf, loadAgentPromptContext, type AgentPromptContext } from './prompt-context'
+import {
+  agentRuleOf,
+  loadAgentPromptContext,
+  loadPromptLinkedParts,
+  type AgentPromptContext,
+  type KnownPromptParts,
+} from './prompt-context'
 
 export const HANDOFF_EVENT = 'task.handoff'
 export const HANDOFF_TIMEOUT_MS = 10_000
@@ -432,6 +438,7 @@ export async function handOffTask(params: {
    * Tasks on, and the user still a member. With `lock`, the task row is share-locked (it cannot move or change until
    * the transaction ends) and so are the user's memberships.
    */
+  let linked: Pick<KnownPromptParts, 'needs' | 'unlocks' | 'area'> | undefined
   const readLive = async (tx: Tx, lock: boolean): Promise<{ live: HandoffTask; context: AgentPromptContext }> => {
     const where = and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt))
     // The project before the task, the order a project deletion takes them in, so the two never deadlock.
@@ -466,7 +473,7 @@ export async function handOffTask(params: {
     if (blocker) throw new HandoffError(HANDOFF_BLOCKER_CODES[blocker], agentHandoffBlockerText(blocker))
     const key = formatTaskKey(settings.key, taskRow.number)
     // Only the send needs the prompt's context; the reservation only checks.
-    const context = lock ? await loadAgentPromptContext(taskRow, settings.key, tx, undefined, params.userId) : {}
+    const context = lock ? await loadAgentPromptContext(taskRow, settings.key, tx, undefined, linked) : {}
     const live: HandoffTask = {
       id: taskRow.id,
       key,
@@ -575,6 +582,10 @@ export async function handOffTask(params: {
   // or a webhook change that completes therefore comes before the POST (and stops it), never between check and send.
   let outcome: Outcome
   try {
+    // Needs, unlocks and area read through the pool before the transaction holds a connection (the prompt text only;
+    // the Start rule is checked on the locked row inside).
+    const [before] = await db.select().from(task).where(eq(task.id, params.task.id)).limit(1)
+    linked = before ? await loadPromptLinkedParts(before, params.userId) : undefined
     outcome = await db.transaction(async (tx) => {
       await params.authorize?.(tx)
       const { live: current, context } = await readLive(tx, true)

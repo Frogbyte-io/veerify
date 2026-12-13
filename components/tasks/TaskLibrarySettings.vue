@@ -432,7 +432,6 @@ export default {
     this.load()
   },
   methods: {
-    /** "1 check", "3 links". */
     /** The project's area names for the Area field (a suggestion list only; any name can be typed). */
     async loadAreaNames() {
       if (!this.projectId || this.areaNames.length) return
@@ -443,6 +442,7 @@ export default {
         // Only suggestions: the field still takes any name.
       }
     },
+    /** "1 check", "3 links". */
     countLabel(count, noun) {
       return `${count} ${noun}${count === 1 ? '' : 's'}`
     },
