@@ -24,8 +24,9 @@ export const PANE_KEY_STEP = 16
 
 /**
  * The pane's chips and sections, in the order shown; each can be switched off (Choose fields…). Stage 12L: status,
- * assignees, due and priority are chips under the title, epic and labels one muted line below them; start date, GitHub
- * details and activity are in the full view only.
+ * assignees, due and priority are chips under the title, epic, area and labels one muted line below them; then the
+ * description, Needs / Unlocks, the checklist (12B) and comments. Start date, GitHub details, the Agent section (12C:
+ * ⋯ → Copy agent prompt in the panel, #287) and activity are in the full view only.
  */
 export const PANE_PARTS = [
   { key: 'status', label: 'Status' },
@@ -38,7 +39,6 @@ export const PANE_PARTS = [
   { key: 'description', label: 'Description' },
   { key: 'dependencies', label: 'Needs / Unlocks' },
   { key: 'checklist', label: 'Checklist' },
-  { key: 'agent', label: 'Agent' },
   { key: 'comments', label: 'Comments' },
 ] as const
 

@@ -49,7 +49,7 @@
               type="button"
               variant="outline"
               size="sm"
-              :disabled="avatarBusy"
+              :disabled="avatarControlsDisabled"
               data-testid="settings-avatar-upload"
               @click="$refs.avatarInput.click()"
             >
@@ -63,7 +63,7 @@
               type="button"
               variant="outline"
               size="sm"
-              :disabled="avatarBusy"
+              :disabled="avatarControlsDisabled"
               data-testid="settings-avatar-critter"
               @click="critterPickerOpen = true"
             >
@@ -75,7 +75,7 @@
               type="button"
               variant="ghost"
               size="sm"
-              :disabled="avatarBusy"
+              :disabled="avatarControlsDisabled"
               data-testid="settings-avatar-remove"
               @click="removeAvatar"
             >
@@ -176,8 +176,8 @@ export default {
         email: '',
       },
       isSaving: false,
-      /** `upload` or `remove` while the avatar changes; it is saved by itself, not with Save Changes. */
-      avatarBusy: '',
+      /** `upload` or `remove` while the avatar changes, else null; saved by itself, not with Save Changes. */
+      avatarBusy: null,
       /** The avatar after a change here, until the session reports it (`undefined`: the session's). */
       avatarOverride: undefined,
       critterPickerOpen: false,
@@ -193,6 +193,14 @@ export default {
 
     avatarUrl() {
       return this.avatarOverride !== undefined ? this.avatarOverride : this.user?.image || null
+    },
+
+    /**
+     * The avatar buttons are off only while an upload or removal runs. Always a boolean: an empty
+     * string would count as `disabled` (#297).
+     */
+    avatarControlsDisabled() {
+      return Boolean(this.avatarBusy)
     },
 
     /** A photo (uploaded or from GitHub) rather than a critter: only a photo can be removed. */
@@ -373,7 +381,7 @@ export default {
       } catch (error) {
         toast.error(apiErrorMessage(error, 'Could not update your avatar'))
       } finally {
-        this.avatarBusy = ''
+        this.avatarBusy = null
       }
     },
 
@@ -390,7 +398,7 @@ export default {
       } catch (error) {
         toast.error(apiErrorMessage(error, 'Could not remove your avatar'))
       } finally {
-        this.avatarBusy = ''
+        this.avatarBusy = null
       }
     },
 

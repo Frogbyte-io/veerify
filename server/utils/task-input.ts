@@ -1,5 +1,5 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
-import { SORT_MAX_TASKS, SORT_ROUNDS, SORT_STARTS } from '~/lib/task-sort-rounds'
+import { SORT_ALL_ROUNDS, SORT_MAX_TASKS, SORT_STARTS } from '~/lib/task-sort-rounds'
 import {
   isValidTimeZone,
   MEETING_DECISION_KINDS,
@@ -497,6 +497,8 @@ const areaFields = {
 export const createTaskAreaSchema = z.object({
   name: areaFields.name,
   color: areaFields.color.optional(),
+  // Whether agents may be handed its tasks; default by name (`defaultAreaAgents`).
+  agents: z.boolean().optional(),
 })
 
 export const updateTaskAreaSchema = z
@@ -504,6 +506,7 @@ export const updateTaskAreaSchema = z
     name: areaFields.name.optional(),
     color: areaFields.color.optional(),
     position: areaFields.position.optional(),
+    agents: z.boolean().optional(),
   })
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
@@ -800,7 +803,7 @@ export const projectPlanQuerySchema = z.object({ epic: z.string().trim().min(1).
 export const taskSortSuggestionsSchema = z
   .object({
     projectId: z.string().trim().min(1).max(200),
-    round: z.enum(SORT_ROUNDS),
+    round: z.enum(SORT_ALL_ROUNDS),
     today: calendarDate.optional(),
     tasks: z
       .array(

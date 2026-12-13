@@ -411,6 +411,9 @@ export const taskArea = pgTable(
     name: text('name').notNull(),
     color: text('color').notNull(),
     position: doublePrecision('position').notNull(),
+    // Whether an agent may be handed tasks of this area (Start in the Agent section, #287). Default areas: Firmware
+    // and Software on, the others off; other new areas on.
+    agents: boolean('agents').notNull().default(true),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -683,6 +686,8 @@ export const taskBlueprint = pgTable(
     // Checklist item texts, in order.
     checklist: jsonb('checklist').$type<string[]>().notNull().default([]),
     links: jsonb('links').$type<{ url: string; title: string | null }[]>().notNull().default([]),
+    // The area tasks added from it get, by name (areas belong to projects, the library to the workspace; #287).
+    areaName: text('area_name'),
     position: doublePrecision('position').notNull(),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')

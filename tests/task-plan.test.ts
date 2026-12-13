@@ -30,11 +30,12 @@ describe('plan outline', () => {
         area: 'Hardware',
         epic: 'ACME-E1',
         needs: ['ACME-2', 'ACME-3'],
+        checklist: { done: 1, total: 3 },
         title: 'Order parts | rev B\nnow',
       })
-    ).toBe('ACME-4 | todo/blocked | Hardware | ACME-E1 | needs ACME-2,ACME-3 | Order parts / rev B now')
+    ).toBe('ACME-4 | todo/blocked | Hardware | ACME-E1 | needs ACME-2,ACME-3 | 1/3 | Order parts / rev B now')
     expect(planOutlineLine({ key: 'ACME-5', status: 'done', area: null, epic: null, needs: [], title: 'X' })).toBe(
-      'ACME-5 | done | - | - | - | X'
+      'ACME-5 | done | - | - | - | - | X'
     )
   })
 })

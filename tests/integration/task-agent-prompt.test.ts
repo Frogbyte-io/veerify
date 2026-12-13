@@ -6,6 +6,9 @@ import { addTaskLink } from '../../server/services/tasks/links'
 import { createPersonalTask, createTask, updateTask } from '../../server/services/tasks/tasks'
 import { saveAgentWebhook, setHandoffSenderForTests, deleteAgentWebhook } from '../../server/services/agent-handoff'
 import { taskFixture } from './task-fixtures'
+import { addChecklistItem } from '../../server/services/tasks/checklist'
+import { applyTaskDependencyChanges } from '../../server/services/tasks/dependencies'
+import { createArea, updateArea } from '../../server/services/tasks/areas'
 
 /** Stage 12C: the agent prompt route and the REST handoff, through the route handlers. */
 
@@ -151,6 +154,48 @@ describe('task agent prompt and handoff (real Postgres)', () => {
       code: 'PERSONAL_TASK',
     })
     expect(sent).toHaveLength(2)
+  })
+
+  it('prints checklist, needs, unlocks and area, and offers Start only when ready and in an agents area (#287)', async () => {
+    await saveAgentWebhook(f.orgId, f.ownerId, { name: 'T3 Code', url: 'https://agent.example.com/hook' })
+    const sent: Record<string, any>[] = []
+    setHandoffSenderForTests(async (_url, init) => {
+      sent.push(JSON.parse(init.body))
+      return { status: 202 }
+    })
+    const software = await createArea(f.proj.id, f.ownerId, { name: 'Software' })
+    const hardware = await createArea(f.proj.id, f.ownerId, { name: 'Hardware' })
+    expect([software.agents, hardware.agents]).toEqual([true, false])
+
+    const first = await createTask(f.proj, f.memberId, { title: 'Pick the chip', status: 'todo' })
+    const task = await createTask(f.proj, f.memberId, { title: 'Port the driver', status: 'todo', areaId: software.id })
+    const next = await createTask(f.proj, f.memberId, { title: 'Ship it', status: 'todo' })
+    await applyTaskDependencyChanges(f.memberId, [
+      { action: 'add', taskId: task.id, needsTaskId: first.id },
+      { action: 'add', taskId: next.id, needsTaskId: task.id },
+    ])
+    await addChecklistItem(f.proj.id, task.id, f.memberId, { text: 'Compile' })
+    const params = { projectId: f.proj.id, taskRef: task.key }
+
+    const blocked = await call(promptHandler, f.memberId, params)
+    expect(blocked.data.prompt).toContain('Area: Software')
+    expect(blocked.data.prompt).toContain('- [ ] Compile')
+    expect(blocked.data.prompt).toContain(`Finished before this: ${first.key} Pick the chip (still open)`)
+    expect(blocked.data.prompt).toContain(`Waiting on this task: ${next.key} Ship it`)
+    expect(blocked.data.handoff).toMatchObject({ available: false, reason: 'blocked' })
+    expect(await failure(call(handoffHandler, f.memberId, params))).toMatchObject({ code: 'TASK_BLOCKED' })
+
+    await updateTask(f.proj.id, first.id, f.memberId, { status: 'done' })
+    await updateTask(f.proj.id, task.id, f.memberId, { areaId: hardware.id })
+    expect((await call(promptHandler, f.memberId, params)).data.handoff).toMatchObject({ reason: 'area' })
+    expect(await failure(call(handoffHandler, f.memberId, params))).toMatchObject({ code: 'AGENT_AREA' })
+
+    await updateArea(f.proj.id, hardware.id, { agents: true })
+    const ready = await call(promptHandler, f.memberId, params)
+    expect(ready.data.handoff).toMatchObject({ available: true, reason: null })
+    expect(ready.data.prompt).toContain(`${first.key} Pick the chip (done)`)
+    await call(handoffHandler, f.memberId, params)
+    expect(sent.at(-1)!.prompt).toBe(ready.data.prompt)
   })
 
   it('refuses an edited prompt over the limit', async () => {

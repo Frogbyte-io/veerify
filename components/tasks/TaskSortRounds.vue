@@ -268,7 +268,7 @@ import {
   roundProgress,
   roundTaskIds,
   SORT_ROUND_INFO,
-  SORT_ROUNDS,
+  sortRoundsFor,
   SORT_UP_FOR_GRABS,
   sortBulkBody,
   sortChanges,
@@ -309,6 +309,7 @@ export default {
       error: null,
       tasks: [],
       people: [],
+      areas: [],
       session: null,
       /** The current round's suggestions by task id: `{ column, reason }`. */
       suggestions: {},
@@ -332,23 +333,23 @@ export default {
       return Object.fromEntries(this.tasks.map((task) => [task.id, task]))
     },
     round() {
-      return this.session ? SORT_ROUNDS[this.session.round] : 'priority'
+      return this.session ? this.session.rounds[this.session.round] : 'priority'
     },
     roundInfo() {
       return SORT_ROUND_INFO[this.round]
     },
     isLastRound() {
-      return this.session ? this.session.round === SORT_ROUNDS.length - 1 : false
+      return this.session ? this.session.round === this.session.rounds.length - 1 : false
     },
     rounds() {
       if (!this.session) return []
-      return SORT_ROUNDS.map((key) => {
+      return this.session.rounds.map((key) => {
         const { sorted, total } = roundProgress(this.session, key)
         return { key, name: SORT_ROUND_INFO[key].name, sorted, total, done: total > 0 && sorted === total }
       })
     },
     columns() {
-      return roundColumns(this.round, this.people)
+      return roundColumns(this.round, this.people, this.areas)
     },
     columnIds() {
       return this.columns.map((column) => column.id)
@@ -389,7 +390,7 @@ export default {
         : 'Suggested by simple rules. Add an AI key in Workspace settings for better ones.'
     },
     changes() {
-      return this.session ? sortChanges(this.session, this.tasks, this.people) : []
+      return this.session ? sortChanges(this.session, this.tasks, this.people, this.areas) : []
     },
     changesTitle() {
       const n = this.changes.length
@@ -441,13 +442,22 @@ export default {
       this.loading = true
       this.error = null
       try {
-        const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(this.projectId)}/sort`)
+        const base = `/api/tasks/projects/${encodeURIComponent(this.projectId)}`
+        const [response, areas] = await Promise.all([
+          $fetch(`${base}/sort`),
+          // The Where round (Stage 12G) only with areas; without them the sort keeps its three rounds.
+          $fetch(`${base}/areas`).catch(() => ({ data: [] })),
+        ])
         if (request !== this.request) return
+        this.areas = (areas?.data || []).map(({ id, name, color }) => ({ id, name, color }))
         const data = response?.data || {}
         const only = this.taskIds ? new Set(this.taskIds) : null
         this.tasks = (data.tasks || []).filter((task) => !only || only.has(task.id))
         this.people = (data.people || []).map(({ userId, name, image }) => ({ userId, name, image }))
-        this.session = createSortSession(this.tasks.map((task) => task.id))
+        this.session = createSortSession(
+          this.tasks.map((task) => task.id),
+          sortRoundsFor(this.areas.length > 0)
+        )
         this.marked = []
         this.suggestions = {}
         this.suggestSource = null
@@ -507,6 +517,7 @@ export default {
       if (this.round === 'priority' && task.priority !== 'none')
         chips.push(`Currently ${TASK_PRIORITY_LABELS[task.priority]}`)
       if (this.round === 'who' && task.assignees.length) chips.push(task.assignees.map((a) => a.name).join(', '))
+      if (this.round === 'where' && task.area) chips.push(task.area.name)
       return chips.filter(Boolean)
     },
 

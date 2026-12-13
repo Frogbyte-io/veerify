@@ -10,7 +10,7 @@
         <div class="flex items-center gap-2 px-3 pb-1 pt-3">
           <TaskAssignees v-if="column.person" :assignees="[column.person]" />
           <Icon v-else name="lucide:user-round-x" class="h-4 w-4 text-muted-foreground" />
-          <h3 class="truncate text-sm font-semibold">{{ column.name }}</h3>
+          <h3 class="min-w-0 truncate text-sm font-semibold" :title="column.name">{{ column.name }}</h3>
           <span class="text-sm tabular-nums text-muted-foreground">{{ columns[column.id]?.length ?? 0 }}</span>
         </div>
         <div class="relative flex-1">

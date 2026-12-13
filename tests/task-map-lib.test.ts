@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  laneGutter,
+  MAP_COMPACT_GUTTER,
+  MAP_GUTTER_GROWTH,
   edgePath,
   layoutEpicMap,
   layoutProjectMap,
@@ -188,5 +191,17 @@ describe('group by area', () => {
   it('is a grouping of the list', () => {
     const tasks = [{ id: '1', projectId: 'p', status: 'todo', number: 1, area: hw }]
     expect(groupTasksForView(tasks, 'area', [], '2026-12-12')[0]!.label).toBe('Hardware')
+  })
+})
+
+describe('laneGutter (#287)', () => {
+  it('keeps the base for short names and grows, within a limit, for long ones', () => {
+    expect(laneGutter(['Ops', 'Mech'], MAP_COMPACT_GUTTER)).toBe(MAP_COMPACT_GUTTER)
+    // Hardware no longer truncates on a narrow map: the gutter grows a little for it.
+    expect(laneGutter(['Hardware'], MAP_COMPACT_GUTTER)).toBeGreaterThan(MAP_COMPACT_GUTTER)
+    const long = laneGutter(['Production and final assembly'], MAP_COMPACT_GUTTER)
+    expect(long).toBeGreaterThan(MAP_COMPACT_GUTTER)
+    expect(long).toBeLessThanOrEqual(MAP_COMPACT_GUTTER + MAP_GUTTER_GROWTH)
+    expect(laneGutter(['x'.repeat(200)], MAP_GUTTER)).toBe(MAP_GUTTER + MAP_GUTTER_GROWTH)
   })
 })

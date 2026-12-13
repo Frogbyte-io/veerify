@@ -16,8 +16,10 @@ export const MAP_COLUMN_GAP = 36
 export const MAP_ROW_GAP = 16
 /** Room on the left of each lane for its name and count. */
 export const MAP_GUTTER = 140
-/** The gutter of a narrow map (phones): lane names truncate sooner. */
+/** The gutter of a narrow map (phones): lane names wrap sooner. */
 export const MAP_COMPACT_GUTTER = 100
+/** How much wider than its base the gutter grows for long lane names (they wrap to two lines, then truncate). */
+export const MAP_GUTTER_GROWTH = 80
 export const MAP_TOP = 14
 
 /**
@@ -161,17 +163,44 @@ function compareSort(a: (string | number)[], b: (string | number)[]): number {
   return 0
 }
 
+/** Lane name text (12.5px semibold) and the label's padding and colour dot, in px. */
+const LANE_CHAR_PX = 7.2
+const LANE_LABEL_EXTRA_PX = 44
+
+/**
+ * The gutter for these lane names: the base, or wider (by up to `MAP_GUTTER_GROWTH`) so each name fits on at most two
+ * lines without breaking a word. Longer names still truncate on the second line (the full name is the tooltip).
+ */
+export function laneGutter(names: readonly string[], base: number = MAP_GUTTER): number {
+  let needed = 0
+  for (const name of names) {
+    const words = name.trim().split(/\s+/)
+    const longestWord = Math.max(0, ...words.map((word) => word.length))
+    // Two lines hold about half the name each; a word never breaks.
+    const chars = Math.max(longestWord, Math.ceil(name.trim().length / 2) + 2)
+    needed = Math.max(needed, Math.min(name.trim().length, chars) * LANE_CHAR_PX + LANE_LABEL_EXTRA_PX)
+  }
+  return Math.round(Math.min(base + MAP_GUTTER_GROWTH, Math.max(base, needed)))
+}
+
 /** Places items in lanes (rows) and columns; each lane is as tall as its fullest column. */
 function placeInLanes<T>(
   items: LaneItem<T>[],
   areas: readonly MapArea[],
   node: MapNodeSize,
-  gutter: number = MAP_GUTTER
+  baseGutter: number = MAP_GUTTER
 ): MapLayout<T> {
   const columnWidth = node.width + MAP_COLUMN_GAP
   const rowHeight = node.height + MAP_ROW_GAP
   const used = new Set(items.map((item) => item.lane))
   const order = laneOrder(areas, used)
+  const laneName = (key: string) =>
+    key === NO_AREA_LANE
+      ? 'No area'
+      : (areas.find((candidate) => candidate.id === key)?.name ??
+        items.find((item) => item.lane === key)?.laneName ??
+        'Area')
+  const gutter = laneGutter(order.map(laneName), baseGutter)
   const lanes: MapLane[] = []
   const nodes: PlacedNode<T>[] = []
   let row = 0
@@ -199,7 +228,7 @@ function placeInLanes<T>(
     const first = inLane[0]
     lanes.push({
       key,
-      name: key === NO_AREA_LANE ? 'No area' : (area?.name ?? first?.laneName ?? 'Area'),
+      name: laneName(key),
       color: key === NO_AREA_LANE ? null : (area?.color ?? first?.laneColor ?? null),
       y: MAP_TOP + row * rowHeight - 6,
       height: rows * rowHeight,

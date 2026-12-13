@@ -23,6 +23,7 @@ type LibraryData = {
     priority: string
     checklist: string[]
     links: { url: string; title: string | null }[]
+    areaName: string | null
     kitIds: string[]
     variables: string[]
   }[]
@@ -34,7 +35,7 @@ export const libraryTools: VeerifyTool[] = [
     name: 'library_list',
     title: 'List the task library',
     description:
-      "Lists the active workspace's task library: kits (name, description, blueprint ids in order) and blueprints (title, type, priority, checklist, links, kits, and the variables {product} {rev} {folder} they use). Use it before library_add_tasks.",
+      "Lists the active workspace's task library: kits (name, description, blueprint ids in order) and blueprints (title, type, priority, checklist, links, area name, kits, and the variables {product} {rev} {folder} they use). Use it before library_add_tasks.",
     inputSchema: {},
     annotations: { readOnlyHint: true },
     handler: async (ctx) => {
@@ -53,6 +54,7 @@ export const libraryTools: VeerifyTool[] = [
           priority: blueprint.priority,
           checklist: blueprint.checklist,
           links: blueprint.links,
+          areaName: blueprint.areaName,
           kitIds: blueprint.kitIds,
           variables: blueprint.variables,
         })),

@@ -21,6 +21,8 @@ import {
   unsortedIds,
   whoColumns,
   whoKeys,
+  SORT_NO_AREA,
+  sortRoundsFor,
   type SortPerson,
   type SortTask,
 } from '~/lib/task-sort-rounds'
@@ -299,5 +301,73 @@ describe('ruleSuggestion', () => {
         people: PEOPLE,
       }).column
     ).toBe(SORT_UP_FOR_GRABS)
+  })
+})
+
+describe('the Where round (projects with areas, #287)', () => {
+  const AREAS = [
+    { id: 'a-hw', name: 'Hardware' },
+    { id: 'a-fw', name: 'Firmware' },
+  ]
+
+  it('is a fourth round only with areas, with a column per area and No area', () => {
+    expect(createSortSession(['1']).rounds).toEqual(['priority', 'start', 'who'])
+    const session = createSortSession(['1'], sortRoundsFor(true))
+    expect(session.rounds).toEqual(['priority', 'start', 'who', 'where'])
+    expect(roundColumns('where', [], AREAS).map((c) => [c.id, c.key])).toEqual([
+      ['a-hw', '1'],
+      ['a-fw', '2'],
+      [SORT_NO_AREA, '0'],
+    ])
+    expect(advance(goToRound(session, 2)).round).toBe(3)
+    expect(advance(goToRound(session, 3)).finished).toBe(true)
+  })
+
+  it('leaves out Won’t do, sets an area only when it changes, and clears only an own area', () => {
+    const tasks = [
+      task('1'),
+      task('2', { areaId: 'a-hw', area: { id: 'a-hw', name: 'Hardware' } }),
+      task('3', { area: { id: 'a-fw', name: 'Firmware' } }),
+      task('4'),
+    ]
+    let session = createSortSession(
+      tasks.map((t) => t.id),
+      sortRoundsFor(true)
+    )
+    session = goToRound(session, 1)
+    session = placeCard(
+      session,
+      '4',
+      'wontdo',
+      START_COLUMNS.map((c) => c.id)
+    )
+    session = goToRound(session, 3)
+    expect(roundTaskIds(session)).toEqual(['1', '2', '3'])
+    const columns = roundColumns('where', [], AREAS).map((c) => c.id)
+    session = placeCards(
+      session,
+      [
+        { taskId: '1', columnId: 'a-fw' },
+        { taskId: '2', columnId: SORT_NO_AREA },
+        { taskId: '3', columnId: 'a-fw' },
+      ],
+      columns
+    )
+    const changes = sortChanges(session, tasks, [], AREAS)
+    expect(changes.find((c) => c.taskId === '1')).toMatchObject({ patch: { areaId: 'a-fw' }, parts: ['area Firmware'] })
+    expect(changes.find((c) => c.taskId === '2')).toMatchObject({ patch: { areaId: null }, parts: ['no own area'] })
+    // Already its area (from its epic): nothing to change, but it counts as sorted.
+    expect(changes.some((c) => c.taskId === '3')).toBe(false)
+    expect(sortReviewedIds(session, tasks, changes)).toContain('3')
+  })
+
+  it('suggests the area a task has, else one its text names, else No area', () => {
+    const ctx = { today: '2026-12-12', areas: AREAS }
+    expect(ruleSuggestion('where', task('1', { area: { id: 'a-hw', name: 'Hardware' } }), ctx).column).toBe('a-hw')
+    expect(ruleSuggestion('where', task('2', { title: 'Update the firmware build' }), ctx)).toEqual({
+      column: 'a-fw',
+      reason: 'Mentions Firmware',
+    })
+    expect(ruleSuggestion('where', task('3', { title: 'Hardwarestore visit' }), ctx).column).toBe(SORT_NO_AREA)
   })
 })

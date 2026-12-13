@@ -8,10 +8,12 @@
       @click="$emit('toggle')"
     >
       <Icon :name="collapsed ? 'lucide:chevron-right' : 'lucide:chevron-down'" class="h-3.5 w-3.5 shrink-0" />
-      <span>{{ group.label }}</span>
-      <span>· {{ group.tasks.length }}</span>
+      <!-- The name and count stay whole on one line; only the hint truncates (full text in its tooltip). -->
+      <span class="shrink-0 whitespace-nowrap">{{ group.label }}</span>
+      <span class="shrink-0 whitespace-nowrap">· {{ group.tasks.length }}</span>
       <span
         v-if="group.hint"
+        :title="group.hint"
         class="ml-1 min-w-0 truncate font-normal normal-case tracking-normal"
         :data-testid="`task-focus-hint-${group.id}`"
         >{{ group.hint }}</span

@@ -19652,6 +19652,12 @@ export const openapiPaths = {
                   },
                   "description": "Checklist item texts in order"
                 },
+                "areaName": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "nullable": true,
+                  "description": "The area its tasks get: the project's area of this name (ignoring case) when it has one, else their epic's as usual"
+                },
                 "links": {
                   "type": "array",
                   "maxItems": 20,
@@ -19827,6 +19833,12 @@ export const openapiPaths = {
                     "maxLength": 500
                   },
                   "description": "Checklist item texts in order"
+                },
+                "areaName": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "nullable": true,
+                  "description": "The area its tasks get: the project's area of this name (ignoring case) when it has one, else their epic's as usual"
                 },
                 "links": {
                   "type": "array",
@@ -24080,6 +24092,10 @@ export const openapiPaths = {
                     "red",
                     "amber"
                   ]
+                },
+                "agents": {
+                  "type": "boolean",
+                  "description": "Agents may be handed tasks of this area (Start in a task's Agent section). Default: off for Hardware, Mechanical and Ops, on for any other name.\n"
                 }
               }
             }
@@ -24088,7 +24104,7 @@ export const openapiPaths = {
       },
       "responses": {
         "201": {
-          "description": "The area. Area: id, projectId, name, color, position, epicCount, taskCount, createdAt, updatedAt"
+          "description": "The area. Area: id, projectId, name, color, position, agents, epicCount, taskCount, createdAt, updatedAt"
         },
         "400": {
           "description": "Validation failed"
@@ -24162,7 +24178,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a task area",
-      "description": "Renames, recolours or moves an area (`position`: lanes and groups are ordered by it, lowest first). Epics and tasks keep it. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Renames, recolours or moves an area (`position`: lanes and groups are ordered by it, lowest first), or says whether agents may be handed its tasks (`agents`: Start in a task's Agent section). Epics and tasks keep it. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskArea",
       "security": [
         {
@@ -24220,6 +24236,10 @@ export const openapiPaths = {
                 },
                 "position": {
                   "type": "number"
+                },
+                "agents": {
+                  "type": "boolean",
+                  "description": "Agents may be handed tasks of this area"
                 }
               }
             }
@@ -27010,7 +27030,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Read a project's plan in one call",
-      "description": "The whole project for planning (Stage 12I, the `get_project_plan` MCP tool): areas, open epics (area, parent, done/total) and tasks (open ones first, then those done in the last 14 days; at most 400, `truncated` when there are more) with status, priority, effective area, epic key, assignees, needs / unlocks keys (links to tasks you can open), readiness, due date and waiting. `outline` has one line per task: `KEY | status | area | epic | needs A,B | title` (status `todo/ready` or `todo/blocked` for To do). `epic` (an epic key or id) narrows the tasks to that epic and its child epics. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The whole project for planning (Stage 12I, the `get_project_plan` MCP tool): areas, open epics (area, parent, done/total) and tasks (open ones first, then those done in the last 14 days; at most 400, `truncated` when there are more) with status, priority, effective area, epic key, assignees, needs / unlocks keys (links to tasks you can open), readiness, checklist (done / total), due date and waiting. `outline` has one line per task: `KEY | status | area | epic | needs A,B | n/m | title` (status `todo/ready` or `todo/blocked` for To do; `n/m` checklist items done / total, `-` for none). `epic` (an epic key or id) narrows the tasks to that epic and its child epics. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTaskProjectPlan",
       "security": [
         {
@@ -27799,7 +27819,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Suggest one round of a sort",
-      "description": "Places every given task of one Sort in rounds round (Stage 12D) with a one-line reason: `priority` (urgent, high, medium, low, none), `start` (now, next, later, wontdo) or `who` (a person's user id, or up_for_grabs). Send the decisions of earlier rounds with each task (`priority`, `start`): Start follows the priority chosen. A priority the task has already, or a person already assigned, is suggested as it is (`Already set`, `Already assigned`). Uses the workspace's own AI key and monthly budget (Workspace settings → AI keys); without a usable key, or for any task the provider leaves out or does not answer within 12 seconds, simple rules decide (`source: rules`). Titles and descriptions are sent to the provider and not stored or logged. Tasks that are not live tasks of the project are left out. Nothing is changed: apply with `POST /api/tasks/bulk`. Any project member with the Tasks tool on; 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Places every given task of one Sort in rounds round (Stage 12D) with a one-line reason: `priority` (urgent, high, medium, low, none), `start` (now, next, later, wontdo), `who` (a person's user id, or up_for_grabs) or `where` (an area id of the project, or no_area; for projects with areas). Send the decisions of earlier rounds with each task (`priority`, `start`): Start follows the priority chosen. A priority the task has already, or a person already assigned, is suggested as it is (`Already set`, `Already assigned`). Uses the workspace's own AI key and monthly budget (Workspace settings → AI keys); without a usable key, or for any task the provider leaves out or does not answer within 12 seconds, simple rules decide (`source: rules`). Titles and descriptions are sent to the provider and not stored or logged. Tasks that are not live tasks of the project are left out. Nothing is changed: apply with `POST /api/tasks/bulk`. Any project member with the Tasks tool on; 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "suggestTaskSortRound",
       "security": [
         {
@@ -27829,7 +27849,8 @@ export const openapiPaths = {
                   "enum": [
                     "priority",
                     "start",
-                    "who"
+                    "who",
+                    "where"
                   ]
                 },
                 "today": {

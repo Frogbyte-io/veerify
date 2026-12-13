@@ -1,5 +1,5 @@
 {
-  "id": "c70f0dfe-61e7-4281-bae5-d2cac9840a4e",
+  "id": "173c91fa-f277-4e74-8f1f-27bd4eb178c7",
   "prevId": "ee87b807-d2b3-4a1f-91a9-3f13732b6a01",
   "version": "7",
   "dialect": "postgresql",
@@ -16797,42 +16797,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "lead_user_id": {
-          "name": "lead_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description_summary": {
-          "name": "description_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description_summary_hash": {
-          "name": "description_summary_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description_summary_at": {
-          "name": "description_summary_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description_summary_tried_hash": {
-          "name": "description_summary_tried_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description_summary_tried_at": {
-          "name": "description_summary_tried_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_by_user_id": {
           "name": "created_by_user_id",
           "type": "text",
@@ -16903,21 +16867,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "epic_lead_idx": {
-          "name": "epic_lead_idx",
-          "columns": [
-            {
-              "expression": "lead_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -16960,19 +16909,6 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
-        "epic_lead_user_id_user_id_fk": {
-          "name": "epic_lead_user_id_user_id_fk",
-          "tableFrom": "epic",
-          "tableTo": "user",
-          "columnsFrom": [
-            "lead_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
         "epic_created_by_user_id_user_id_fk": {
           "name": "epic_created_by_user_id_user_id_fk",
           "tableFrom": "epic",
@@ -16998,253 +16934,6 @@
         "epic_parent_check": {
           "name": "epic_parent_check",
           "value": "\"epic\".\"parent_epic_id\" is null or \"epic\".\"parent_epic_id\" <> \"epic\".\"id\""
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.epic_activity": {
-      "name": "epic_activity",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "epic_id": {
-          "name": "epic_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "actor_user_id": {
-          "name": "actor_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "data": {
-          "name": "data",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "epic_activity_epic_idx": {
-          "name": "epic_activity_epic_idx",
-          "columns": [
-            {
-              "expression": "epic_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "epic_activity_epic_id_epic_id_fk": {
-          "name": "epic_activity_epic_id_epic_id_fk",
-          "tableFrom": "epic_activity",
-          "tableTo": "epic",
-          "columnsFrom": [
-            "epic_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "epic_activity_actor_user_id_user_id_fk": {
-          "name": "epic_activity_actor_user_id_user_id_fk",
-          "tableFrom": "epic_activity",
-          "tableTo": "user",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.epic_comment": {
-      "name": "epic_comment",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "epic_id": {
-          "name": "epic_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "author_user_id": {
-          "name": "author_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'comment'"
-        },
-        "meeting_id": {
-          "name": "meeting_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "epic_comment_epic_idx": {
-          "name": "epic_comment_epic_idx",
-          "columns": [
-            {
-              "expression": "epic_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "epic_comment_recap_idx": {
-          "name": "epic_comment_recap_idx",
-          "columns": [
-            {
-              "expression": "epic_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "meeting_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"epic_comment\".\"kind\" = 'recap'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "epic_comment_epic_id_epic_id_fk": {
-          "name": "epic_comment_epic_id_epic_id_fk",
-          "tableFrom": "epic_comment",
-          "tableTo": "epic",
-          "columnsFrom": [
-            "epic_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "epic_comment_author_user_id_user_id_fk": {
-          "name": "epic_comment_author_user_id_user_id_fk",
-          "tableFrom": "epic_comment",
-          "tableTo": "user",
-          "columnsFrom": [
-            "author_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "epic_comment_kind_check": {
-          "name": "epic_comment_kind_check",
-          "value": "\"epic_comment\".\"kind\" in ('comment','recap')"
-        },
-        "epic_comment_recap_check": {
-          "name": "epic_comment_recap_check",
-          "value": "(\"epic_comment\".\"kind\" = 'recap') = (\"epic_comment\".\"meeting_id\" is not null)"
         }
       },
       "isRLSEnabled": false
@@ -17879,6 +17568,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "agents": {
+          "name": "agents",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "created_by_user_id": {
           "name": "created_by_user_id",
           "type": "text",
@@ -18123,6 +17819,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "area_name": {
+          "name": "area_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "position": {
           "name": "position",
@@ -18944,12 +18646,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "epic_id": {
-          "name": "epic_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "storage_key": {
           "name": "storage_key",
           "type": "text",
@@ -19014,21 +18710,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "task_image_epic_idx": {
-          "name": "task_image_epic_idx",
-          "columns": [
-            {
-              "expression": "epic_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -19038,19 +18719,6 @@
           "tableTo": "task",
           "columnsFrom": [
             "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "task_image_epic_id_epic_id_fk": {
-          "name": "task_image_epic_id_epic_id_fk",
-          "tableFrom": "task_image",
-          "tableTo": "epic",
-          "columnsFrom": [
-            "epic_id"
           ],
           "columnsTo": [
             "id"
