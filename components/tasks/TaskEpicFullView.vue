@@ -62,6 +62,7 @@
         :api="epicApi"
         :busy="epicBusy"
         :can-manage="canManage"
+        :reload-token="reloadToken"
         @save="saveEpic"
         @open-task="openTask"
         @open-epic="openEpic"
@@ -266,14 +267,13 @@ export default {
     },
     reloadToken() {
       this.loadEpic({ quiet: true })
+      // A deleted comment changes the activity, not the epic.
+      this.loadActivity()
     },
   },
   async mounted() {
     await this.loadEpic()
-    if (this.epic) {
-      this.titleDraft = this.epic.title
-      if (!this.embedded) useHead({ title: `${this.epic.key} ${this.epic.title}` })
-    }
+    if (this.epic) this.titleDraft = this.epic.title
   },
   methods: {
     epicProjectId() {

@@ -149,6 +149,28 @@ describe('epic page (real Postgres)', () => {
     expect(row.authorUserId).toBe(f.ownerId)
   })
 
+  it('a decision over tasks of two epics gives each epic only its own task', async () => {
+    const epicA = await createEpic(f.proj, f.ownerId, { title: 'Split A' })
+    const epicB = await createEpic(f.proj, f.ownerId, { title: 'Split B' })
+    const a = await createTask(f.proj, f.ownerId, { title: 'in A', epicId: epicA.id })
+    const b = await createTask(f.proj, f.ownerId, { title: 'in B', epicId: epicB.id })
+    const meeting = {
+      id: `meeting_split_${Date.now()}`,
+      name: 'Team sync',
+      startedByUserId: f.ownerId,
+      decisions: [
+        decision('d1', [
+          { taskId: a.id, key: a.key },
+          { taskId: b.id, key: b.key },
+        ]),
+      ],
+    }
+    expect(await postEpicRecaps(f.proj.id, meeting)).toBe(2)
+    const [recapB] = await listEpicComments(epicB.id)
+    expect(recapB.body).toContain(b.key)
+    expect(recapB.body).not.toContain(a.key)
+  })
+
   it("serves an epic's description images to people who can open the project only", async () => {
     const epic = await createEpic(f.proj, f.ownerId, { title: 'Pictures' })
     const id = `img-${Date.now()}`

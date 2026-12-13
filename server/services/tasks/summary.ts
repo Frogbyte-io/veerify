@@ -34,12 +34,10 @@ export const TASK_SUMMARY_INPUT_MAX = 6_000
 
 export type TaskSummaryDto = { text: string; generatedAt: string }
 
-/** SHA-256 (hex) of the description, the same as `descriptionHashSql` computes in Postgres. */
+/** SHA-256 (hex) of the description, the same as the job computes in Postgres. */
 export function descriptionHash(description: string): string {
   return createHash('sha256').update(description, 'utf8').digest('hex')
 }
-
-const descriptionHashSql = sql<string>`encode(sha256(convert_to(${task.description}, 'UTF8')), 'hex')`
 
 /** The task's summary when it was written from the description as it is now (and that still wants one); else null. */
 export function summaryOf(
@@ -121,17 +119,25 @@ const hashOf = (alias: string) => sql.raw(`encode(sha256(convert_to(${alias}.des
 
 type Claimed = { id: string; project_id: string; title: string; description: string; hash: string; org: string }
 
+type RunOptions = { call?: LlmCall; now?: Date; timeoutMs?: number; limit?: number }
+
+/** What differs between the task and the epic pass: the table and the extra condition (tasks can be deleted). */
+const TARGETS = {
+  task: { table: task, name: 'task', live: 'and t.deleted_at is null', idField: 'taskId', label: 'Task' },
+  epic: { table: epic, name: 'epic', live: '', idField: 'epicId', label: 'Epic' },
+} as const
+
 /**
- * One pass of the `tasks:summaries` job. Claims up to `TASK_SUMMARY_BATCH` project tasks in one statement: Tasks on, in
- * a workspace with a usable AI key (Anthropic, OpenAI or Gemini), not deleted, a long description without a summary
- * for its current text, not tried for that text in the last 6 hours, unchanged for 30 seconds. Claiming stores the
- * attempt (`…tried_hash`, `…tried_at`) with `SKIP LOCKED`, so overlapping runs (an external cron, another replica)
+ * One pass for tasks or epics. Claims up to `TASK_SUMMARY_BATCH` rows in one statement: in a project with Tasks on, in
+ * a workspace with a usable AI key (Anthropic, OpenAI or Gemini), not deleted (tasks), a long description without a
+ * summary for its current text, not tried for that text in the last 6 hours, unchanged for 30 seconds. Claiming stores
+ * the attempt (`…tried_hash`, `…tried_at`) with `SKIP LOCKED`, so overlapping runs (an external cron, another replica)
  * never pay for the same summary twice. A summary is stored only while the description is still the text it was
- * written from; `updated_at` is never touched (a summary is not a change to the task).
+ * written from; `updated_at` is never touched (a summary is not a change to the row).
  */
-export async function runTaskSummaries(
-  options: { call?: LlmCall; now?: Date; timeoutMs?: number; limit?: number } = {}
-): Promise<TaskSummaryRunResult> {
+async function runSummaryPass(kind: keyof typeof TARGETS, options: RunOptions): Promise<TaskSummaryRunResult> {
+  const target = TARGETS[kind]
+  const table = sql.raw(target.name)
   const now = options.now ?? new Date()
   const settled = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_DEBOUNCE_MS))
   const retryBefore = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_RETRY_MS))
@@ -140,10 +146,10 @@ export async function runTaskSummaries(
   const claimed = await db.execute<Claimed>(sql`
     with picked as (
       select t.id
-      from task t
+      from ${table} t
       join project p on p.id = t.project_id
-      where t.deleted_at is null
-        and t.updated_at < ${settled}::timestamp
+      where t.updated_at < ${settled}::timestamp
+        ${sql.raw(target.live)}
         and p.settings->>'tasksEnabled' = 'true'
         and exists (
           select 1 from organization_api_credential c
@@ -159,12 +165,12 @@ export async function runTaskSummaries(
       limit ${options.limit ?? TASK_SUMMARY_BATCH}
       for update of t skip locked
     )
-    update task
-    set description_summary_tried_hash = ${hashOf('task')}, description_summary_tried_at = ${at}::timestamp
+    update ${table}
+    set description_summary_tried_hash = ${hashOf(target.name)}, description_summary_tried_at = ${at}::timestamp
     from picked, project p
-    where task.id = picked.id and p.id = task.project_id
-    returning task.id, task.project_id, task.title, task.description,
-      task.description_summary_tried_hash as hash, p.organization_id as org
+    where ${table}.id = picked.id and p.id = ${table}.project_id
+    returning ${table}.id, ${table}.project_id, ${table}.title, ${table}.description,
+      ${table}.description_summary_tried_hash as hash, p.organization_id as org
   `)
   const rows = claimed.rows
   const result: TaskSummaryRunResult = { picked: rows.length, written: 0, failed: 0 }
@@ -172,6 +178,7 @@ export async function runTaskSummaries(
   const queue = rows.filter((row) => descriptionWantsSummary(row.description))
   const touched = new Set<string>()
   const log = createLogger('tasks')
+  const currentHash = sql`encode(sha256(convert_to(${target.table.description}, 'UTF8')), 'hex')`
   const worker = async () => {
     for (let row = queue.shift(); row; row = queue.shift()) {
       let summary = ''
@@ -184,18 +191,26 @@ export async function runTaskSummaries(
       } catch (error) {
         // Budget, quota, provider down: only the kind of failure is logged, never the text.
         const reason = (error as { data?: { error?: { details?: { reason?: string } } } })?.data?.error?.details?.reason
-        log.info('Task summary failed', { taskId: row.id, reason: reason ?? 'error' })
+        log.info(`${target.label} summary failed`, { [target.idField]: row.id, reason: reason ?? 'error' })
       }
       if (!summary) {
         result.failed++
         continue
       }
       // Only while the description is still the text it was written from: an edit meanwhile waits for the next run.
-      const written = await db
-        .update(task)
-        .set({ descriptionSummary: summary, descriptionSummaryHash: row.hash, descriptionSummaryAt: now })
-        .where(and(eq(task.id, row.id), sql`${descriptionHashSql} = ${row.hash}`))
-        .returning({ id: task.id })
+      const set = { descriptionSummary: summary, descriptionSummaryHash: row.hash, descriptionSummaryAt: now }
+      const written =
+        kind === 'task'
+          ? await db
+              .update(task)
+              .set(set)
+              .where(and(eq(task.id, row.id), sql`${currentHash} = ${row.hash}`))
+              .returning({ id: task.id })
+          : await db
+              .update(epic)
+              .set(set)
+              .where(and(eq(epic.id, row.id), sql`${currentHash} = ${row.hash}`))
+              .returning({ id: epic.id })
       if (written.length) {
         result.written++
         touched.add(row.project_id)
@@ -208,86 +223,12 @@ export async function runTaskSummaries(
   return result
 }
 
-type EpicClaimed = { id: string; project_id: string; title: string; description: string; hash: string; org: string }
+/** One pass of the `tasks:summaries` job over project tasks (Stage 12K). */
+export async function runTaskSummaries(options: RunOptions = {}): Promise<TaskSummaryRunResult> {
+  return runSummaryPass('task', options)
+}
 
-const epicDescriptionHashSql = sql<string>`encode(sha256(convert_to(${epic.description}, 'UTF8')), 'hex')`
-
-/**
- * Stage 12J: the same pass for epics (part of the `tasks:summaries` job): epics of projects with Tasks on in a
- * workspace with a usable AI key, a long description without a summary for its current text, not tried for that text
- * in the last 6 hours, unchanged for 30 seconds. Same claim (`SKIP LOCKED`), call, cleaning and budget as tasks; a
- * summary is stored only while the description is still the text it was written from, `updated_at` untouched.
- */
-export async function runEpicSummaries(
-  options: { call?: LlmCall; now?: Date; timeoutMs?: number; limit?: number } = {}
-): Promise<TaskSummaryRunResult> {
-  const now = options.now ?? new Date()
-  const settled = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_DEBOUNCE_MS))
-  const retryBefore = naiveUtc(new Date(now.getTime() - TASK_SUMMARY_RETRY_MS))
-  const at = naiveUtc(now)
-  const linesPattern = `(\\n[^\\n]*){${TASK_SUMMARY_MIN_LINES}}`
-  const claimed = await db.execute<EpicClaimed>(sql`
-    with picked as (
-      select e.id
-      from epic e
-      join project p on p.id = e.project_id
-      where e.updated_at < ${settled}::timestamp
-        and p.settings->>'tasksEnabled' = 'true'
-        and exists (
-          select 1 from organization_api_credential c
-          where c.organization_id = p.organization_id
-            and c.provider in ('anthropic', 'openai', 'gemini')
-            and c.status <> 'invalid'
-        )
-        and (char_length(btrim(e.description)) > ${TASK_SUMMARY_MIN_CHARS} or e.description ~ ${linesPattern})
-        and e.description_summary_hash is distinct from ${hashOf('e')}
-        and (e.description_summary_tried_hash is distinct from ${hashOf('e')}
-          or e.description_summary_tried_at < ${retryBefore}::timestamp)
-      order by e.updated_at desc
-      limit ${options.limit ?? TASK_SUMMARY_BATCH}
-      for update of e skip locked
-    )
-    update epic
-    set description_summary_tried_hash = ${hashOf('epic')}, description_summary_tried_at = ${at}::timestamp
-    from picked, project p
-    where epic.id = picked.id and p.id = epic.project_id
-    returning epic.id, epic.project_id, epic.title, epic.description,
-      epic.description_summary_tried_hash as hash, p.organization_id as org
-  `)
-  const rows = claimed.rows
-  const result: TaskSummaryRunResult = { picked: rows.length, written: 0, failed: 0 }
-  const queue = rows.filter((row) => descriptionWantsSummary(row.description))
-  const touched = new Set<string>()
-  const log = createLogger('tasks')
-  const worker = async () => {
-    for (let row = queue.shift(); row; row = queue.shift()) {
-      let summary = ''
-      try {
-        summary = await summarizeTaskDescription(
-          row.org,
-          { title: row.title, description: row.description },
-          { call: options.call, timeoutMs: options.timeoutMs }
-        )
-      } catch (error) {
-        const reason = (error as { data?: { error?: { details?: { reason?: string } } } })?.data?.error?.details?.reason
-        log.info('Epic summary failed', { epicId: row.id, reason: reason ?? 'error' })
-      }
-      if (!summary) {
-        result.failed++
-        continue
-      }
-      const written = await db
-        .update(epic)
-        .set({ descriptionSummary: summary, descriptionSummaryHash: row.hash, descriptionSummaryAt: now })
-        .where(and(eq(epic.id, row.id), sql`${epicDescriptionHashSql} = ${row.hash}`))
-        .returning({ id: epic.id })
-      if (written.length) {
-        result.written++
-        touched.add(row.project_id)
-      } else result.failed++
-    }
-  }
-  await Promise.all(Array.from({ length: TASK_SUMMARY_CONCURRENCY }, worker))
-  for (const projectId of touched) await publishTasksChanged(projectSpace(projectId)).catch(() => undefined)
-  return result
+/** The same pass over epics (Stage 12J), part of the same job. */
+export async function runEpicSummaries(options: RunOptions = {}): Promise<TaskSummaryRunResult> {
+  return runSummaryPass('epic', options)
 }

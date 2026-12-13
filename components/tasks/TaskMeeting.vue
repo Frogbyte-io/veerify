@@ -493,7 +493,7 @@
       :open="Boolean(epicKey)"
       :epic-key="epicKey"
       :project-id="epicKey ? projectId : ''"
-      :projects="[{ id: projectId, name: projectName }]"
+      :projects="[{ id: projectId, name: projectName, canManage }]"
       @close="epicKey = ''"
       @open-epic="(epic) => (epicKey = epic.key)"
       @open-full="(epic) => openEpicPage(epic.key)"
@@ -541,6 +541,8 @@ export default {
     projectName: { type: String, default: '' },
     /** The workspace shows Sort in rounds: else no "Sort all on a board" here either. */
     sortEnabled: { type: Boolean, default: true },
+    /** Stage 12J: the viewer administers the project (deletes any comment on an epic opened from here). */
+    canManage: { type: Boolean, default: false },
   },
   emits: ['close', 'changed'],
   data() {

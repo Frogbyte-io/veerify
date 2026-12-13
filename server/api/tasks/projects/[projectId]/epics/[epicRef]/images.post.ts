@@ -44,7 +44,7 @@
  *       429: { description: Too many uploads }
  */
 import { TASK_IMAGE_MAX_BYTES } from '~/lib/task-images'
-import { requireTaskImageType, storeTaskImage } from '~/server/services/tasks/images'
+import { requireTaskImageType, storeTaskImage, TASK_IMAGE_UPLOADS_PER_MINUTE } from '~/server/services/tasks/images'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
@@ -53,7 +53,7 @@ import { loadRouteEpic } from '~/server/utils/epic-route'
 export default defineEventHandler(async (event) => {
   const { session, epic } = await loadRouteEpic(event)
   await requireRateLimit(event, {
-    maxRequests: 30,
+    maxRequests: TASK_IMAGE_UPLOADS_PER_MINUTE,
     windowSeconds: 60,
     identifier: 'task-image-upload',
     subject: session.user.id,

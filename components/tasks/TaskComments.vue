@@ -43,7 +43,7 @@
             Edit
           </button>
           <button
-            v-if="isOwn(comment) || canManage"
+            v-if="(isOwn(comment) && comment.kind !== 'recap') || canManage"
             type="button"
             class="hover:text-destructive"
             :data-testid="`task-comment-delete-${comment.id}`"
@@ -138,6 +138,8 @@ export default {
     composerTo: { type: String, default: '' },
     /** Stage 12J: epics have no Internal switch (they never leave Veerify); comments are sent without it. */
     internalToggle: { type: Boolean, default: true },
+    /** Changes when the host hears about a change elsewhere: the thread reads again (new comments, recaps). */
+    reloadToken: { type: Number, default: 0 },
   },
   data() {
     return {
@@ -157,6 +159,9 @@ export default {
     }
   },
   watch: {
+    reloadToken() {
+      this.load()
+    },
     'editing.internal'(value) {
       if (!value) this.confirmInternal = false
     },

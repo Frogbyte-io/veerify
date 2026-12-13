@@ -26,6 +26,8 @@ import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { getStorageProvider } from '~/server/utils/storage'
 
 export const TASK_IMAGE_KEY_PREFIX = 'task-images'
+/** Uploads per user per minute, for task and epic images together (one rate-limit bucket). */
+export const TASK_IMAGE_UPLOADS_PER_MINUTE = 30
 
 export type TaskImageDto = {
   id: string
@@ -86,14 +88,14 @@ export function withTypeExtension(fileName: string, declaredType: string): strin
  * Checks, cleans and stores an image for a task (or, Stage 12J, an epic: `epicId`) the caller has already been
  * authorized for.
  */
-export async function storeTaskImage(input: {
-  taskId?: string
-  epicId?: string
-  userId: string
-  buffer: Buffer
-  fileName: string
-  declaredType: string
-}): Promise<TaskImageDto> {
+export async function storeTaskImage(
+  input: ({ taskId: string; epicId?: never } | { epicId: string; taskId?: never }) & {
+    userId: string
+    buffer: Buffer
+    fileName: string
+    declaredType: string
+  }
+): Promise<TaskImageDto> {
   const fileName = withTypeExtension(sanitizeFeedbackAttachmentFilename(input.fileName || 'image'), input.declaredType)
   const processed = await processFeedbackAttachment(input.buffer, fileName, input.declaredType)
   if (processed.kind !== 'image') badImage('Only PNG, JPEG, WebP and GIF images')

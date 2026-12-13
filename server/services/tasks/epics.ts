@@ -309,6 +309,21 @@ export async function getEpic(projectId: string, ref: string): Promise<EpicDto |
   return dto!
 }
 
+/** The epic's id, key and title by id or `KEY-E<n>` (any case), or null: the light lookup routes under an epic use. */
+export async function getEpicRef(
+  projectId: string,
+  ref: string
+): Promise<{ id: string; key: string; title: string } | null> {
+  const key = await projectKey(projectId)
+  const parsed = parseEpicRef(ref)
+  const match = parsed && parsed.key === key ? eq(epic.number, parsed.number) : eq(epic.id, ref)
+  const [row] = await db
+    .select({ id: epic.id, number: epic.number, title: epic.title })
+    .from(epic)
+    .where(and(eq(epic.projectId, projectId), match))
+  return row ? { id: row.id, key: formatEpicKey(key, row.number), title: row.title } : null
+}
+
 /**
  * Whether `epicId` is an epic of the project. Inside a transaction the row is share-locked, so the epic
  * cannot be deleted before the caller's write that references it commits.

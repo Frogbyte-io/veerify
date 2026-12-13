@@ -308,6 +308,7 @@
       :members="members"
       :can-manage="canManage"
       :internal-toggle="false"
+      :reload-token="reloadToken"
       :composer-to="composerTo"
     />
   </div>
@@ -346,6 +347,8 @@ export default {
     canManage: { type: Boolean, default: false },
     /** A selector to pin the comment composer to (the panel's footer). */
     composerTo: { type: String, default: '' },
+    /** Changes when the host hears about a change: comments read again. */
+    reloadToken: { type: Number, default: 0 },
   },
   emits: ['save', 'open-task', 'open-epic', 'add-task', 'from-library', 'open-map'],
   data() {

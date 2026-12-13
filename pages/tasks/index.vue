@@ -942,6 +942,7 @@
       :project-id="singleProjectId"
       :project-name="sortProjectName"
       :sort-enabled="sortEnabled"
+      :can-manage="Boolean(settingsLink)"
       @close="onMeetingClose"
     />
     <TaskLibraryDialog

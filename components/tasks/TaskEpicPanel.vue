@@ -106,6 +106,7 @@
             :busy="epicBusy"
             :can-manage="canManage"
             :composer-to="`#${composerId}`"
+            :reload-token="reloadToken"
             @save="saveEpic"
             @open-task="$emit('open-task', $event)"
             @open-epic="(target) => $emit('open-epic', { ...target, projectId })"
@@ -197,7 +198,8 @@ export default {
       this.epic = null
       this.epicTasks = []
       this.epicRequest++
-      if (this.epicKey && this.projectId) this.loadEpic()
+      // The page's sheet stays mounted while the docked pane shows the epic: it reads only once it opens.
+      if (this.epicKey && this.projectId && (this.open || this.docked)) this.loadEpic()
       this.loadRole()
     },
     /** Project admins (`canManage` on the page's projects) may delete any comment. */

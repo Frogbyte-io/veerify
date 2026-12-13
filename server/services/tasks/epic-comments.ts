@@ -241,18 +241,18 @@ export async function postEpicRecaps(
     const epicOf = new Map(tasks.map((row) => [row.id, row.epicId!]))
     const linesByEpic = new Map<string, string[]>()
     for (const decision of decisions) {
-      const epics = new Set(
-        decision.items
-          .filter((item) => !item.undone)
-          .map((item) => epicOf.get(item.taskId))
-          .filter(Boolean)
-      )
-      const line = decisionText(decision, names)
-      if (!line) continue
-      for (const epicId of epics) {
-        const lines = linesByEpic.get(epicId!) ?? []
+      // Each epic's line describes only its own live items (a sort or a change can span several epics).
+      const itemsByEpic = new Map<string, typeof decision.items>()
+      for (const item of decision.items) {
+        const epicId = item.undone ? undefined : epicOf.get(item.taskId)
+        if (epicId) itemsByEpic.set(epicId, [...(itemsByEpic.get(epicId) ?? []), item])
+      }
+      for (const [epicId, items] of itemsByEpic) {
+        const line = decisionText({ ...decision, items }, names)
+        if (!line) continue
+        const lines = linesByEpic.get(epicId) ?? []
         if (!lines.includes(line)) lines.push(line)
-        linesByEpic.set(epicId!, lines)
+        linesByEpic.set(epicId, lines)
       }
     }
     if (!linesByEpic.size) return 0
