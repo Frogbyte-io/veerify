@@ -157,6 +157,20 @@
               </button>
             </div>
           </div>
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <Switch
+                id="task-area-agents"
+                :model-value="form.agents"
+                data-testid="task-areas-agents"
+                @update:model-value="setAgents"
+              />
+              <Label for="task-area-agents">Agents can work on its tasks</Label>
+            </div>
+            <p class="text-xs text-muted-foreground">
+              Start in a task’s Agent section hands the task to the workspace agent. Copy prompt always works.
+            </p>
+          </div>
           <p v-if="formError" class="text-sm text-destructive" data-testid="task-areas-form-error">{{ formError }}</p>
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="showForm = false">Cancel</Button>
@@ -199,6 +213,7 @@ import {
   AREA_NAME_MAX,
   areaColorVar,
   DEFAULT_AREAS,
+  defaultAreaAgents,
   missingDefaultAreas,
   nextAreaColor,
   normalizeAreaName,
@@ -223,7 +238,9 @@ export default {
       busy: false,
       showForm: false,
       editing: null,
-      form: { name: '', color: 'orange' },
+      form: { name: '', color: 'orange', agents: true },
+      // A new area follows its name's default (`defaultAreaAgents`) until the switch is used.
+      agentsTouched: false,
       formError: null,
       saving: false,
       deleteTarget: null,
@@ -248,6 +265,9 @@ export default {
     },
   },
   watch: {
+    'form.name'(name) {
+      if (!this.editing && !this.agentsTouched) this.form.agents = defaultAreaAgents(normalizeAreaName(name))
+    },
     projectId() {
       this.areas = []
       this.load()
@@ -281,7 +301,7 @@ export default {
     usageText(area) {
       const epics = area.epicCount === 1 ? '1 epic' : `${area.epicCount} epics`
       const tasks = area.taskCount === 1 ? '1 task' : `${area.taskCount} tasks`
-      return `${epics} · ${tasks}`
+      return `${epics} · ${tasks}${area.agents === false ? ' · no agents' : ''}`
     },
     async addDefaults() {
       if (this.busy) return
@@ -314,15 +334,21 @@ export default {
         this.busy = false
       }
     },
+    setAgents(value) {
+      this.form.agents = Boolean(value)
+      this.agentsTouched = true
+    },
     openCreate() {
+      this.agentsTouched = false
       this.editing = null
-      this.form = { name: '', color: nextAreaColor(this.areas.map((area) => area.color)) }
+      this.form = { name: '', color: nextAreaColor(this.areas.map((area) => area.color)), agents: true }
       this.formError = null
       this.showForm = true
     },
     openEdit(area) {
+      this.agentsTouched = false
       this.editing = area
-      this.form = { name: area.name, color: area.color }
+      this.form = { name: area.name, color: area.color, agents: area.agents !== false }
       this.formError = null
       this.showForm = true
     },
@@ -337,11 +363,12 @@ export default {
           const body = {}
           if (name !== this.editing.name) body.name = name
           if (color !== this.editing.color) body.color = color
+          if (this.form.agents !== (this.editing.agents !== false)) body.agents = this.form.agents
           if (Object.keys(body).length) {
             await $fetch(`${this.api}/${encodeURIComponent(this.editing.id)}`, { method: 'PATCH', body })
           }
         } else {
-          await $fetch(this.api, { method: 'POST', body: { name, color } })
+          await $fetch(this.api, { method: 'POST', body: { name, color, agents: this.form.agents } })
         }
         this.showForm = false
         await this.load({ quiet: true })

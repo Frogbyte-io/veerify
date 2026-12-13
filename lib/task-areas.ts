@@ -40,13 +40,23 @@ export const AREA_COLOR_LABELS: Record<AreaColor, string> = {
 }
 
 /** The set "Add default areas" creates, in lane order. */
-export const DEFAULT_AREAS: readonly { name: string; color: AreaColor }[] = [
-  { name: 'Hardware', color: 'orange' },
-  { name: 'Firmware', color: 'teal' },
-  { name: 'Software', color: 'violet' },
-  { name: 'Mechanical', color: 'green' },
-  { name: 'Ops', color: 'slate' },
+/** `agents`: whether an agent may be handed tasks of the area (Start in the Agent section): Firmware and Software. */
+export const DEFAULT_AREAS: readonly { name: string; color: AreaColor; agents: boolean }[] = [
+  { name: 'Hardware', color: 'orange', agents: false },
+  { name: 'Firmware', color: 'teal', agents: true },
+  { name: 'Software', color: 'violet', agents: true },
+  { name: 'Mechanical', color: 'green', agents: false },
+  { name: 'Ops', color: 'slate', agents: false },
 ]
+
+/**
+ * Whether a new area lets agents work on its tasks when nobody says: as the default area of that name (Hardware,
+ * Mechanical and Ops off), else on (an area the team named itself, e.g. Backend).
+ */
+export function defaultAreaAgents(name: string): boolean {
+  const key = areaNameKey(name)
+  return DEFAULT_AREAS.find((area) => areaNameKey(area.name) === key)?.agents ?? true
+}
 
 /** A task's or epic's area as shown: the area, and where it comes from when not chosen on the item itself. */
 export type EffectiveArea = {
@@ -94,7 +104,9 @@ export function areaLabel(area: EffectiveArea | null | undefined): string {
 }
 
 /** Default areas a project does not have yet (by name, ignoring case). */
-export function missingDefaultAreas(existingNames: readonly string[]): { name: string; color: AreaColor }[] {
+export function missingDefaultAreas(
+  existingNames: readonly string[]
+): { name: string; color: AreaColor; agents: boolean }[] {
   const have = new Set(existingNames.map(areaNameKey))
   return DEFAULT_AREAS.filter((area) => !have.has(areaNameKey(area.name)))
 }

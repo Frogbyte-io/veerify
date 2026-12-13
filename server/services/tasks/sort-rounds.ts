@@ -15,6 +15,7 @@ import {
   ruleSuggestion,
   SORT_MAX_TASKS,
   SORT_WINDOW_DAYS,
+  type SortArea,
   type SortOwnerHints,
   type SortPerson,
   type SortRound,
@@ -24,6 +25,7 @@ import {
 } from '~/lib/task-sort-rounds'
 import type { TaskPriority, TaskStatus, TaskType } from '~/lib/tasks'
 import { recordTaskActivity } from './activity'
+import { areasOfTasks } from './areas'
 import { listSortCandidateTasks, sortCandidateWhere, type TaskDto } from './tasks'
 
 /** How far back "who worked on this" looks. */
@@ -87,7 +89,12 @@ export async function loadSortCandidates(
 }
 
 /** Live tasks of the project among `ids`, as the suggestions need them. Others are left out. */
-export async function loadTasksForSuggestion(projectId: string, ids: string[]): Promise<SortTask[]> {
+/** The tasks of a suggestion request; with `areas`, also their own and effective area (the Where round only). */
+export async function loadTasksForSuggestion(
+  projectId: string,
+  ids: string[],
+  options: { areas?: boolean } = {}
+): Promise<SortTask[]> {
   if (!ids.length) return []
   const rows = await db
     .select({
@@ -102,6 +109,7 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
       createdAt: task.createdAt,
       epicId: task.epicId,
       epicTitle: epic.title,
+      areaId: task.areaId,
     })
     .from(task)
     .leftJoin(epic, eq(epic.id, task.epicId))
@@ -123,6 +131,7 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
     list.push({ id: row.userId, name: '' })
     assigneesOf.set(row.taskId, list)
   }
+  const areas = options.areas ? await areasOfTasks(rows.map((row) => ({ ...row, projectId }))) : new Map()
   const order = new Map(ids.map((id, index) => [id, index]))
   return rows
     .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
@@ -137,6 +146,8 @@ export async function loadTasksForSuggestion(projectId: string, ids: string[]): 
       dueDate: row.dueDate,
       assignees: assigneesOf.get(row.id) ?? [],
       epic: row.epicId && row.epicTitle ? { id: row.epicId, title: row.epicTitle } : null,
+      areaId: row.areaId,
+      area: areas.get(row.id) ?? null,
       createdAt: row.createdAt.toISOString(),
     }))
 }
@@ -210,6 +221,8 @@ const ROUND_GUIDE: Record<SortRound, string> = {
   start:
     'Choose when the team starts each task: now (this week), next (after the current work), later (backlog) or wontdo (not worth doing). Follow the priority already chosen unless the task says otherwise.',
   who: 'Choose who should do each task, from the people listed (answer their id), by what they worked on lately; answer up_for_grabs when nobody fits clearly.',
+  where:
+    'Choose the part of the work each task belongs to, from the areas listed (answer their id); answer no_area when none fits clearly.',
 }
 
 function cleanReason(raw: unknown): string {
@@ -238,10 +251,12 @@ export async function suggestSortRound(
     decided: Record<string, SortRoundDecided>
     owners: SortOwnerHints
     recentTitles?: Map<string, string[]>
+    /** The project's areas (Where round). */
+    areas?: SortArea[]
   },
   options: { call?: LlmCall; timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<{ suggestions: SortSuggestion[]; source: 'ai' | 'rules' }> {
-  const columns = roundColumns(round, context.people).map((column) => column.id)
+  const columns = roundColumns(round, context.people, context.areas ?? []).map((column) => column.id)
   const rules = (t: SortTask): SortSuggestion => ({
     taskId: t.id,
     ...ruleSuggestion(round, t, {
@@ -249,14 +264,18 @@ export async function suggestSortRound(
       priority: context.decided[t.id]?.priority,
       owners: context.owners,
       people: context.people,
+      areas: context.areas ?? [],
     }),
   })
   if (!tasks.length) return { suggestions: [], source: 'rules' }
   // A priority set already, or someone already on the task, is kept as it is (the rules say so); only the rest
   // goes to the model, so Accept never overwrites a value the task has.
   const peopleIds = new Set(context.people.map((person) => person.userId))
+  const areaIds = new Set((context.areas ?? []).map((area) => area.id))
   const kept = (t: SortTask) =>
-    (round === 'priority' && t.priority !== 'none') || (round === 'who' && t.assignees.some((a) => peopleIds.has(a.id)))
+    (round === 'priority' && t.priority !== 'none') ||
+    (round === 'who' && t.assignees.some((a) => peopleIds.has(a.id))) ||
+    (round === 'where' && Boolean(t.area && areaIds.has(t.area.id)))
   const open = tasks.filter((t) => !kept(t))
   if (!open.length) return { suggestions: tasks.map(rules), source: 'rules' }
 
@@ -274,6 +293,7 @@ export async function suggestSortRound(
           })),
         }
       : {}),
+    ...(round === 'where' ? { areas: (context.areas ?? []).map((area) => ({ id: area.id, name: area.name })) } : {}),
     tasks: refs.map(({ ref, task: t }) => ({
       ref,
       title: t.title,

@@ -323,7 +323,7 @@ export const taskTools: VeerifyTool[] = [
       }
 
       const session = createSortSession(tasks.map((t) => t.id))
-      const decisions: SortDecisions = { priority: {}, start: {}, who: {} }
+      const decisions: SortDecisions = { priority: {}, start: {}, who: {}, where: {} }
       const peopleIds = new Set(people.map((p) => p.userId))
       for (const decision of input.decisions ?? []) {
         const t = byRef.get(decision.task) ?? byRef.get(decision.task.toUpperCase())
@@ -449,7 +449,7 @@ export const taskTools: VeerifyTool[] = [
     name: 'get_project_plan',
     title: 'Get project plan',
     description:
-      'The whole project for planning in one call: areas, open epics (area, parent, done/total) and tasks (open first, then done in the last 14 days; at most 400, truncated says when there are more). outline has one line per task: KEY | status | area | epic | needs A,B | title (status todo/ready or todo/blocked for To do). tasks carry the same with priority, assignees, unlocks, readiness, due date and waiting. project: slug or id (list_projects); omitted means the active project. epic: an epic key to read only that epic and its child epics.',
+      'The whole project for planning in one call: areas, open epics (area, parent, done/total) and tasks (open first, then done in the last 14 days; at most 400, truncated says when there are more). outline has one line per task: KEY | status | area | epic | needs A,B | n/m | title (status todo/ready or todo/blocked for To do; n/m checklist items done/total, - for none). tasks carry the same with priority, assignees, unlocks, readiness, checklist {done, total}, due date and waiting. project: slug or id (list_projects); omitted means the active project. epic: an epic key to read only that epic and its child epics.',
     inputSchema: {
       project: z.string().trim().min(1).max(200).optional(),
       epic: z.string().trim().min(1).max(200).optional().describe('Epic key, e.g. ACME-E3'),

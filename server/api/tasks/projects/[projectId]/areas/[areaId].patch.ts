@@ -5,8 +5,8 @@
  *     tags: [Tasks]
  *     summary: Change a task area
  *     description: >
- *       Renames, recolours or moves an area (`position`: lanes and groups are ordered by it, lowest first). Epics and
- *       tasks keep it. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a
+ *       Renames, recolours or moves an area (`position`: lanes and groups are ordered by it, lowest first), or says
+ *       whether agents may be handed its tasks (`agents`: Start in a task's Agent section). Epics and tasks keep it. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTaskArea
  *     security:
@@ -32,6 +32,7 @@
  *               name: { type: string, minLength: 1, maxLength: 40 }
  *               color: { type: string, enum: [orange, teal, violet, green, slate, pink, olive, blue, red, amber] }
  *               position: { type: number }
+ *               agents: { type: boolean, description: "Agents may be handed tasks of this area" }
  *     responses:
  *       200: { description: "The area" }
  *       400: { description: "Validation failed" }

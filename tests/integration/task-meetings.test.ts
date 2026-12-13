@@ -16,7 +16,9 @@ import {
   startMeeting,
   undoMeetingDecision,
 } from '../../server/services/tasks/meetings'
-import { createTask } from '../../server/services/tasks/tasks'
+import { createTask, updateTask } from '../../server/services/tasks/tasks'
+import { buildMeetingAgenda } from '../../server/services/tasks/meeting-agenda'
+import { applyTaskDependencyChanges } from '../../server/services/tasks/dependencies'
 import { getProjectById, type ProjectRow } from '../../server/utils/project-access'
 import { taskFixture } from './task-fixtures'
 
@@ -348,6 +350,34 @@ describe('meeting mode (real Postgres)', () => {
     expect(discord.queueDiscordEvent).toHaveBeenCalledTimes(1)
     const [row] = await db.select().from(taskMeeting).where(eq(taskMeeting.id, meetingId))
     expect(row.inFlight).toEqual([])
+  })
+
+  it('puts Waiting and Blocked tasks on Stuck and offers only Ready ones nobody is on (#287)', async () => {
+    const needed = await createTask(proj, f.ownerId, { title: 'Needed first', assigneeIds: [f.memberId] })
+    const blocked = await createTask(proj, f.ownerId, { title: 'Blocked one', status: 'todo' })
+    const ready = await createTask(proj, f.ownerId, { title: 'Ready one', status: 'todo' })
+    const parked = await createTask(proj, f.ownerId, { title: 'Parked one', assigneeIds: [f.memberId] })
+    const elsewhere = await createTask(f.other, f.ownerId, { title: 'Other project need' })
+    await applyTaskDependencyChanges(f.ownerId, [
+      { action: 'add', taskId: blocked.id, needsTaskId: needed.id },
+      { action: 'add', taskId: blocked.id, needsTaskId: elsewhere.id },
+    ])
+    await updateTask(proj.id, parked.id, f.ownerId, { status: 'waiting', waitingReason: 'Supplier' })
+
+    const now = new Date()
+    const agenda = await buildMeetingAgenda(proj.id, {
+      since: new Date(now.getTime() - 7 * DAY),
+      now,
+      today: now.toISOString().slice(0, 10),
+    })
+    const reasons = (id: string) => agenda.stuck.find((entry) => entry.taskId === id)?.reasons
+    expect(reasons(blocked.id)).toEqual([{ kind: 'blocked', since: null, text: `${needed.key} and 1 more` }])
+    expect(reasons(parked.id)).toEqual([{ kind: 'waiting', since: expect.any(String), text: 'Supplier' }])
+    expect(agenda.unowned).toContain(ready.id)
+    expect(agenda.unowned).not.toContain(blocked.id)
+    expect(agenda.stuck.findIndex((entry) => entry.taskId === blocked.id)).toBeLessThan(
+      agenda.stuck.findIndex((entry) => entry.taskId === parked.id)
+    )
   })
 
   it('closes a stale open meeting quietly when the next one starts', async () => {

@@ -29,6 +29,7 @@
  *               type: { type: string, enum: [bug, story, task] }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               checklist: { type: array, maxItems: 100, items: { type: string, maxLength: 500 }, description: "Checklist item texts in order" }
+ *               areaName: { type: string, maxLength: 40, nullable: true, description: "The area its tasks get: the project's area of this name (ignoring case) when it has one, else their epic's as usual" }
  *               links:
  *                 type: array
  *                 maxItems: 20

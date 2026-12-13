@@ -164,6 +164,8 @@ export type PlanTaskLine = {
   area: string | null
   epic: string | null
   needs: string[]
+  /** Checklist done / total (12B); null or a total of 0 for none. */
+  checklist?: { done: number; total: number } | null
   title: string
 }
 
@@ -186,7 +188,10 @@ function cell(value: string): string {
   return planText(value).replace(/\|/g, '/')
 }
 
-/** `KEY | status | area | epic | needs A,B | title`: one line per task, the format agents and the model read. */
+/**
+ * `KEY | status | area | epic | needs A,B | n/m | title` (n/m: checklist items done / total, `-` without a checklist):
+ * one line per task, the format agents and the model read.
+ */
 export function planOutlineLine(line: PlanTaskLine): string {
   return [
     line.key,
@@ -194,6 +199,7 @@ export function planOutlineLine(line: PlanTaskLine): string {
     cell(line.area ?? '-'),
     line.epic ?? '-',
     line.needs.length ? `needs ${line.needs.join(',')}` : '-',
+    line.checklist?.total ? `${line.checklist.done}/${line.checklist.total}` : '-',
     cell(line.title),
   ].join(' | ')
 }

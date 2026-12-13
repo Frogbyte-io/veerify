@@ -1,11 +1,11 @@
 /**
  * Suggested for you (Stage 12E), computed on read and never stored: tasks of yours someone is waiting on,
- * yours due soon and not started, and ready unowned tasks in projects you work in. The rules and wording are in
+ * yours due soon and not started, and ready unowned tasks in your areas (Stage 12G, #287). The rules and wording are in
  * `lib/task-suggestions.ts` (never Waiting, blocked or done tasks); this gathers the candidates for the active
  * workspace (plus personal tasks), or for an OAuth grant's projects, and applies "Not now" (`task_suggestion_dismissal`).
  */
 import { createError } from 'h3'
-import { and, eq, gte, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { isOpenStatus } from '~/lib/task-dependencies'
 import {
   isDueNotStarted,
@@ -17,6 +17,7 @@ import {
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { task, taskAssignee, taskSuggestionDismissal } from '~/server/database/schema/tasks'
+import { effectiveTaskAreaId } from './areas'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { resolveTaskListScope, type TaskListScope } from '~/server/utils/task-list-scope'
 import { dayPickIds } from './day-picks'
@@ -24,24 +25,29 @@ import { listTaskProjectRefs, listTasksAcross, type TaskDto } from './tasks'
 
 /** Your own open tasks considered (by due date): enough for anyone's week. */
 const MINE_LIMIT = 300
-/** How far back a finished task still makes a project one "you work in". */
+/** How far back a finished task still makes its area (or project) one of yours. */
 const WORKED_WITHIN_DAYS = 30
+/** Unowned ready tasks in your areas read (at most 3 are shown, after dismissals and picks). */
+const GRAB_CANDIDATES_READ = 20
 
 /**
- * The projects whose unowned ready tasks are suggested: those where you have an open task assigned or finished one in
- * the last 30 days. The hook Stage 12G replaces with your areas.
+ * Where your unowned ready tasks come from: your areas. Per project you work in (an open task assigned to you, or one
+ * you finished in the last 30 days), the effective areas of those tasks; a project where none of them has an area
+ * counts whole (it may not use areas). Map of project id → area ids, or null for the whole project.
  */
-export async function suggestionProjectsFor(
+export async function suggestionAreasFor(
   userId: string,
   scope: Pick<TaskListScope, 'projectIds'>,
-  mine: TaskDto[]
-): Promise<string[]> {
+  mine: Pick<TaskDto, 'projectId' | 'area'>[]
+): Promise<Map<string, Set<string> | null>> {
   const inScope = new Set(scope.projectIds)
-  const worked = new Set(mine.map((t) => t.projectId).filter((id): id is string => Boolean(id && inScope.has(id))))
+  const worked: { projectId: string; areaId: string | null }[] = mine
+    .filter((t): t is typeof t & { projectId: string } => Boolean(t.projectId && inScope.has(t.projectId)))
+    .map((t) => ({ projectId: t.projectId, areaId: t.area?.id ?? null }))
   if (scope.projectIds.length) {
     const since = new Date(Date.now() - WORKED_WITHIN_DAYS * 24 * 60 * 60 * 1000)
     const rows = await db
-      .selectDistinct({ projectId: task.projectId })
+      .selectDistinct({ projectId: task.projectId, areaId: effectiveTaskAreaId })
       .from(task)
       .innerJoin(taskAssignee, eq(taskAssignee.taskId, task.id))
       .where(
@@ -54,9 +60,26 @@ export async function suggestionProjectsFor(
           gte(task.completedAt, since)
         )
       )
-    for (const row of rows) if (row.projectId) worked.add(row.projectId)
+    for (const row of rows) if (row.projectId) worked.push({ projectId: row.projectId, areaId: row.areaId ?? null })
   }
-  return [...worked]
+  const places = new Map<string, Set<string> | null>()
+  for (const { projectId, areaId } of worked) {
+    const areas = places.get(projectId) ?? new Set<string>()
+    if (areaId) areas.add(areaId)
+    places.set(projectId, areas)
+  }
+  for (const [projectId, areas] of places) if (!areas?.size) places.set(projectId, null)
+  return places
+}
+
+/** Tasks of the whole projects (null) or, per project, of your areas there (effective area). */
+function inYourAreasCondition(places: Map<string, Set<string> | null>): SQL {
+  const whole = [...places].filter(([, areas]) => areas === null).map(([projectId]) => projectId)
+  const parts: SQL[] = whole.length ? [inArray(task.projectId, whole)] : []
+  for (const [projectId, areas] of places) {
+    if (areas?.size) parts.push(and(eq(task.projectId, projectId), inArray(effectiveTaskAreaId, [...areas]))!)
+  }
+  return or(...parts) ?? sql`false`
 }
 
 /** Who (other than `userId`) is assigned to each of these tasks, by task id; open tasks only. */
@@ -155,8 +178,9 @@ export async function suggestionsIn(
   // 2. Due within 5 days and not started.
   for (const t of scope.othersOnly ? [] : mine) if (isDueNotStarted(t, today)) candidates.push({ kind: 'due', task: t })
 
-  // 3. Ready tasks nobody is on, in projects you work in.
-  const worked = await suggestionProjectsFor(userId, scope, mine)
+  // 3. Ready tasks nobody is on, in your areas (or the whole project where yours have none).
+  const places = await suggestionAreasFor(userId, scope, mine)
+  const worked = [...places.keys()]
   if (worked.length) {
     const [{ tasks: grabs }, refs] = await Promise.all([
       listTasksAcross({
@@ -164,8 +188,10 @@ export async function suggestionsIn(
         personalOwnerId: null,
         actorUserId: userId,
         filters: { assignee: 'none', status: ['todo'], readiness: 'ready' },
+        // Your areas in SQL, so tasks of other areas never use up the read.
+        where: inYourAreasCondition(places),
         sort: 'due',
-        limit: 20,
+        limit: GRAB_CANDIDATES_READ,
         offset: 0,
       }),
       listTaskProjectRefs(worked),
@@ -174,7 +200,13 @@ export async function suggestionsIn(
     const unlocksOf = (t: TaskDto) => openUnlocks(t).length
     const ordered = [...grabs].sort((a, b) => unlocksOf(b) - unlocksOf(a))
     for (const t of ordered) {
-      candidates.push({ kind: 'grab', task: t, projectName: names.get(t.projectId ?? '') ?? '', unlocks: unlocksOf(t) })
+      candidates.push({
+        kind: 'grab',
+        task: t,
+        projectName: names.get(t.projectId ?? '') ?? '',
+        areaName: t.area?.name ?? null,
+        unlocks: unlocksOf(t),
+      })
     }
   }
 

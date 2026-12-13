@@ -27,6 +27,19 @@
               <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
             </select>
           </div>
+          <p
+            v-if="suggestion && !loading && library.blueprints.length"
+            class="text-xs text-muted-foreground"
+            data-testid="task-library-suggestion"
+          >
+            <template v-if="suggestion.matched">
+              Ticked {{ countLabel(suggestion.matched, 'blueprint') }} matching the suggested tasks.
+            </template>
+            <template v-else>
+              No blueprint matches “{{ suggestion.titles.join('”, “') }}”. Pick tasks yourself, or close this and use
+              New task.
+            </template>
+          </p>
         </DialogHeader>
 
         <div v-if="loading" class="space-y-2 p-4 sm:p-5">
@@ -127,6 +140,7 @@
                   <p class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     <span>{{ countLabel(blueprint.checklist.length, 'check') }}</span>
                     <span v-if="blueprint.links.length">· {{ countLabel(blueprint.links.length, 'link') }}</span>
+                    <span v-if="blueprint.areaName">· {{ blueprint.areaName }}</span>
                     <Badge
                       v-if="existing[blueprint.id]"
                       variant="success"
@@ -191,7 +205,8 @@
             class="flex shrink-0 items-center gap-3 border-t px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5"
           >
             <span class="min-w-0 flex-1 truncate text-sm text-muted-foreground" data-testid="task-library-summary">
-              {{ toAdd.length }} {{ toAdd.length === 1 ? 'task' : 'tasks' }} · {{ checklistCount }} checklist items
+              {{ toAdd.length }} {{ toAdd.length === 1 ? 'task' : 'tasks' }} · {{ checklistCount }} checklist
+              items<template v-if="chained">, each needs the one before</template>
             </span>
             <NuxtLink
               v-if="manageLink"
@@ -214,6 +229,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import {
+  blueprintsMatchingTitles,
   fillVariables,
   LIBRARY_VARIABLE_HINTS,
   LIBRARY_VARIABLE_LABELS,
@@ -259,6 +275,11 @@ export default {
     defaultEpicId: { type: String, default: '' },
     /** The workspace the page shows. */
     organizationId: { type: String, default: '' },
+    /**
+     * Task titles to look for (Plan with AI's missing tasks): blueprints with a matching title are ticked on opening,
+     * instead of picking the only kit.
+     */
+    suggestedTitles: { type: Array, default: () => [] },
   },
   emits: ['update:open', 'added'],
   data() {
@@ -274,6 +295,8 @@ export default {
       kitId: '',
       selected: [],
       focusId: '',
+      // What opening with `suggestedTitles` found: { titles, matched }; null otherwise.
+      suggestion: null,
       variables: { product: '', rev: '', folder: '' },
       adding: false,
       addingStarter: false,
@@ -309,6 +332,10 @@ export default {
       const picked = new Set(this.selected)
       return this.shown.filter((blueprint) => picked.has(blueprint.id) && !this.existing[blueprint.id])
     },
+    /** Added from a kit: each task needs the kit's previous one (the server chains them). */
+    chained() {
+      return Boolean(this.kit) && this.toAdd.length > 0 && this.toAdd.every((b) => this.kit.blueprintIds.includes(b.id))
+    },
     checklistCount() {
       return this.toAdd.reduce((sum, blueprint) => sum + blueprint.checklist.length, 0)
     },
@@ -343,6 +370,7 @@ export default {
         this.kitId = ''
         this.selected = []
         this.focusId = ''
+        this.suggestion = null
         this.load()
         this.loadTarget()
       },
@@ -383,6 +411,14 @@ export default {
       this.selected = kit ? kit.blueprintIds.filter((blueprintId) => !this.existing[blueprintId]) : []
       this.focusId = kit?.blueprintIds[0] || ''
     },
+    /** Ticks the blueprints that match the suggested titles (the whole library shown). */
+    pickSuggested() {
+      const matched = blueprintsMatchingTitles(this.library.blueprints, this.suggestedTitles)
+      this.kitId = ''
+      this.selected = matched.filter((id) => !this.existing[id])
+      this.focusId = matched[0] || ''
+      this.suggestion = { titles: [...this.suggestedTitles], matched: matched.length }
+    },
     query() {
       return this.organizationId ? { organizationId: this.organizationId } : {}
     },
@@ -392,8 +428,9 @@ export default {
       try {
         const response = await $fetch('/api/tasks/library', { query: this.query() })
         this.library = { blueprints: response.data.blueprints || [], kits: response.data.kits || [] }
+        if (this.suggestedTitles.length) this.pickSuggested()
         // A single kit is picked straight away.
-        if (this.library.kits.length === 1 && !this.kitId) this.pickKit(this.library.kits[0].id)
+        else if (this.library.kits.length === 1 && !this.kitId) this.pickKit(this.library.kits[0].id)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the task library')
       } finally {

@@ -106,11 +106,21 @@
             >Unassigned</span
           >
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
-          <TaskStateChips :task="task" />
+          <TaskStateChips :task="task" compact-ready />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
           <TaskChecklistChip :summary="task.checklist" />
-          <!-- The project goes after what matters more, so it is the first to wrap. -->
-          <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
+          <!--
+            The project goes after what matters more, so it is the first to wrap. On phones it truncates instead (a
+            zero basis: it takes the room left on the line, at least 3rem, and wraps only when even that is missing),
+            so a short row stays one line.
+          -->
+          <span
+            v-if="secondary"
+            class="min-w-0 max-w-[12rem] truncate max-sm:min-w-[3rem] max-sm:max-w-fit max-sm:grow max-sm:basis-0"
+            :title="secondary"
+            :data-testid="`task-row-secondary-${task.key}`"
+            >{{ secondary }}</span
+          >
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
           <span v-if="moreLabels" class="shrink-0">+{{ moreLabels }}</span>
           <!-- Phones reach the issue from the task's own menu; wider screens link it here. -->

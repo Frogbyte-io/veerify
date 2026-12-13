@@ -32,7 +32,7 @@ export type SuggestionTask = {
 export type SuggestionCandidate<T extends SuggestionTask = SuggestionTask> =
   | { kind: 'waited_on'; task: T; people: string[]; unlocks: { id: string; key: string }[] }
   | { kind: 'due'; task: T }
-  | { kind: 'grab'; task: T; projectName: string; unlocks: number }
+  | { kind: 'grab'; task: T; projectName: string; areaName?: string | null; unlocks: number }
 
 export type Suggestion<T extends SuggestionTask = SuggestionTask> = {
   task: T
@@ -92,7 +92,7 @@ export function describeSuggestion(candidate: SuggestionCandidate, today: string
       const unlocks = candidate.unlocks ? ` · unlocks ${candidate.unlocks}` : ''
       return {
         kind: 'grab',
-        reason: `Nobody on it · ready · ${candidate.projectName}${unlocks}`,
+        reason: `Nobody on it · ready · ${[candidate.projectName, candidate.areaName].filter(Boolean).join(' · ')}${unlocks}`,
         reasonKey: 'grab',
         action: 'take',
       }

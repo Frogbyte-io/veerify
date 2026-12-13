@@ -1177,7 +1177,14 @@ export type AcrossFilters = {
 /** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
 export type AcrossSort = 'updated' | 'created' | 'due' | 'priority' | 'key'
 
-type AcrossScope = { projectIds: string[]; personalOwnerId: string | null; actorUserId: string; filters: AcrossFilters }
+type AcrossScope = {
+  projectIds: string[]
+  personalOwnerId: string | null
+  actorUserId: string
+  filters: AcrossFilters
+  /** One more condition, for callers that narrow beyond the filters (Suggested for you: your areas). */
+  where?: SQL
+}
 
 /** The WHERE of a cross-project list; null when nothing can match (no space in view). */
 function acrossConditions(params: AcrossScope): SQL | null {
@@ -1195,6 +1202,7 @@ function acrossConditions(params: AcrossScope): SQL | null {
         .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, userId)))
     )
   const conditions: SQL[] = [or(...spaces)!, isNull(task.deletedAt)]
+  if (params.where) conditions.push(params.where)
   if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
   // A board of open tasks still shows its Done column with recently done tasks (`board` applies the retention).
   else if (filters.openness === 'open' && !filters.board) conditions.push(ne(task.status, 'done'))

@@ -17,7 +17,7 @@ import { PERSONAL_SPACE } from '~/lib/tasks'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import { getAgentWebhook, taskCommentsUrl, taskPageUrl } from './index'
-import { loadAgentPromptContext } from './prompt-context'
+import { agentRuleOf, loadAgentPromptContext } from './prompt-context'
 
 export type TaskAgentPromptDto = {
   prompt: string
@@ -50,12 +50,18 @@ export async function getTaskAgentPrompt(params: {
 }): Promise<TaskAgentPromptDto> {
   const { task } = params
   const personal = !task.projectId
-  const [context, webhook, lastRows] = await Promise.all([
-    // The DTO already carries the epic and labels: only the links are read.
+  const [context, rule, webhook, lastRows] = await Promise.all([
+    // The DTO already carries the epic, labels, needs / unlocks (as this viewer sees them) and area: only the links
+    // and the checklist are read.
     loadAgentPromptContext(task, keyPrefixOf(task.key), db, {
       epic: task.epic ? { key: task.epic.key, title: task.epic.title } : null,
       labels: task.labels.map((label) => label.name),
+      needs: task.needs,
+      unlocks: task.unlocks,
+      area: task.area?.name ?? null,
     }),
+    // Readiness is on the DTO already; only the area's agents switch is read.
+    personal ? Promise.resolve({}) : agentRuleOf(task, db, { readiness: task.readiness }),
     params.organizationId && !personal ? getAgentWebhook(params.organizationId) : Promise.resolve(null),
     personal
       ? Promise.resolve([])
@@ -82,7 +88,7 @@ export async function getTaskAgentPrompt(params: {
     ...context,
   })
   const webhookActive = Boolean(webhook?.enabled)
-  const reason = agentHandoffBlocker({ personal, status: task.status, webhookActive })
+  const reason = agentHandoffBlocker({ personal, status: task.status, webhookActive, ...rule })
   const last = lastRows[0]
   const agent = last && typeof last.data?.agent === 'string' ? last.data.agent : null
   return {

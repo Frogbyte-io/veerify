@@ -16,29 +16,32 @@
       </Button>
     </form>
 
-    <div
-      class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
-      data-testid="task-focus-summary"
-    >
-      <span
-        ><b class="font-semibold text-foreground">{{ summary.inProgress }}</b> in progress</span
+    <!-- The counts wrap among themselves; Plan my day stays on their first line, at the end. -->
+    <div class="flex items-start gap-3">
+      <div
+        class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground"
+        data-testid="task-focus-summary"
       >
-      <span
-        ><b class="font-semibold text-foreground">{{ summary.ready }}</b> ready</span
-      >
-      <span
-        ><b class="font-semibold text-foreground">{{ summary.waiting }}</b> waiting</span
-      >
-      <span
-        ><b class="font-semibold text-foreground">{{ summary.blocked }}</b> blocked</span
-      >
-      <span
-        ><b class="font-semibold text-foreground">{{ summary.dueThisWeek }}</b> due this week</span
-      >
+        <span
+          ><b class="font-semibold text-foreground">{{ summary.inProgress }}</b> in progress</span
+        >
+        <span
+          ><b class="font-semibold text-foreground">{{ summary.ready }}</b> ready</span
+        >
+        <span
+          ><b class="font-semibold text-foreground">{{ summary.waiting }}</b> waiting</span
+        >
+        <span
+          ><b class="font-semibold text-foreground">{{ summary.blocked }}</b> blocked</span
+        >
+        <span
+          ><b class="font-semibold text-foreground">{{ summary.dueThisWeek }}</b> due this week</span
+        >
+      </div>
       <Button
         size="sm"
         variant="outline"
-        class="ml-auto h-7 px-2 text-xs"
+        class="h-7 shrink-0 px-2 text-xs"
         :disabled="picksLoading"
         data-testid="task-plan-day-open"
         @click="openPlanDay"

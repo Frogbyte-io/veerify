@@ -48,8 +48,8 @@ export function defaultMeetingName(projectName: string): string {
 }
 
 /**
- * Why a task is on the Stuck step. `overdue` and `slow` exist today; Stage 12A adds `waiting` (with the reason and the
- * back-on date) and `blocked` (what it needs) through the agenda's `STUCK_PROVIDERS`.
+ * Why a task is on the Stuck step: `overdue`, `slow`, `waiting` (with the reason, since when) and `blocked` (the keys it
+ * needs), from the agenda's `STUCK_PROVIDERS`.
  */
 export type StuckReason = {
   kind: 'overdue' | 'slow' | 'waiting' | 'blocked'

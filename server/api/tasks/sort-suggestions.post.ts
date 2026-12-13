@@ -6,7 +6,8 @@
  *     summary: Suggest one round of a sort
  *     description: >
  *       Places every given task of one Sort in rounds round (Stage 12D) with a one-line reason: `priority` (urgent,
- *       high, medium, low, none), `start` (now, next, later, wontdo) or `who` (a person's user id, or up_for_grabs).
+ *       high, medium, low, none), `start` (now, next, later, wontdo), `who` (a person's user id, or up_for_grabs) or
+ *       `where` (an area id of the project, or no_area; for projects with areas).
  *       Send the decisions of earlier rounds with each task (`priority`, `start`): Start follows the priority chosen.
  *       A priority the task has already, or a person already assigned, is suggested as it is (`Already set`,
  *       `Already assigned`).
@@ -29,7 +30,7 @@
  *             required: [projectId, round, tasks]
  *             properties:
  *               projectId: { type: string }
- *               round: { type: string, enum: [priority, start, who] }
+ *               round: { type: string, enum: [priority, start, who, where] }
  *               today: { type: string, format: date, description: "The caller's calendar date (due-date rules)" }
  *               tasks:
  *                 type: array
@@ -57,6 +58,7 @@ import {
   loadTasksForSuggestion,
   suggestSortRound,
 } from '~/server/services/tasks/sort-rounds'
+import { listAreas } from '~/server/services/tasks/areas'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
@@ -82,13 +84,15 @@ export default defineEventHandler(async (event) => {
     identifier: 'task-sort-suggestions',
     subject: session.user.id,
   })
-  const [tasks, people, hints] = await Promise.all([
+  const [tasks, people, hints, areas] = await Promise.all([
     loadTasksForSuggestion(
       project.id,
-      body.tasks.map((item) => item.id)
+      body.tasks.map((item) => item.id),
+      { areas: body.round === 'where' }
     ),
     listSortPeople(project),
     loadOwnerHints(project.id),
+    body.round === 'where' ? listAreas(project.id) : Promise.resolve([]),
   ])
   const decided = Object.fromEntries(
     body.tasks.map((item) => [item.id, { priority: item.priority, start: item.start }])
@@ -103,6 +107,7 @@ export default defineEventHandler(async (event) => {
       decided,
       owners: hints.owners,
       recentTitles: hints.recentTitles,
+      areas: areas.map((area) => ({ id: area.id, name: area.name })),
     },
     { signal: cancelled.signal }
   )

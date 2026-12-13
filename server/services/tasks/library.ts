@@ -34,6 +34,7 @@ import type {
 import type { Tx } from './counter'
 import { STARTER_KIT } from './library-starter'
 
+import { AREA_NAME_MAX, normalizeAreaName } from '~/lib/task-areas'
 export type { TaskBlueprintDto, TaskKitDto } from '~/lib/task-library'
 
 export const LibraryErrorCode = {
@@ -79,6 +80,7 @@ export function blueprintToDto(row: TaskBlueprintRow, kitIds: string[] = []): Ta
     priority: row.priority as TaskPriority,
     checklist,
     links,
+    areaName: row.areaName ?? null,
     position: row.position,
     kitIds,
     variables: blueprintVariables({ title: row.title, description: row.description, checklist, links }),
@@ -234,6 +236,14 @@ async function assertBlueprintsOf(tx: Tx, organizationId: string, ids: string[])
   if (rows.length !== new Set(ids).size) fail(400, ErrorCode.VALIDATION_ERROR, 'Unknown blueprint in the list')
 }
 
+/**
+ * A blueprint's area name as stored: spaces collapsed, at most 40 characters, null for none. The routes' schema does
+ * the same; services called directly (MCP, Save to library, tests) rely on this.
+ */
+function blueprintAreaName(value: string | null | undefined): string | null {
+  return normalizeAreaName(value ?? '').slice(0, AREA_NAME_MAX) || null
+}
+
 /** Inserts a blueprint (the caller holds the library lock and checked the cap). */
 async function insertBlueprint(
   tx: Tx,
@@ -253,6 +263,7 @@ async function insertBlueprint(
       priority: input.priority ?? 'none',
       checklist: input.checklist ?? [],
       links: (input.links ?? []).map((link) => ({ url: link.url, title: link.title ?? null })),
+      areaName: blueprintAreaName(input.areaName),
       position: await nextPosition(tx, taskBlueprint, organizationId),
       createdByUserId: actorUserId,
       createdAt: now,
@@ -309,6 +320,7 @@ export async function updateBlueprint(
     if (input.type !== undefined) patch.type = input.type
     if (input.priority !== undefined) patch.priority = input.priority
     if (input.checklist !== undefined) patch.checklist = input.checklist
+    if (input.areaName !== undefined) patch.areaName = blueprintAreaName(input.areaName)
     if (input.links !== undefined) {
       patch.links = input.links.map((link) => ({ url: link.url, title: link.title ?? null }))
     }

@@ -259,8 +259,9 @@
             <TaskAreaMenu :task="task" :areas="areas" :disabled="busy" @save="save($event)" />
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="block space-y-1">
+        <!-- Side by side only when both dates fit whole (a date input needs about 9.5rem); else one under the other. -->
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-2">
+          <label class="block min-w-0 space-y-1">
             <span class="text-xs text-muted-foreground">Start</span>
             <input
               type="date"
@@ -271,7 +272,7 @@
               @change="save({ startDate: $event.target.value || null })"
             />
           </label>
-          <label class="block space-y-1">
+          <label class="block min-w-0 space-y-1">
             <span class="text-xs text-muted-foreground">Due</span>
             <input
               type="date"

@@ -35,6 +35,7 @@ const { listChecklistItems, addChecklistItem } = await import('../../server/serv
 const { listTaskLinks, addTaskLink } = await import('../../server/services/tasks/links')
 const { listTaskActivity } = await import('../../server/services/tasks/activity')
 const { createEpic } = await import('../../server/services/tasks/epics')
+const { createArea } = await import('../../server/services/tasks/areas')
 const { createPersonalTask, createTask, getTask, softDeleteTask } = await import('../../server/services/tasks/tasks')
 const { personalSpace } = await import('../../server/services/tasks/space')
 const { STARTER_KIT_NAME } = await import('../../lib/task-library')
@@ -146,6 +147,10 @@ describe('task library (real Postgres)', () => {
     expect(s).toMatchObject({ status: 'todo', epicId: epic.id, blueprintId: schematic.id, assignees: [] })
     expect(s!.position).toBeLessThan(b!.position)
     expect(s!.checklist).toEqual({ done: 0, total: 2 })
+    // A kit's tasks are chained: each needs the one before (#287).
+    expect(s!.needs).toEqual([])
+    expect(b!.needs.map((ref) => ref.id)).toEqual([s!.id])
+    expect(b!.readiness).toBe('blocked')
     expect(b).toMatchObject({ priority: 'high', type: 'story' })
     expect(b!.description).toBe('Every line has a part number.\n\n**Links**\n\n- `Products/Acme/production/`')
     expect((await listChecklistItems(f.proj.id, s!.id)).map((i) => i.text)).toEqual([
@@ -168,6 +173,8 @@ describe('task library (real Postgres)', () => {
     const second = await addTasksFromLibrary(f.proj, f.memberId, { kitId: kit.id, epicId: epic.id, variables })
     expect(second.created.map((t) => t.title)).toEqual(['Upload production files'])
     expect(second.skipped.map((x) => x.blueprintId)).toEqual([schematic.id, bom.id])
+    // It needs the epic's existing task of the kit's previous blueprint.
+    expect(second.created[0]!.needs.map((ref) => ref.id)).toEqual([b!.id])
 
     // A deleted task no longer counts.
     await softDeleteTask(f.proj.id, s!.id, f.ownerId)
@@ -177,6 +184,8 @@ describe('task library (real Postgres)', () => {
     const loose = await addTasksFromLibrary(f.proj, f.memberId, { blueprintIds: [upload.id, bom.id], variables })
     expect(loose.created.map((t) => t.title)).toEqual(['Upload production files', 'BOM for Acme'])
     expect(loose.created.every((t) => t.epicId === null)).toBe(true)
+    // Picked without a kit: no order is implied, so nothing is chained.
+    expect(loose.created.every((t) => t.needs.length === 0)).toBe(true)
 
     await expectStatus(
       addTasksFromLibrary(f.proj, f.memberId, { kitId: kit.id, blueprintIds: ['nope'], variables }),
@@ -192,6 +201,35 @@ describe('task library (real Postgres)', () => {
     await library.deleteBlueprint(f.orgId, upload.id, owner())
     const kept = await getTask(f.proj.id, loose.created[0]!.id)
     expect(kept).toMatchObject({ title: 'Upload production files', blueprintId: null })
+  })
+
+  it('gives added tasks the blueprint’s area by name, unless their epic gives it; saves a task’s area', async () => {
+    const firmware = await createArea(f.proj.id, f.ownerId, { name: 'Firmware' })
+    const hardware = await createArea(f.proj.id, f.ownerId, { name: 'Hardware' })
+    const flash = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Flash test', areaName: 'firmware' })
+    const case_ = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Case fit', areaName: ' Hardware ' })
+    const docs = await library.createBlueprint(f.orgId, f.ownerId, { title: 'Docs', areaName: 'Writing' })
+    expect(case_.areaName).toBe('Hardware')
+    expect((await library.updateBlueprint(f.orgId, docs.id, { areaName: '' })).areaName).toBeNull()
+    await library.updateBlueprint(f.orgId, docs.id, { areaName: 'Writing' })
+    const epic = await createEpic(f.proj, f.ownerId, { title: 'Boards', areaId: hardware.id })
+
+    const added = await addTasksFromLibrary(f.proj, f.memberId, {
+      blueprintIds: [flash.id, case_.id, docs.id],
+      epicId: epic.id,
+    })
+    expect(added.created.map((t) => [t.title, t.areaId, t.area?.name ?? null])).toEqual([
+      ['Flash test', firmware.id, 'Firmware'],
+      // The epic already gives Hardware: the task follows its epic.
+      ['Case fit', null, 'Hardware'],
+      // No area of that name in this project: left to the epic.
+      ['Docs', null, 'Hardware'],
+    ])
+
+    const saved = await saveTaskToLibrary(f.orgId, f.proj.id, added.created[1]!, f.ownerId, {})
+    expect(saved.areaName).toBe('Hardware')
+    const personal = await createPersonalTask(f.ownerId, { title: 'No area here' })
+    expect((await saveTaskToLibrary(f.orgId, personalSpace(f.ownerId), personal, f.ownerId, {})).areaName).toBeNull()
   })
 
   it('saves a project task and a personal task to the library', async () => {

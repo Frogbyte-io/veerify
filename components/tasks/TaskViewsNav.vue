@@ -15,7 +15,7 @@
             :data-testid="`task-view-${view.key}`"
             @click="$emit('select', view.key)"
           >
-            <span class="min-w-0 flex-1 truncate">{{ view.name }}</span>
+            <span class="min-w-0 flex-1 truncate" :title="view.name">{{ view.name }}</span>
             <Icon
               v-if="view.shared"
               name="lucide:users"
@@ -62,7 +62,7 @@
             @click="$emit('select-project', entry.id)"
           >
             <span class="h-2 w-2 shrink-0 rounded-[2px]" :class="entry.color" aria-hidden="true" />
-            <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
+            <span class="min-w-0 flex-1 truncate" :title="entry.name">{{ entry.name }}</span>
             <span
               v-if="projectCount(entry) !== undefined"
               class="shrink-0 tabular-nums text-xs text-muted-foreground"

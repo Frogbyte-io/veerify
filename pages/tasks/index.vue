@@ -26,7 +26,27 @@
             @select-view="selectTaskView"
             @new-view="showSave = true"
             @retry-epics="loadEpics"
-          />
+          >
+            <template v-if="singleProjectId && meetingEnabled" #meeting>
+              <TaskMeetingCard
+                :project-id="singleProjectId"
+                :can-manage="Boolean(settingsLink)"
+                :reload-token="meetingReload"
+                @start="openMeeting"
+              />
+            </template>
+            <template #library>
+              <button
+                type="button"
+                class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                data-testid="tasks-project-nav-library"
+                @click="openLibrary"
+              >
+                <Icon name="lucide:library" class="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 flex-1 truncate">Task library</span>
+              </button>
+            </template>
+          </TaskProjectNav>
           <TaskViewsNav
             v-else
             heading="My tasks"
@@ -44,8 +64,9 @@
             @new-view="showSave = true"
             @open-library="openLibrary"
           />
+          <!-- In a project's Tasks the card sits in its column (above); here when a project filter is on. -->
           <TaskMeetingCard
-            v-if="singleProjectId && meetingEnabled"
+            v-if="taskEntry !== 'project' && singleProjectId && meetingEnabled"
             :project-id="singleProjectId"
             :can-manage="Boolean(settingsLink)"
             :reload-token="meetingReload"
@@ -54,12 +75,15 @@
         </div>
       </aside>
 
-      <div class="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
+      <!-- A size container (`tasks`): the toolbar drops button labels by the room it has, not the window's. -->
+      <div class="@container/tasks flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-2">
         <!--
           Row 1: the view (phones: tap for the views sheet), layout switch, search, New task. The title (with its
           crumb and the project menu) keeps its full text: when it and the toolbar do not fit on one line, the toolbar
           moves under it and wraps among itself, so New task and search never leave the screen. The title truncates
           only when it alone is wider than the row (the full text is its tooltip); the crumb gives way first.
+          Before wrapping, buttons drop their labels by the column's width: Meeting and Sort below 52rem (they keep
+          an icon, a tooltip and an aria-label), New task below 36rem.
         -->
         <header class="flex flex-wrap items-center gap-x-2 gap-y-2" data-testid="tasks-header">
           <div class="flex min-w-0 max-w-full shrink-0 items-center gap-2" data-testid="tasks-title-group">
@@ -129,26 +153,28 @@
               v-if="singleProjectId && meetingEnabled"
               variant="outline"
               size="sm"
-              class="mr-1 h-8 shrink-0 px-2.5 max-sm:hidden"
+              class="mr-1 h-8 shrink-0 px-2.5 max-sm:hidden @max-[36rem]/tasks:mr-0"
               title="Start the weekly meeting"
+              aria-label="Meeting"
               data-testid="tasks-meeting"
               @click="openMeeting"
             >
-              <Icon name="lucide:users" class="mr-1.5 h-4 w-4" />
-              Meeting
+              <Icon name="lucide:users" class="h-4 w-4 @min-[52rem]/tasks:mr-1.5" />
+              <span class="@max-[52rem]/tasks:hidden">Meeting</span>
             </Button>
             <!-- Sort in rounds (Stage 12D): the project's new tasks without priority or owner. -->
             <Button
               v-if="sortCount"
               variant="outline"
               size="sm"
-              class="mr-1 h-8 shrink-0 px-2.5"
+              class="mr-1 h-8 shrink-0 px-2.5 @max-[36rem]/tasks:mr-0"
               :title="`Sort ${sortCount} new tasks in rounds`"
+              :aria-label="`Sort ${sortCount} new tasks in rounds`"
               data-testid="tasks-sort"
               @click="openSort"
             >
-              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 sm:mr-1.5" />
-              <span class="max-sm:hidden">Sort</span>
+              <Icon name="lucide:arrow-down-wide-narrow" class="h-4 w-4 @min-[52rem]/tasks:mr-1.5" />
+              <span class="@max-[52rem]/tasks:hidden">Sort</span>
               <Badge variant="info" class="ml-1.5 h-4 px-1.5 tabular-nums" data-testid="tasks-sort-count">{{
                 sortCount
               }}</Badge>
@@ -242,9 +268,16 @@
               <Icon :name="panePrefs.hidden ? 'lucide:panel-right-open' : 'lucide:panel-right-close'" class="h-4 w-4" />
             </Button>
             <div class="ml-1 flex shrink-0 items-center max-sm:hidden">
-              <Button class="rounded-r-none" :disabled="!hydrated" data-testid="tasks-new" @click="showCreate = true">
-                <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-                New task
+              <Button
+                class="rounded-r-none @max-[36rem]/tasks:px-2.5"
+                :disabled="!hydrated"
+                title="New task"
+                aria-label="New task"
+                data-testid="tasks-new"
+                @click="showCreate = true"
+              >
+                <Icon name="lucide:plus" class="h-4 w-4 @min-[36rem]/tasks:mr-2" />
+                <span class="@max-[36rem]/tasks:hidden">New task</span>
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger as-child>
@@ -487,6 +520,7 @@
               @show="setMapEpic"
               @open-task="openTaskFromMap"
               @new-task="openPlanNewTask"
+              @from-library="openPlanLibrary"
               @applied="mapRefresh++"
             />
           </aside>
@@ -867,6 +901,7 @@
           @show="onPlanShowFromSheet"
           @open-task="openTaskFromMap"
           @new-task="openPlanNewTask"
+          @from-library="openPlanLibrary"
           @applied="mapRefresh++"
         />
       </SheetContent>
@@ -904,6 +939,7 @@
       :project-id="singleProjectId"
       :project-name="sortProjectName"
       :sort-enabled="sortEnabled"
+      :organization-id="listOrganizationId || ''"
       @close="onMeetingClose"
     />
     <TaskLibraryDialog
@@ -912,6 +948,7 @@
       :default-project-id="libraryProjectId"
       :default-epic-id="libraryEpicId"
       :organization-id="listOrganizationId || ''"
+      :suggested-titles="librarySuggestion ? librarySuggestion.titles : []"
       @added="onLibraryAdded"
     />
   </PageContainer>
@@ -1050,6 +1087,8 @@ export default {
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
       showLibrary: false,
+      // Plan with AI's missing tasks opening From library: { epicId, titles } (null for New task ▾ From library).
+      librarySuggestion: null,
       // What the new task's description starts with (`?text=`, the command palette's "Create task" from a search).
       createText:
         this.$route.query.new === '1' && typeof this.$route.query.text === 'string' ? this.$route.query.text : '',
@@ -1481,6 +1520,7 @@ export default {
       return this.singleProjectId || ''
     },
     libraryEpicId() {
+      if (this.librarySuggestion) return this.librarySuggestion.epicId
       const epic = this.state.epic
       return this.singleProjectId && epic && epic !== 'none' ? epic : ''
     },
@@ -2402,6 +2442,12 @@ export default {
 
     /** New task ▾ From library (Stage 12F): opens on the project and epic in view. */
     openLibrary() {
+      this.librarySuggestion = null
+      this.showLibrary = true
+    },
+    /** Plan with AI's missing tasks → From library on that epic, the blueprints with those titles ticked (#287). */
+    openPlanLibrary({ epicId, titles }) {
+      this.librarySuggestion = { epicId: epicId || '', titles: Array.isArray(titles) ? titles : [] }
       this.showLibrary = true
     },
 

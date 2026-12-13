@@ -2,6 +2,7 @@
  * Task library (Stage 12F): limits, variables and pure helpers shared by the server, the library dialog, the library
  * settings and MCP. Blueprints and kits live per workspace (`task_blueprint`, `task_kit`, `task_kit_item`).
  */
+import { escapeRegExp } from './utils'
 import type { TaskPriority, TaskType } from './tasks'
 
 /** Blueprints one workspace can keep. */
@@ -52,6 +53,11 @@ export type TaskBlueprintDto = {
   priority: TaskPriority
   checklist: string[]
   links: BlueprintLink[]
+  /**
+   * The area its tasks get, by name (Stage 12G, #287): the project's area of that name (ignoring case) when it has
+   * one; otherwise the tasks take their epic's area as usual. Null for none.
+   */
+  areaName: string | null
   position: number
   /** Kits the blueprint is in. */
   kitIds: string[]
@@ -118,6 +124,40 @@ export function fillVariables(text: string, values: LibraryVariableValues): stri
     const value = (values[name] ?? '').trim()
     return value || whole
   })
+}
+
+/** Lower case, punctuation as spaces, single spaces: how suggested titles are compared with blueprint titles. */
+function titleWords(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}{}]+/gu, ' ')
+    .trim()
+}
+
+/**
+ * The ids of blueprints whose title matches one of `titles` (suggested by Plan with AI), in the blueprints' order.
+ * Compared ignoring case and punctuation; a variable in the blueprint title (`{rev}`) matches any words, or the
+ * placeholder itself (the AI copies titles as listed).
+ */
+export function blueprintsMatchingTitles(
+  blueprints: readonly { id: string; title: string }[],
+  titles: readonly string[]
+): string[] {
+  const wanted = titles.map(titleWords).filter(Boolean)
+  if (!wanted.length) return []
+  return blueprints
+    .filter((blueprint) => {
+      const words = titleWords(blueprint.title)
+      if (!words) return false
+      const pattern = new RegExp(
+        `^${words
+          .split(/(\{(?:product|rev|folder)\})/)
+          .map((part) => (/^\{(product|rev|folder)\}$/.test(part) ? '.+' : escapeRegExp(part)))
+          .join('')}$`
+      )
+      return wanted.some((title) => title === words || pattern.test(title))
+    })
+    .map((blueprint) => blueprint.id)
 }
 
 /** True when a (filled) link is an http or https URL, so it can be a task link. */

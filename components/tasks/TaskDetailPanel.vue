@@ -233,7 +233,9 @@
                 </label>
               </li>
             </ul>
-            <p class="text-xs text-muted-foreground">Start date, GitHub details and activity are in the full view.</p>
+            <p class="text-xs text-muted-foreground">
+              Start date, GitHub details, the Agent section and activity are in the full view.
+            </p>
           </div>
 
           <div class="space-y-2.5">
@@ -312,16 +314,6 @@
             @changed="onChecklistChanged"
           />
 
-          <!-- Stage 12C: the agent prompt, Copy / Edit, and Start when the task can go to the workspace agent. -->
-          <TaskAgentSection
-            v-if="shows('agent')"
-            ref="agent"
-            :key="taskApi"
-            :api="taskApi"
-            :task-key="task.key"
-            :version="task.updatedAt"
-          />
-
           <TaskComments
             v-if="shows('comments')"
             :key="task.id"
@@ -344,9 +336,12 @@
         @available="githubCreateAvailable = $event"
         @created="onIssueCreated"
       />
-      <!-- ⋯ → Copy agent prompt when the Agent section is not shown (switched off, compact): reads only on Copy. -->
+      <!--
+        ⋯ → Copy agent prompt (Stage 12C): the Agent section (preview, Edit, Start) is in the full view only (#287);
+        the panel copies through this headless one, which reads the prompt only on Copy.
+      -->
       <TaskAgentSection
-        v-if="task && !loading && (compact || !shows('agent'))"
+        v-if="task && !loading"
         ref="agentCopy"
         :key="`copy:${taskApi}`"
         :api="taskApi"
@@ -542,7 +537,6 @@ export default {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.
       if (this.open && this.taskKey) this.load({ quiet: true })
       // Links, epics and handoffs change the agent prompt without changing the task's updatedAt.
-      this.$refs.agent?.refresh()
       this.$refs.agentCopy?.refresh()
     },
     taskProject() {
@@ -797,11 +791,11 @@ export default {
       }
     },
     /**
-     * ⋯ → Copy agent prompt: through the Agent section, or its headless copy when the section is not shown. Called
+     * ⋯ → Copy agent prompt, through the headless Agent section (the section itself is in the full view). Called
      * straight from the click (no await first), so the clipboard write keeps the click's permission.
      */
     copyAgentPrompt() {
-      const agent = this.$refs.agent || this.$refs.agentCopy
+      const agent = this.$refs.agentCopy
       if (agent) agent.copyPrompt()
       else toast.error('Could not copy the agent prompt')
     },

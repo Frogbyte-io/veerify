@@ -57,7 +57,7 @@ beforeEach(async () => {
     }
     if (req.method === 'GET' && req.path === '/api/projects/acme') return ok({ id: 'p1', slug: 'acme' })
     if (req.method === 'GET' && req.path.startsWith('/api/tasks/projects/')) {
-      return ok({ outline: ['ACME-1 | todo/ready | - | - | - | Board revision'] })
+      return ok({ outline: ['ACME-1 | todo/ready | - | - | - | - | Board revision'] })
     }
     if (req.method === 'POST' && req.path.endsWith('/plan-proposals')) {
       return ok({ proposal: { id: 'pp1', status: 'open', changes: [{ id: 'c1' }] }, dropped: [] })

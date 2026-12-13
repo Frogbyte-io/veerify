@@ -26,6 +26,7 @@ import { createTask, getTask, softDeleteTask } from '../../server/services/tasks
 import { PLAN_OPEN_PROPOSALS_MAX } from '../../lib/task-plan'
 import { planPanelLink } from '../../server/services/tasks/plan-notify'
 import { taskFixture } from './task-fixtures'
+import { addChecklistItem, updateChecklistItem } from '../../server/services/tasks/checklist'
 
 const f = taskFixture('task_plan')
 
@@ -70,6 +71,9 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
     })
     const loose = await createTask(f.proj, f.ownerId, { title: 'Loose task', status: 'todo' })
     await link(order.id, bom.id)
+    await addChecklistItem(f.proj.id, order.id, f.ownerId, { text: 'Quote' })
+    const second = await addChecklistItem(f.proj.id, order.id, f.ownerId, { text: 'Pay' })
+    await updateChecklistItem(f.proj.id, order.id, second.id, f.ownerId, { done: true })
 
     const plan = await readProjectPlan(f.proj, f.memberId)
     expect(plan.project.key).toBe('VEER')
@@ -77,9 +81,10 @@ describe('plan read, plan proposals and Plan with AI (real Postgres)', () => {
     expect(plan.epics).toEqual([expect.objectContaining({ key: board.key, area: 'Hardware', done: 0, total: 2 })])
     expect(plan.counts).toEqual({ tasks: 3, open: 3, done: 0 })
     expect(plan.outline).toContain(
-      `${order.key} | todo/blocked | Hardware | ${board.key} | needs ${bom.key} | Order parts / rev B`
+      `${order.key} | todo/blocked | Hardware | ${board.key} | needs ${bom.key} | 1/2 | Order parts / rev B`
     )
-    expect(plan.outline).toContain(`${loose.key} | todo/ready | - | - | - | Loose task`)
+    expect(plan.outline).toContain(`${loose.key} | todo/ready | - | - | - | - | Loose task`)
+    expect(plan.tasks.find((t) => t.key === order.key)?.checklist).toEqual({ done: 1, total: 2 })
     expect(plan.tasks.find((t) => t.key === bom.key)).toMatchObject({ unlocks: [order.key], readiness: 'ready' })
 
     const narrowed = await readProjectPlan(f.proj, f.memberId, { epicId: board.id })

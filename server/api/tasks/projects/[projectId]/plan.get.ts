@@ -8,8 +8,9 @@
  *       The whole project for planning (Stage 12I, the `get_project_plan` MCP tool): areas, open epics (area, parent,
  *       done/total) and tasks (open ones first, then those done in the last 14 days; at most 400, `truncated` when there
  *       are more) with status, priority, effective area, epic key, assignees, needs / unlocks keys (links to tasks you
- *       can open), readiness, due date and waiting. `outline` has one line per task: `KEY | status | area | epic |
- *       needs A,B | title` (status `todo/ready` or `todo/blocked` for To do). `epic` (an epic key or id) narrows the
+ *       can open), readiness, checklist (done / total), due date and waiting. `outline` has one line per task:
+ *       `KEY | status | area | epic | needs A,B | n/m | title` (status `todo/ready` or `todo/blocked` for To do; `n/m`
+ *       checklist items done / total, `-` for none). `epic` (an epic key or id) narrows the
  *       tasks to that epic and its child epics. Any project member; the Tasks tool must be on. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getTaskProjectPlan
