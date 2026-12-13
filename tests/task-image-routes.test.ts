@@ -40,6 +40,7 @@ vi.mock('~/server/services/tasks/images', async () => {
     '~/server/services/tasks/images'
   )
   return {
+    TASK_IMAGE_UPLOADS_PER_MINUTE: actual.TASK_IMAGE_UPLOADS_PER_MINUTE,
     requireTaskImageType: actual.requireTaskImageType,
     storeTaskImage: mocks.storeTaskImage,
     readableTaskImage: mocks.readableTaskImage,
