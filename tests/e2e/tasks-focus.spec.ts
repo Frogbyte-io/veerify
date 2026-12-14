@@ -88,6 +88,21 @@ test('My tasks opens on My focus: capture, suggestions, Take it, Not now, Plan m
   await expect(page.getByText(/Added ME-\d+ to Personal · due/)).toBeVisible()
   await expect(page.getByTestId('task-focus-groups').getByText('Order spare cables')).toBeVisible()
 
+  // Tags: `@` opens the people (Enter picks), `#` files it in a project, `!high` sets the priority; the chips under
+  // the field show what will happen before Add.
+  const capture = page.getByTestId('task-capture-input')
+  await capture.pressSequentially('@')
+  await expect(page.getByTestId(`task-capture-option-${owner.userId}`)).toBeVisible()
+  await capture.press('Enter')
+  await expect(capture).toHaveValue('@E2E ')
+  await capture.pressSequentially('label the cable drawers #e2efocus !high friday')
+  await expect(page.getByTestId('task-capture-preview-destination')).toHaveText(`E2E Focus ${RUN}`)
+  await expect(page.getByTestId(`task-capture-preview-person-${owner.userId}`)).toBeVisible()
+  await expect(page.getByTestId('task-capture-preview-priority')).toHaveText('High')
+  await page.getByTestId('task-capture-add').click()
+  await expect(page.getByText(new RegExp(`Added [A-Z0-9]+-\\d+ to E2E Focus ${RUN} · due`))).toBeVisible()
+  await expect(page.getByTestId('task-focus-groups').getByText('Label the cable drawers')).toBeVisible()
+
   // Suggested for you: ready with nobody on it (Take it / Not now). Each task shows once: the due task of mine is
   // already in Ready, so it is not suggested again.
   const suggestions = page.getByTestId('task-suggestions')

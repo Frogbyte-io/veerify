@@ -15,10 +15,30 @@
           class="pr-8"
           aria-label="Search or run a command"
           data-testid="command-palette-input"
-          @input="onSearchInput($event.target.value)"
+          @input="onPaletteInput($event.target)"
+          @keyup="onCaptureCaret($event)"
+          @click="onCaptureCaret($event)"
+          @keydown.capture="onCaptureKeydown"
         />
         <CommandList class="max-h-[min(60vh,440px)]">
-          <CommandEmpty v-if="!search.query">No matching actions.</CommandEmpty>
+          <!-- Quick add (lib/task-capture.ts): tag people and projects (here), add the task (below the actions). Like
+               search results, these answer the typed text and are not filtered by it. -->
+          <CommandSearchGroup v-if="captureOptions.length && captureSuggestion.kind !== 'name'" heading="Tag">
+            <CommandSearchItem
+              v-for="option in captureOptions"
+              :key="option.id"
+              :value="`capture-tag:${option.id}`"
+              :data-testid="`command-capture-tag-${option.id}`"
+              @select="applyCaptureOption(option)"
+            >
+              <Icon :name="option.icon" class="size-4 shrink-0 text-muted-foreground" />
+              <span class="truncate">{{ option.label }}</span>
+              <span class="ml-auto shrink-0 text-xs text-muted-foreground">{{ option.tag }}</span>
+            </CommandSearchItem>
+          </CommandSearchGroup>
+          <CommandEmpty v-if="!search.query && !offerQuickAdd && !captureOptions.length"
+            >No matching actions.</CommandEmpty
+          >
           <CommandGroup
             v-for="section in sections"
             :key="section.id"
@@ -42,6 +62,40 @@
               </CommandShortcut>
             </CommandItem>
           </CommandGroup>
+          <!-- Below the actions: a lone "today" still finds actions first. -->
+          <CommandSearchGroup v-if="offerQuickAdd" heading="Quick add" data-testid="command-capture">
+            <CommandSearchItem
+              value="capture:add"
+              class="flex-col items-start gap-1.5"
+              data-testid="command-capture-add"
+              @select="addCapturedTask"
+            >
+              <span class="flex w-full min-w-0 items-center gap-2">
+                <Icon name="lucide:plus" class="size-4 shrink-0 text-muted-foreground" />
+                <span class="truncate">Add “{{ captured.title }}”</span>
+              </span>
+              <TaskCapturePreview
+                class="pl-6"
+                :capture="captured"
+                :destination-kind="capturedDestination.kind"
+                :destination-label="capturedDestinationLabel"
+                :today="captureToday"
+              />
+            </CommandSearchItem>
+          </CommandSearchGroup>
+          <CommandSearchGroup v-if="captureOptions.length && captureSuggestion.kind === 'name'" heading="Tag">
+            <CommandSearchItem
+              v-for="option in captureOptions"
+              :key="option.id"
+              :value="`capture-tag:${option.id}`"
+              :data-testid="`command-capture-tag-${option.id}`"
+              @select="applyCaptureOption(option)"
+            >
+              <Icon name="lucide:at-sign" class="size-4 shrink-0 text-muted-foreground" />
+              <span class="truncate">Tag {{ option.label }}</span>
+              <CommandShortcut class="hidden md:inline-flex"><kbd :class="kbdClass">Tab</kbd></CommandShortcut>
+            </CommandSearchItem>
+          </CommandSearchGroup>
           <!-- Record search (#125 phase 2). Results are the answer for the typed text, so the input's filter does not
                apply to them (CommandSearchGroup / CommandSearchItem). -->
           <div v-if="search.query" data-testid="command-search">
@@ -110,7 +164,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
-import { apiErrorStatus } from '~/lib/api-error'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { getCommandSections } from '~/lib/command-actions'
 import { closeCommandPalette, commandPalette, isCommandPaletteShortcut } from '~/lib/command-palette'
 import {
@@ -125,6 +179,17 @@ import { navVisibilityContext } from '~/lib/mobile-shell'
 import { isAllProjects } from '~/lib/project-scope'
 import { pathAfterProjectSwitch, switchActiveProject } from '~/lib/project-switch'
 import { tasksPresence } from '~/lib/tasks-presence'
+import {
+  applyCaptureSuggestion,
+  captureDestination,
+  captureHasTags,
+  captureSuggestionAt,
+  parseCapture,
+  personTag,
+  projectTag,
+} from '~/lib/task-capture'
+import { createCapturedTask, destinationLabel, loadCaptureContext } from '~/lib/task-capture-context'
+import { todayInZone } from '~/lib/task-timeline'
 
 const OTHER_OPEN_DIALOG = '[role="dialog"]:not([data-state="closed"]):not(:has([data-testid="command-palette"]))'
 
@@ -156,6 +221,14 @@ export default {
         timer: null,
       },
       contactProjectsMax: CONTACT_PROJECTS_MAX,
+      // Quick add: the input as typed (not trimmed), the caret, and the people and projects tags match.
+      capture: {
+        text: '',
+        caret: 0,
+        context: { organizationId: null, meId: null, people: [], projects: [] },
+        loaded: false,
+      },
+      captureToday: todayInZone(),
     }
   },
   computed: {
@@ -172,10 +245,64 @@ export default {
     searchDone() {
       return Boolean(this.search.query) && !this.search.loading && this.search.foundFor === this.search.query
     },
+    captureOptionsContext() {
+      return {
+        people: this.capture.context.people,
+        projects: this.capture.context.projects,
+        meId: this.capture.context.meId,
+      }
+    },
+    captured() {
+      return parseCapture(this.capture.text, this.captureToday, this.captureOptionsContext)
+    },
+    capturedDestination() {
+      return captureDestination(this.captured, {
+        meId: this.capture.context.meId,
+        projects: this.capture.context.projects,
+      })
+    },
+    capturedDestinationLabel() {
+      return destinationLabel(this.capturedDestination, this.capture.context)
+    },
+    /** The line asks for a due date, people, a project or a priority: offer to add it as a task right away. */
+    offerQuickAdd() {
+      return (
+        tasksPresence.anywhere &&
+        this.capture.loaded &&
+        Boolean(this.capture.text.trim()) &&
+        captureHasTags(this.captured) &&
+        // A line that is only tags or a date ("today") has no title of its own.
+        this.captured.title.toLowerCase() !== this.capture.text.trim().replace(/\s+/g, ' ').toLowerCase()
+      )
+    },
+    /** People (or projects) for the word at the caret: after `@` / `#`, or four letters of a first name. */
+    captureSuggestion() {
+      if (!tasksPresence.anywhere || !this.capture.loaded) return null
+      return captureSuggestionAt(this.capture.text, this.capture.caret, this.captureOptionsContext)
+    },
+    captureOptions() {
+      const found = this.captureSuggestion
+      if (!found) return []
+      if (found.kind === 'project') {
+        return found.projects.map((project) => ({
+          id: project.id,
+          label: project.name,
+          tag: projectTag(project),
+          icon: 'lucide:folder',
+        }))
+      }
+      return found.people.map((person) => ({
+        id: person.userId,
+        label: person.name,
+        tag: personTag(person, this.capture.context.people),
+        icon: 'lucide:user',
+      }))
+    },
     /** Nothing matched: offer a new task starting from what was typed (where Tasks is on somewhere). */
     offerCreateTask() {
-      // Not when the task search failed: the task may exist already.
+      // Not when the task search failed: the task may exist already. Quick add replaces it when the line has tags.
       return (
+        !this.offerQuickAdd &&
         this.searchDone &&
         !this.search.results.length &&
         !this.search.failed.includes('tasks') &&
@@ -209,8 +336,10 @@ export default {
         return
       }
       this.session++
+      this.captureToday = todayInZone()
       // Refresh the tool switches if they are stale (a cached answer costs nothing).
       loadActiveProject().catch(() => {})
+      this.loadCapturePeople()
       // Reopened while still closing, the dialog keeps its content and skips the input's autofocus.
       this.$nextTick(() => requestAnimationFrame(() => this.focusInput()))
     },
@@ -260,6 +389,60 @@ export default {
         Promise.resolve(run.run()).catch(() => {})
       }
     },
+    async loadCapturePeople() {
+      if (!tasksPresence.anywhere) return
+      try {
+        this.capture.context = await loadCaptureContext((url, options) => $fetch(url, options))
+        this.capture.loaded = true
+      } catch {
+        // No quick add without them; search and Create task still work.
+      }
+    },
+    onPaletteInput(input) {
+      this.capture.text = String(input?.value ?? '')
+      this.capture.caret = input?.selectionStart ?? this.capture.text.length
+      this.onSearchInput(this.capture.text)
+    },
+    onCaptureCaret(event) {
+      const input = event.target
+      if (!input || typeof input.selectionStart !== 'number') return
+      this.capture.caret = input.selectionStart
+    },
+    /** Tab tags the first person (or project) offered for the word at the caret. */
+    onCaptureKeydown(event) {
+      if (event.key !== 'Tab' || event.shiftKey || event.isComposing || !this.captureOptions.length) return
+      event.preventDefault()
+      event.stopPropagation()
+      this.applyCaptureOption(this.captureOptions[0])
+    },
+    applyCaptureOption(option) {
+      const found = this.captureSuggestion
+      const input = document.querySelector('[data-testid="command-palette"] [data-slot="command-input"]')
+      if (!found || !option || !input) return
+      const result = applyCaptureSuggestion(this.capture.text, found, option.tag)
+      // Through an input event, so the list's own filter and the search follow the new text.
+      input.value = result.text
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.focus()
+      input.setSelectionRange(result.caret, result.caret)
+      this.capture.caret = result.caret
+    },
+    async addCapturedTask() {
+      const captured = this.captured
+      const context = this.capture.context
+      this.setOpen(false)
+      try {
+        const created = await createCapturedTask((url, options) => $fetch(url, options), captured, context)
+        const where = destinationLabel(created.destination, context)
+        toast.success(`Added ${created.key || 'the task'} to ${where}`, {
+          action: created.key
+            ? { label: 'Open', onClick: () => navigateTo(`/tasks/${encodeURIComponent(created.key)}`) }
+            : undefined,
+        })
+      } catch (error) {
+        toast.error(apiErrorMessage(error, 'Could not add the task'))
+      }
+    },
     onSearchInput(raw) {
       const query = searchableQuery(String(raw ?? '')) || ''
       // Same query (a space added): the pending search stays.
@@ -290,6 +473,8 @@ export default {
       }, SEARCH_DEBOUNCE_MS)
     },
     resetSearch() {
+      this.capture.text = ''
+      this.capture.caret = 0
       clearTimeout(this.search.timer)
       this.search.request++
       this.search.query = ''

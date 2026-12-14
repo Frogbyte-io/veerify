@@ -1,20 +1,29 @@
 <template>
   <!-- My focus (Stage 12E): capture, the summary line, then what to do next, group by group. -->
   <div class="flex flex-col gap-3" data-testid="task-focus">
-    <form class="flex gap-2" data-testid="task-capture" @submit.prevent="capture">
-      <Input
-        v-model="captureText"
-        class="h-9 min-w-0 flex-1"
-        placeholder="Add a task… try “Order spare boards tuesday”"
-        autocomplete="off"
-        aria-label="Quick add"
-        :disabled="capturing"
-        data-testid="task-capture-input"
+    <!-- Quick add: @person, #project, !priority and a due date are read from the line (lib/task-capture.ts). -->
+    <div class="flex flex-col gap-1.5">
+      <form class="flex gap-2" data-testid="task-capture" @submit.prevent="capture">
+        <TaskCaptureInput
+          v-model="captureText"
+          :people="captureContext.people"
+          :projects="captureContext.projects"
+          placeholder="Add a task… try “@Ruben order screws #project friday”"
+          :disabled="capturing"
+          testid="task-capture-input"
+        />
+        <Button type="submit" class="h-9" :disabled="capturing || !captureText.trim()" data-testid="task-capture-add">
+          Add
+        </Button>
+      </form>
+      <TaskCapturePreview
+        v-if="captureShowPreview"
+        :capture="captured"
+        :destination-kind="captureDestinationNow.kind"
+        :destination-label="captureDestinationText"
+        :today="today"
       />
-      <Button type="submit" class="h-9" :disabled="capturing || !captureText.trim()" data-testid="task-capture-add">
-        Add
-      </Button>
-    </form>
+    </div>
 
     <!-- The counts wrap among themselves; Plan my day stays on their first line, at the end. -->
     <div class="flex items-start gap-3">
@@ -131,7 +140,8 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { parseCapture } from '~/lib/task-capture'
+import { captureDestination, captureHasTags, parseCapture } from '~/lib/task-capture'
+import { createCapturedTask, destinationLabel, loadCaptureContext } from '~/lib/task-capture-context'
 import {
   doneWeekStart,
   focusGroups,
@@ -142,7 +152,6 @@ import {
 } from '~/lib/task-focus'
 import { shortDate } from '~/lib/task-suggestions'
 import { todayInZone } from '~/lib/task-timeline'
-import { PERSONAL_SPACE } from '~/lib/tasks'
 
 /** Groups shown above Suggested for you; the rest (Backlog, Done this week) below it. */
 const BEFORE_SUGGESTED = ['today', 'now', 'ready', 'waiting', 'blocked']
@@ -175,6 +184,8 @@ export default {
     return {
       captureText: '',
       capturing: false,
+      // People and projects the quick-add tags match (loaded on mount; tags stay text until they arrive).
+      captureContext: { organizationId: null, meId: null, people: [], projects: [] },
       picks: [],
       picksLoading: true,
       doneThisWeek: [],
@@ -194,6 +205,22 @@ export default {
     }
   },
   computed: {
+    captured() {
+      return parseCapture(this.captureText, this.today, {
+        people: this.captureContext.people,
+        projects: this.captureContext.projects,
+        meId: this.userId,
+      })
+    },
+    captureDestinationNow() {
+      return captureDestination(this.captured, { meId: this.userId, projects: this.captureContext.projects })
+    },
+    captureDestinationText() {
+      return destinationLabel(this.captureDestinationNow, this.captureContext)
+    },
+    captureShowPreview() {
+      return Boolean(this.captureText.trim()) && (captureHasTags(this.captured) || this.captured.unresolved.length > 0)
+    },
     groups() {
       return focusGroups(this.tasks, { picks: this.picks, doneThisWeek: this.doneThisWeek })
     },
@@ -273,6 +300,7 @@ export default {
   },
   mounted() {
     this.loadExtras()
+    this.loadCapturePeople()
   },
   beforeUnmount() {
     clearTimeout(this.extrasTimer)
@@ -353,19 +381,39 @@ export default {
       }
     },
 
+    async loadCapturePeople() {
+      try {
+        this.captureContext = await loadCaptureContext((url, options) => $fetch(url, options))
+      } catch {
+        // Without them tags stay text and the task is added to Personal, as before.
+      }
+    },
+
     async capture() {
       const text = this.captureText.trim()
       if (!text || this.capturing) return
-      const { title, dueDate } = parseCapture(text, todayInZone())
+      // The line as parsed when Add was pressed.
+      const captured = parseCapture(text, todayInZone(), {
+        people: this.captureContext.people,
+        projects: this.captureContext.projects,
+        meId: this.userId,
+      })
       this.capturing = true
       try {
-        const response = await $fetch(`/api/tasks/projects/${PERSONAL_SPACE}`, {
-          method: 'POST',
-          body: { title, status: 'todo', ...(dueDate ? { dueDate } : {}) },
+        const created = await createCapturedTask((url, options) => $fetch(url, options), captured, {
+          ...this.captureContext,
+          meId: this.userId || this.captureContext.meId,
         })
         this.captureText = ''
-        const key = response?.data?.key || 'The task'
-        toast.success(`Added ${key} to Personal${dueDate ? ` · due ${shortDate(dueDate)}` : ''}`)
+        const details = [
+          ...captured.assignees.filter((person) => person.userId !== this.userId).map((person) => person.name),
+          captured.dueDate ? `due ${shortDate(captured.dueDate)}` : '',
+        ].filter(Boolean)
+        const where = destinationLabel(created.destination, this.captureContext)
+        toast.success(
+          `Added ${created.key || 'the task'} to ${where}${details.length ? ` · ${details.join(' · ')}` : ''}`
+        )
+        if (created.destination.kind === 'workspace') this.loadCapturePeople()
         this.$emit('changed')
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the task'))
@@ -429,6 +477,8 @@ export default {
           method: 'POST',
           body: { taskId: item.task.id, reasonKey: item.reasonKey },
         })
+        // A read that started before the dismissal was stored would bring it back: its answer is dropped.
+        this.suggestionsRequest++
         this.suggestions = this.suggestions.filter((entry) => entry.task.id !== item.task.id)
         toast('Hidden. It comes back if something changes.')
       } catch (err) {
