@@ -42,7 +42,8 @@ export default {
   computed: {
     summary() {
       const stores = [...new Set(this.items.map((item) => storeName(item.storeKey)))]
-      return `${stores.join(', ')} · about ${formatTotals(this.items)}. Saved as ordered by you, today.`
+      const priced = this.items.some((item) => item.unitPriceMinor != null)
+      return `${stores.join(', ')}${priced ? ` · about ${formatTotals(this.items)}` : ''}. Saved as ordered by you, today.`
     },
   },
   watch: {

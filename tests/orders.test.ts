@@ -137,6 +137,7 @@ describe('prices', () => {
         { unitPriceMinor: null, quantity: 1, currency: 'NOK' },
       ])
     ).toBe('298 kr + €45')
+    expect(formatTotals([{ unitPriceMinor: null, quantity: 1, currency: 'NOK' }])).toBe('no prices yet')
   })
 })
 

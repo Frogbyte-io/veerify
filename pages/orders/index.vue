@@ -538,6 +538,7 @@ import {
   filterOrderItems,
   formatMoney,
   formatTotals,
+  ORDER_BULK_MAX,
   lineTotalMinor,
   parseOrderListPrefs,
   sortOrderItems,
@@ -553,6 +554,7 @@ export default {
   data() {
     return {
       isLoading: true,
+      loadSeq: 0,
       noProject: false,
       disabled: false,
       error: null,
@@ -656,7 +658,8 @@ export default {
       const wanted = this.items.filter((item) => item.status === 'wanted')
       if (!wanted.length) return 'Things to buy, sorted by store'
       const stores = new Set(wanted.map((item) => item.storeKey || ''))
-      return `${wanted.length} wanted from ${stores.size} ${stores.size === 1 ? 'store' : 'stores'} · about ${formatTotals(wanted)}`
+      const summary = `${wanted.length} wanted from ${stores.size} ${stores.size === 1 ? 'store' : 'stores'}`
+      return wanted.some((item) => item.unitPriceMinor != null) ? `${summary} · about ${formatTotals(wanted)}` : summary
     },
     flagLabel() {
       return { all: '+ Flag', needed: 'Flag: Needed', nice: 'Flag: Nice to have' }[this.filter.flag]
@@ -815,6 +818,7 @@ export default {
 
     // Loading
     async bootstrap() {
+      this.loadSeq++
       this.isLoading = true
       this.error = null
       this.noProject = false
@@ -844,9 +848,10 @@ export default {
     },
     async load({ initial = false } = {}) {
       if (!initial) this.error = null
+      const seq = this.loadSeq
       try {
         const response = await $fetch('/api/orders/items')
-        this.apply(response.data)
+        if (seq === this.loadSeq) this.apply(response.data)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the order list')
       }
@@ -854,9 +859,11 @@ export default {
     async refresh() {
       if (this.isLoading || this.error || this.disabled || this.noProject || document.visibilityState !== 'visible')
         return
+      const seq = this.loadSeq
       try {
         const response = await $fetch('/api/orders/items')
-        this.apply(response.data)
+        // A project switch while this was in flight: its list belongs to the old scope
+        if (seq === this.loadSeq) this.apply(response.data)
       } catch {
         // Quiet: the next tick tries again.
       }
@@ -920,8 +927,14 @@ export default {
     async bulk(ids, action, { orderNumber = null, quiet = false } = {}) {
       if (!ids.length) return
       try {
-        const response = await $fetch('/api/orders/items/bulk', { method: 'POST', body: { ids, action, orderNumber } })
-        const results = response.data.results || []
+        const results = []
+        for (let start = 0; start < ids.length; start += ORDER_BULK_MAX) {
+          const response = await $fetch('/api/orders/items/bulk', {
+            method: 'POST',
+            body: { ids: ids.slice(start, start + ORDER_BULK_MAX), action, orderNumber },
+          })
+          results.push(...(response.data.results || []))
+        }
         for (const result of results) {
           if (!result.ok) continue
           if (action === 'delete') {

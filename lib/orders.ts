@@ -195,7 +195,7 @@ export function formatTotals(items: Pick<OrderItem, 'unitPriceMinor' | 'quantity
     const line = lineTotalMinor(item)
     if (line != null) sums.set(item.currency, (sums.get(item.currency) ?? 0) + line)
   }
-  if (sums.size === 0) return formatMoney(0)
+  if (sums.size === 0) return 'no prices yet'
   return [...sums.entries()].map(([currency, minor]) => formatMoney(minor, currency)).join(' + ')
 }
 

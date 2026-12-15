@@ -94,11 +94,25 @@
         </template>
       </div>
       <p
-        v-if="claimedByOther"
-        class="rounded-md bg-primary/10 px-2.5 py-1.5 text-xs text-primary dark:text-info"
+        v-if="displayStatus(item) === 'ordering'"
+        class="flex items-center gap-2 rounded-md bg-primary/10 px-2.5 py-1.5 text-xs text-primary dark:text-info"
         data-testid="order-pane-claim"
       >
-        {{ claimerName }} started ordering this {{ claimAge }}. Leave it to them, or ask first.
+        <span class="min-w-0 flex-1">
+          {{
+            claimedByOther
+              ? `${claimerName} started ordering this ${claimAge}. Leave it to them, or ask first.`
+              : `You started ordering this ${claimAge}.`
+          }}
+        </span>
+        <button
+          type="button"
+          class="shrink-0 font-medium underline-offset-2 hover:underline"
+          data-testid="order-pane-release"
+          @click="$emit('action', 'unclaim')"
+        >
+          {{ claimedByOther ? 'Release' : 'Stop ordering' }}
+        </button>
       </p>
 
       <div class="divide-y border-y text-[13px]">
@@ -384,6 +398,7 @@ export default {
     },
   },
   methods: {
+    displayStatus,
     formatMoney,
     storeName,
     personName(userId) {

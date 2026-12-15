@@ -435,11 +435,14 @@ export async function setProjectDefaults(
     addressId: input.addressId === undefined ? current.addressId : input.addressId,
     payerId: input.payerId === undefined ? current.payerId : input.payerId,
   }
-  await db
+  // Write only the fields sent, so two admins changing different defaults don't undo each other
+  const changed = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
+  const [row] = await db
     .insert(orderProjectDefault)
     .values({ projectId: projectRow.id, ...next, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: orderProjectDefault.projectId, set: { ...next, updatedAt: new Date() } })
-  return next
+    .onConflictDoUpdate({ target: orderProjectDefault.projectId, set: { ...changed, updatedAt: new Date() } })
+    .returning()
+  return { addressId: row?.addressId ?? null, payerId: row?.payerId ?? null }
 }
 
 // Workspace addresses and payers
