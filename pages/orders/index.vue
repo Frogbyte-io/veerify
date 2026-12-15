@@ -818,7 +818,7 @@ export default {
 
     // Loading
     async bootstrap() {
-      this.loadSeq++
+      const seq = ++this.loadSeq
       this.isLoading = true
       this.error = null
       this.noProject = false
@@ -828,6 +828,8 @@ export default {
           loadActiveProject(),
           $fetch('/api/auth/session').catch(() => null),
         ])
+        // A newer project switch took over
+        if (seq !== this.loadSeq) return
         this.meId = session?.data?.user?.id || session?.user?.id || null
         if (!context) {
           this.noProject = true
@@ -841,9 +843,9 @@ export default {
         }
         await this.load({ initial: true })
       } catch (err) {
-        this.error = apiErrorMessage(err, 'Could not load Orders')
+        if (seq === this.loadSeq) this.error = apiErrorMessage(err, 'Could not load Orders')
       } finally {
-        this.isLoading = false
+        if (seq === this.loadSeq) this.isLoading = false
       }
     },
     async load({ initial = false } = {}) {
@@ -853,7 +855,7 @@ export default {
         const response = await $fetch('/api/orders/items')
         if (seq === this.loadSeq) this.apply(response.data)
       } catch (err) {
-        this.error = apiErrorMessage(err, 'Could not load the order list')
+        if (seq === this.loadSeq) this.error = apiErrorMessage(err, 'Could not load the order list')
       }
     },
     async refresh() {
@@ -1068,6 +1070,12 @@ export default {
         if (event.shiftKey) {
           this.checked = { ...this.checked, [next.id]: true }
         } else if (this.paneOpen) this.selectedId = next.id
+      } else if (
+        (event.key === ' ' || event.key === 'Enter') &&
+        event.target?.closest?.('button, a, [role="button"]') &&
+        !event.target.closest('[role="grid"]')
+      ) {
+        // A focused button or link (pane actions) keeps its own Enter and Space
       } else if (event.key === ' ' && at >= 0) {
         event.preventDefault()
         this.toggleChecked(list[at].id, at)
