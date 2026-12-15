@@ -44,6 +44,8 @@ function dataOf(response: unknown): Row {
 const FRESH_MS = 60_000
 let cached: { at: number; context: CaptureContext } | null = null
 let pending: Promise<CaptureContext> | null = null
+/** Bumped by `forgetCaptureContext`: an answer asked for before a workspace switch is not used. */
+let generation = 0
 
 /** The list answer as capture context (pure, for tests). */
 export function captureContextFrom(data: unknown, meId: string | null = null): CaptureContext {
@@ -76,25 +78,31 @@ export async function loadCaptureContext(
 ): Promise<CaptureContext> {
   if (!options.force && cached && Date.now() - cached.at < FRESH_MS) return cached.context
   if (pending) return pending
-  pending = Promise.all([
+  const asked = generation
+  const request: Promise<CaptureContext> = Promise.all([
     fetcher('/api/tasks/list', { query: { people: '1', limit: '1' } }),
     fetcher('/api/auth/session').catch(() => null),
   ])
     .then(([response, session]) => {
+      // The workspace changed while this was on its way: ask again.
+      if (asked !== generation) return loadCaptureContext(fetcher, { force: true })
       const user = dataOf(session).user as { id?: unknown } | undefined
       const context = captureContextFrom(dataOf(response), typeof user?.id === 'string' ? user.id : null)
       cached = { at: Date.now(), context }
       return context
     })
     .finally(() => {
-      pending = null
+      if (pending === request) pending = null
     })
-  return pending
+  pending = request
+  return request
 }
 
 /** Forget the cached people and projects (a workspace switch, a new project). */
 export function forgetCaptureContext() {
   cached = null
+  pending = null
+  generation++
 }
 
 // Switching workspace or project (or a tool switch) may change both lists.

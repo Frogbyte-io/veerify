@@ -8,6 +8,7 @@ import {
   parseCapture,
   personHandle,
   personTag,
+  projectTag,
   resolvePerson,
 } from '~/lib/task-capture'
 
@@ -214,6 +215,16 @@ describe('suggestions', () => {
     expect(captureSuggestionAt('rubens', 3, OPTIONS)).toBeNull()
     expect(captureSuggestionAt('fix #de', 7, OPTIONS)).toMatchObject({ kind: 'project', projects: [DECKER] })
     expect(captureSuggestionAt('fix #matr', 9, OPTIONS)?.projects).toEqual([DOT])
+  })
+
+  it('makes project tags that find the picked project again', () => {
+    const rnd = { id: 'p-rnd', name: 'Research & Development', key: null }
+    const research = { id: 'p-research', name: 'Research', key: 'RESEARCHDEVELOPMENT' }
+    const plain = { id: 'p-plain', name: 'Research', key: null }
+    expect(projectTag(rnd)).toBe('#ResearchDevelopment')
+    expect(parseCapture(`Plan ${projectTag(rnd)}`, TODAY, { projects: [rnd, plain] }).project).toEqual(rnd)
+    // A key wins over another project's name.
+    expect(parseCapture(`Plan ${projectTag(research)}`, TODAY, { projects: [rnd, research] }).project).toEqual(research)
   })
 
   it('replaces the word with the tag and a space', () => {

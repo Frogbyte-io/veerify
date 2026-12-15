@@ -392,14 +392,21 @@ export default {
     async capture() {
       const text = this.captureText.trim()
       if (!text || this.capturing) return
-      // The line as parsed when Add was pressed.
-      const captured = parseCapture(text, todayInZone(), {
-        people: this.captureContext.people,
-        projects: this.captureContext.projects,
-        meId: this.userId,
-      })
       this.capturing = true
       try {
+        // This workspace's people and projects (cached; still loading on a quick first Add). A line with tags is
+        // not added without them; a plain line goes to Personal as before.
+        try {
+          this.captureContext = await loadCaptureContext((url, options) => $fetch(url, options))
+        } catch (err) {
+          if (/(^|\s)[@#]/.test(text)) throw err
+        }
+        // The line as parsed when Add was pressed.
+        const captured = parseCapture(text, todayInZone(), {
+          people: this.captureContext.people,
+          projects: this.captureContext.projects,
+          meId: this.userId,
+        })
         const created = await createCapturedTask((url, options) => $fetch(url, options), captured, {
           ...this.captureContext,
           meId: this.userId || this.captureContext.meId,

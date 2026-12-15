@@ -194,6 +194,11 @@ function fold(text: string): string {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('en')
 }
 
+/** A project name as one tag word: only the characters a tag can hold ("Research & Development" → ResearchDevelopment). */
+function projectWord(name: string): string {
+  return name.replace(/[^\p{L}\p{N}._'-]+/gu, '')
+}
+
 function nameParts(name: string): string[] {
   return name.split(/\s+/).filter(Boolean)
 }
@@ -235,12 +240,12 @@ export function resolvePerson(
 export function resolveProject(word: string, projects: readonly CaptureProject[]): CaptureProject | null {
   const query = fold(word)
   if (!query || /^\d+$/.test(query)) return null
-  const exact = projects.filter(
-    (project) => (project.key && fold(project.key) === query) || fold(project.name.replace(/\s+/g, '')) === query
-  )
+  const byKey = projects.filter((project) => project.key && fold(project.key) === query)
+  if (byKey.length === 1) return byKey[0]!
+  const exact = projects.filter((project) => fold(projectWord(project.name)) === query)
   if (exact.length === 1) return exact[0]!
   if (exact.length > 1 || query.length < 2) return null
-  const prefix = projects.filter((project) => fold(project.name.replace(/\s+/g, '')).startsWith(query))
+  const prefix = projects.filter((project) => fold(projectWord(project.name)).startsWith(query))
   return prefix.length === 1 ? prefix[0]! : null
 }
 
@@ -445,7 +450,7 @@ export function captureSuggestionAt(
     const found = projects
       .filter(
         (project) =>
-          fold(project.name.replace(/\s+/g, '')).startsWith(folded) ||
+          fold(projectWord(project.name)).startsWith(folded) ||
           fold(project.name)
             .split(/\s+/)
             .some((part) => part.startsWith(folded)) ||
@@ -489,7 +494,7 @@ export function personTag(person: CapturePerson, people: readonly CapturePerson[
 }
 
 export function projectTag(project: CaptureProject): string {
-  return `#${project.key || project.name.replace(/\s+/g, '')}`
+  return `#${project.key || projectWord(project.name)}`
 }
 
 /** The due date for the preview: `Today`, `Tomorrow`, else `Mon 21 Dec` (with the year when it is not this year's). */

@@ -227,6 +227,7 @@ export default {
         caret: 0,
         context: { organizationId: null, meId: null, people: [], projects: [] },
         loaded: false,
+        adding: false,
       },
       captureToday: todayInZone(),
     }
@@ -351,9 +352,11 @@ export default {
     this.altLabel = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌥' : 'Alt'
     // Capture: the shortcut works while typing, and before a page's own key handlers see it.
     window.addEventListener('keydown', this.onKeydown, true)
+    window.addEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
   },
   beforeUnmount() {
     window.removeEventListener('keydown', this.onKeydown, true)
+    window.removeEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     closeCommandPalette()
   },
   methods: {
@@ -389,8 +392,14 @@ export default {
         Promise.resolve(run.run()).catch(() => {})
       }
     },
+    /** A workspace switch while open: quick add waits for the new people and projects. */
+    onWorkspaceChanged() {
+      if (this.open) this.loadCapturePeople()
+    },
     async loadCapturePeople() {
       if (!tasksPresence.anywhere) return
+      // Not usable until this workspace's answer is in (a cached one comes back at once).
+      this.capture.loaded = false
       try {
         this.capture.context = await loadCaptureContext((url, options) => $fetch(url, options))
         this.capture.loaded = true
@@ -408,12 +417,16 @@ export default {
       if (!input || typeof input.selectionStart !== 'number') return
       this.capture.caret = input.selectionStart
     },
-    /** Tab tags the first person (or project) offered for the word at the caret. */
+    /** Tab tags the highlighted person (or project) offered for the word at the caret, else the first. */
     onCaptureKeydown(event) {
       if (event.key !== 'Tab' || event.shiftKey || event.isComposing || !this.captureOptions.length) return
       event.preventDefault()
       event.stopPropagation()
-      this.applyCaptureOption(this.captureOptions[0])
+      const highlighted = document
+        .querySelector('[data-testid="command-palette"] [data-highlighted][data-testid^="command-capture-tag-"]')
+        ?.getAttribute('data-testid')
+        ?.slice('command-capture-tag-'.length)
+      this.applyCaptureOption(this.captureOptions.find((option) => option.id === highlighted) || this.captureOptions[0])
     },
     applyCaptureOption(option) {
       const found = this.captureSuggestion
@@ -428,11 +441,32 @@ export default {
       this.capture.caret = result.caret
     },
     async addCapturedTask() {
-      const captured = this.captured
-      const context = this.capture.context
-      this.setOpen(false)
+      if (this.capture.adding) return
+      const text = this.capture.text
+      const session = this.session
+      // What the preview showed when Add was pressed (and for which workspace).
+      const shown = JSON.stringify([this.capture.context.organizationId, this.captured, this.capturedDestination])
+      this.capture.adding = true
       try {
+        const context = await loadCaptureContext((url, options) => $fetch(url, options))
+        const today = todayInZone()
+        const captured = parseCapture(text, today, {
+          people: context.people,
+          projects: context.projects,
+          meId: context.meId,
+        })
+        const destination = captureDestination(captured, { meId: context.meId, projects: context.projects })
+        // The workspace's people and projects changed since the preview was shown, and so did what the line means:
+        // show the new preview and let Add be pressed again.
+        if (JSON.stringify([context.organizationId, captured, destination]) !== shown) {
+          this.capture.context = context
+          this.capture.loaded = true
+          this.captureToday = today
+          return
+        }
         const created = await createCapturedTask((url, options) => $fetch(url, options), captured, context)
+        // Closed only once it is added (a refused line stays to fix), and not over a newer draft.
+        if (this.session === session && this.capture.text === text) this.setOpen(false)
         const where = destinationLabel(created.destination, context)
         toast.success(`Added ${created.key || 'the task'} to ${where}`, {
           action: created.key
@@ -441,6 +475,8 @@ export default {
         })
       } catch (error) {
         toast.error(apiErrorMessage(error, 'Could not add the task'))
+      } finally {
+        this.capture.adding = false
       }
     },
     onSearchInput(raw) {
