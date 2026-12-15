@@ -1,6 +1,10 @@
 <template>
   <!-- Quick add: a link is enough; tags like Tasks quick add (#300). Chips show what will be saved. -->
-  <div class="rounded-lg border bg-card p-2" data-testid="order-capture">
+  <!-- Phones and tablets: edge to edge, no card. From lg: a card. -->
+  <div
+    class="-mx-4 border-y bg-card px-3 py-2 sm:-mx-6 sm:px-5 lg:mx-0 lg:rounded-lg lg:border lg:p-2"
+    data-testid="order-capture"
+  >
     <form class="flex items-center gap-2" @submit.prevent="submit">
       <Icon
         name="lucide:link"

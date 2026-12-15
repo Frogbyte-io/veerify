@@ -217,7 +217,9 @@
         </div>
       </div>
 
-      <div class="flex min-w-0 items-start gap-0 rounded-lg border bg-card lg:min-h-[420px]">
+      <div
+        class="-mx-4 flex min-w-0 items-start gap-0 border-y bg-card sm:-mx-6 lg:mx-0 lg:min-h-[420px] lg:rounded-lg lg:border"
+      >
         <!-- The list -->
         <div class="min-w-0 flex-1" @keydown="onListKey">
           <div
@@ -387,7 +389,7 @@
               v-for="(row, index) in rows"
               :key="row.item.id"
               :class="[
-                'flex min-h-[60px] items-center gap-1 pr-3',
+                'flex min-h-[60px] items-center gap-1 pr-4 sm:pl-2 sm:pr-6',
                 row.checked ? 'bg-primary/5' : '',
                 row.runStart && index > 0 ? 'border-t-input' : '',
               ]"
