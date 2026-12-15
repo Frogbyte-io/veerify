@@ -27,7 +27,7 @@
  *                 description: Tools to switch on. Omitted or empty means no tools.
  *                 items:
  *                   type: string
- *                   enum: [feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled]
+ *                   enum: [feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled, ordersEnabled]
  *     responses:
  *       201: { description: "{ project: project summary, product: product summary }" }
  *       400: { description: "Validation failed or reserved slug" }

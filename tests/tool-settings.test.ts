@@ -19,6 +19,7 @@ describe('tool settings pages', () => {
       'marketingEnabled',
       'statusEnabled',
       'newsletterEnabled',
+      'ordersEnabled',
     ])
     expect(moduleSettingsUrl('roadmapEnabled')).toBeNull()
     expect(moduleSettingsUrl('changelogEnabled')).toBeNull()
