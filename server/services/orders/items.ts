@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { member, user } from '~/server/database/schema/auth'
 import { orderAddress, orderItem, orderPayer, orderProjectDefault } from '~/server/database/schema/orders'
+import { taskProjectSettings } from '~/server/database/schema/tasks'
 import { resolveProjectRole, getProjectById } from '~/server/utils/project-access'
 import { userDisplayName } from '~/server/utils/user-display-name'
 import {
@@ -14,6 +15,7 @@ import {
   ORDER_LABEL_MAX,
   ORDER_NAME_MAX,
   ORDER_NOTE_MAX,
+  ORDER_PRICE_MAX_MINOR,
   ORDER_QUANTITY_MAX,
   ORDER_URL_MAX,
   normaliseOrderUrl,
@@ -72,7 +74,7 @@ export const orderItemInputSchema = z.object({
   name: optionalText(ORDER_NAME_MAX),
   url: optionalText(ORDER_URL_MAX),
   imageUrl: optionalText(ORDER_URL_MAX),
-  unitPriceMinor: z.number().int().min(0).max(10_000_000_000).nullable().optional(),
+  unitPriceMinor: z.number().int().min(0).max(ORDER_PRICE_MAX_MINOR).nullable().optional(),
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/)
@@ -307,7 +309,8 @@ export async function applyOrderBulk(
     switch (input.action) {
       case 'claim':
         set = { ...set, claimedByUserId: userId, claimedAt: now }
-        only = sql`${orderItem.status} = 'wanted'`
+        // Never take over someone else's claim
+        only = sql`${orderItem.status} = 'wanted' and (${orderItem.claimedByUserId} is null or ${orderItem.claimedByUserId} = ${userId})`
         break
       case 'unclaim':
         set = { ...set, claimedByUserId: null, claimedAt: null }
@@ -323,9 +326,12 @@ export async function applyOrderBulk(
           claimedAt: null,
           receivedAt: null,
         }
+        // A stale Mark ordered must not overwrite another buyer's order
+        only = sql`${orderItem.status} = 'wanted'`
         break
       case 'received':
         set = { ...set, status: 'received', receivedAt: now, claimedByUserId: null, claimedAt: null }
+        only = sql`${orderItem.status} = 'ordered'`
         break
       case 'wanted':
         set = {
@@ -354,7 +360,7 @@ export async function applyOrderBulk(
         const row = done.get(id)
         results.set(
           id,
-          row ? { id, ok: true, item: toOrderItem(row) } : { id, ok: false, error: 'Only wanted items can be started' }
+          row ? { id, ok: true, item: toOrderItem(row) } : { id, ok: false, error: 'Changed by someone else' }
         )
       }
     } else {
@@ -366,6 +372,16 @@ export async function applyOrderBulk(
 }
 
 // Reads for the page
+
+/** Tasks keys (`DECK`) of the projects, for `#KEY` in quick add. */
+export async function projectKeys(projectIds: string[]): Promise<Map<string, string>> {
+  if (projectIds.length === 0) return new Map()
+  const rows = await db
+    .select({ projectId: taskProjectSettings.projectId, key: taskProjectSettings.key })
+    .from(taskProjectSettings)
+    .where(inArray(taskProjectSettings.projectId, projectIds))
+  return new Map(rows.map((row) => [row.projectId, row.key]))
+}
 
 export async function listOrderItems(projectIds: string[]): Promise<OrderItem[]> {
   if (projectIds.length === 0) return []

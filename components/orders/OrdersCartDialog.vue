@@ -12,7 +12,7 @@
       <div class="-mx-6 min-h-0 flex-1 overflow-y-auto border-y">
         <div
           v-for="group in groups"
-          :key="group.storeKey || 'none'"
+          :key="group.key"
           class="flex items-start gap-3 border-t px-6 py-3 first:border-t-0"
           :data-testid="`orders-cart-store-${group.storeKey || 'none'}`"
         >
@@ -25,6 +25,7 @@
               </span>
               <span class="font-mono tabular-nums">{{ group.total }}</span>
             </div>
+            <p v-if="group.checkout" class="mt-0.5 text-xs text-muted-foreground">{{ group.checkout }}</p>
             <p class="mt-0.5 text-xs text-muted-foreground">{{ group.how }}</p>
             <p class="mt-1 truncate text-xs text-muted-foreground">{{ group.names }}</p>
           </div>
@@ -62,7 +63,7 @@
 </template>
 
 <script>
-import { cartPlanFor, formatMoney, lineTotalMinor, storeName } from '~/lib/orders'
+import { cartPlanFor, formatTotals, storeName } from '~/lib/orders'
 
 /**
  * Add to cart for the selected wanted items, one row per store (`cartPlanFor`): stores with a cart link open one
@@ -72,6 +73,8 @@ export default {
   name: 'OrdersCartDialog',
   props: {
     items: { type: Array, default: () => [] },
+    addresses: { type: Array, default: () => [] },
+    payers: { type: Array, default: () => [] },
   },
   emits: ['close', 'claim', 'ordered'],
   data() {
@@ -81,16 +84,26 @@ export default {
     groups() {
       const byStore = new Map()
       for (const item of this.items) {
-        const key = item.storeKey || ''
+        // One checkout per store, delivery address and payer
+        const key = [item.storeKey || '', item.addressId || '', item.payerId || ''].join('|')
         if (!byStore.has(key)) byStore.set(key, [])
         byStore.get(key).push(item)
       }
+      const perStore = new Map()
+      for (const items of byStore.values()) perStore.set(items[0].storeKey, (perStore.get(items[0].storeKey) || 0) + 1)
       return [...byStore.entries()].map(([key, items]) => {
-        const storeKey = key || null
+        const storeKey = items[0].storeKey || null
+        // Same store twice: say which delivery address and payer this checkout is for
+        const checkout =
+          perStore.get(items[0].storeKey) > 1
+            ? [
+                `To ${this.addresses.find((a) => a.id === items[0].addressId)?.label || 'no address'}`,
+                `paid by ${this.payers.find((p) => p.id === items[0].payerId)?.name || 'nobody set'}`,
+              ].join(', ')
+            : null
         const plan = cartPlanFor(storeKey, items)
         const steps = (plan.cartUrl ? 1 : 0) + plan.oneByOne.length
         const done = this.opened[key] || 0
-        const totalMinor = items.reduce((sum, item) => sum + (lineTotalMinor(item) ?? 0), 0)
         let how
         if (!steps) how = 'No links to open. Order these by hand.'
         else if (plan.cartUrl && !plan.oneByOne.length) how = 'One link puts all of them in your cart, with quantities.'
@@ -105,7 +118,9 @@ export default {
           done: steps > 0 && done >= steps,
           disabled: steps === 0 || done >= steps,
           how,
-          total: formatMoney(totalMinor, items[0]?.currency || 'NOK'),
+          key,
+          checkout,
+          total: formatTotals(items),
           names: items.map((item) => `×${item.quantity} ${item.name}`).join(' · '),
           button:
             steps === 0
@@ -129,7 +144,7 @@ export default {
   methods: {
     storeName,
     open(group) {
-      const key = group.storeKey || ''
+      const key = group.key
       const done = this.opened[key] || 0
       const urls = [...(group.plan.cartUrl ? [group.plan.cartUrl] : []), ...group.plan.oneByOne.map((item) => item.url)]
       const url = urls[done]

@@ -28,6 +28,7 @@ import { requireScopedProjects } from '~/server/utils/project-context'
 import { createSuccessResponse } from '~/server/utils/response'
 import {
   listOrderItems,
+  projectKeys,
   listProjectDefaults,
   listWorkspaceAddresses,
   listWorkspacePayers,
@@ -38,17 +39,24 @@ export default defineEventHandler(async (event) => {
   const { projects, activeProject } = await requireScopedProjects(event, { module: 'ordersEnabled' })
   const organizationId = activeProject.organizationId
   const ids = projects.map((p) => p.id)
-  const [items, addresses, payers, people, defaults] = await Promise.all([
+  const [items, addresses, payers, people, defaults, keys] = await Promise.all([
     listOrderItems(ids),
     listWorkspaceAddresses(organizationId),
     listWorkspacePayers(organizationId),
     listWorkspacePeople(organizationId),
     listProjectDefaults(ids),
+    projectKeys(ids),
   ])
   return createSuccessResponse({
     organizationId,
     items,
-    projects: projects.map((p) => ({ id: p.id, name: p.name, slug: p.slug, canManage: p.role === 'admin' })),
+    projects: projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      slug: p.slug,
+      key: keys.get(p.id) ?? null,
+      canManage: p.role === 'admin',
+    })),
     addresses,
     payers,
     people,

@@ -46,8 +46,10 @@
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Orders is off }
  *       404: { description: Project not found }
+ *       429: { description: Too many page reads; shares the link preview limit of 30 per minute }
  */
 import { requireOrdersProject } from '~/server/utils/orders-access'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 import { createOrderItem, orderItemCreateSchema } from '~/server/services/orders/items'
@@ -55,6 +57,15 @@ import { createOrderItem, orderItemCreateSchema } from '~/server/services/orders
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireOrdersProject(event)
   const body = await validateBody(event, orderItemCreateSchema)
+  if (body.url && body.fetchDetails !== false) {
+    // Reading the page is the same outbound fetch as the link preview: share its limit
+    await requireRateLimit(event, {
+      maxRequests: 30,
+      windowSeconds: 60,
+      identifier: 'orders-link-preview',
+      subject: session.user.id,
+    })
+  }
   const item = await createOrderItem(project, session.user.id, body)
   setResponseStatus(event, 201)
   return createSuccessResponse({ item })

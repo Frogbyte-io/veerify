@@ -17,6 +17,8 @@ export const ORDER_URL_MAX = 2000
 export const ORDER_LABEL_MAX = 120
 export const ORDER_QUANTITY_MAX = 100000
 export const ORDER_BULK_MAX = 200
+/** Prices are stored in a PostgreSQL integer. */
+export const ORDER_PRICE_MAX_MINOR = 2_000_000_000
 
 export type OrderItem = {
   id: string
@@ -184,6 +186,17 @@ export function formatMoney(minor: number | null | undefined, currency = 'NOK'):
   } catch {
     return `${(minor / 100).toFixed(whole ? 0 : 2)} ${currency}`
   }
+}
+
+/** "1 299 kr + 45 €": one sum per currency, never mixed. */
+export function formatTotals(items: Pick<OrderItem, 'unitPriceMinor' | 'quantity' | 'currency'>[]): string {
+  const sums = new Map<string, number>()
+  for (const item of items) {
+    const line = lineTotalMinor(item)
+    if (line != null) sums.set(item.currency, (sums.get(item.currency) ?? 0) + line)
+  }
+  if (sums.size === 0) return formatMoney(0)
+  return [...sums.entries()].map(([currency, minor]) => formatMoney(minor, currency)).join(' + ')
 }
 
 export function lineTotalMinor(item: Pick<OrderItem, 'unitPriceMinor' | 'quantity'>): number | null {

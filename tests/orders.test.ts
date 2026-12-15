@@ -5,6 +5,7 @@ import {
   cartPlanFor,
   filterOrderItems,
   formatMoney,
+  formatTotals,
   normaliseOrderUrl,
   parseOrderListPrefs,
   parsePriceToMinor,
@@ -127,6 +128,16 @@ describe('prices', () => {
     expect(formatMoney(129900, 'NOK')).toBe('1 299 kr')
     expect(formatMoney(null)).toBe('—')
   })
+
+  it('adds up each currency on its own', () => {
+    expect(
+      formatTotals([
+        { unitPriceMinor: 14900, quantity: 2, currency: 'NOK' },
+        { unitPriceMinor: 4500, quantity: 1, currency: 'EUR' },
+        { unitPriceMinor: null, quantity: 1, currency: 'NOK' },
+      ])
+    ).toBe('298 kr + €45')
+  })
 })
 
 describe('reading a product page', () => {
@@ -161,6 +172,7 @@ describe('reading a product page', () => {
       'Skruesett m3 rustfritt'
     )
     expect(nameFromUrl('https://www.amazon.de/dp/B00009ZK0F')).toBeNull()
+    expect(nameFromUrl('https://www.kjell.com/kapton-tape-100%')).toBe('Kapton tape 100%')
   })
 })
 

@@ -27,7 +27,7 @@
 </template>
 
 <script>
-import { formatMoney, lineTotalMinor, storeName } from '~/lib/orders'
+import { formatTotals, storeName } from '~/lib/orders'
 
 export default {
   name: 'OrdersMarkOrderedDialog',
@@ -42,8 +42,7 @@ export default {
   computed: {
     summary() {
       const stores = [...new Set(this.items.map((item) => storeName(item.storeKey)))]
-      const total = this.items.reduce((sum, item) => sum + (lineTotalMinor(item) ?? 0), 0)
-      return `${stores.join(', ')} · about ${formatMoney(total, this.items[0]?.currency || 'NOK')}. Saved as ordered by you, today.`
+      return `${stores.join(', ')} · about ${formatTotals(this.items)}. Saved as ordered by you, today.`
     },
   },
   watch: {

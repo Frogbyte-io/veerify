@@ -4,7 +4,13 @@
  * be read gives what the link itself says (store and a name from the address).
  */
 import { safeHttpRequest } from '~/server/services/status/net'
-import { normaliseOrderUrl, parsePriceToMinor, storeKeyFromUrl, ORDER_NAME_MAX } from '~/lib/orders'
+import {
+  normaliseOrderUrl,
+  parsePriceToMinor,
+  storeKeyFromUrl,
+  ORDER_NAME_MAX,
+  ORDER_PRICE_MAX_MINOR,
+} from '~/lib/orders'
 
 export type ProductPreview = {
   url: string
@@ -125,7 +131,13 @@ export function nameFromUrl(raw: string): string | null {
     .reverse()
     .find((part) => /[a-z]{3,}/i.test(part) && !/^(dp|p|product|products|item)$/i.test(part))
   if (!last) return null
-  let words = decodeURIComponent(last)
+  let decoded = last
+  try {
+    decoded = decodeURIComponent(last)
+  } catch {
+    // A malformed escape: use the raw part
+  }
+  let words = decoded
     .replace(/\.(html?|php|aspx?)$/i, '')
     .replace(/[-_+]+/g, ' ')
     .trim()
@@ -162,7 +174,7 @@ export function extractProductMeta(html: string, pageUrl: string) {
   return {
     name,
     imageUrl: image,
-    unitPriceMinor: price,
+    unitPriceMinor: price != null && price <= ORDER_PRICE_MAX_MINOR ? price : null,
     currency: currency && /^[A-Z]{3}$/.test(currency) ? currency : null,
   }
 }

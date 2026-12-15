@@ -221,7 +221,7 @@
         class="-mx-4 flex min-w-0 items-start gap-0 border-y bg-card sm:-mx-6 lg:mx-0 lg:min-h-[420px] lg:rounded-lg lg:border"
       >
         <!-- The list -->
-        <div class="min-w-0 flex-1" @keydown="onListKey">
+        <div class="min-w-0 flex-1">
           <div
             v-if="checkedItems.length"
             class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-primary/5 px-3 py-2 text-[13px] max-lg:fixed max-lg:inset-x-0 max-lg:bottom-(--mobile-tab-bar-offset,0px) max-lg:z-30 max-lg:border-t max-lg:bg-card max-lg:shadow-lg"
@@ -508,6 +508,8 @@
 
     <OrdersCartDialog
       :items="cartItems"
+      :addresses="addresses"
+      :payers="payers"
       @close="cartItems = []"
       @claim="(ids) => bulk(ids, 'claim')"
       @ordered="cartToOrdered"
@@ -535,6 +537,7 @@ import {
   displayStatus,
   filterOrderItems,
   formatMoney,
+  formatTotals,
   lineTotalMinor,
   parseOrderListPrefs,
   sortOrderItems,
@@ -595,8 +598,7 @@ export default {
       return Object.fromEntries(this.people.map((p) => [p.userId, p]))
     },
     captureProjects() {
-      const keys = Object.fromEntries((this.context?.projects || []).map((p) => [p.id, p.key || null]))
-      return this.projects.map((p) => ({ id: p.id, name: p.name, key: keys[p.id] || null }))
+      return this.projects.map((p) => ({ id: p.id, name: p.name, key: p.key || null }))
     },
     defaultProjectId() {
       if (this.filter.projectIds.length === 1) return this.filter.projectIds[0]
@@ -654,8 +656,7 @@ export default {
       const wanted = this.items.filter((item) => item.status === 'wanted')
       if (!wanted.length) return 'Things to buy, sorted by store'
       const stores = new Set(wanted.map((item) => item.storeKey || ''))
-      const total = wanted.reduce((sum, item) => sum + (lineTotalMinor(item) ?? 0), 0)
-      return `${wanted.length} wanted from ${stores.size} ${stores.size === 1 ? 'store' : 'stores'} · about ${formatMoney(total)}`
+      return `${wanted.length} wanted from ${stores.size} ${stores.size === 1 ? 'store' : 'stores'} · about ${formatTotals(wanted)}`
     },
     flagLabel() {
       return { all: '+ Flag', needed: 'Flag: Needed', nice: 'Flag: Nice to have' }[this.filter.flag]
@@ -701,7 +702,7 @@ export default {
       return this.checkedItems.filter((item) => item.status === 'wanted')
     },
     checkedTotal() {
-      return formatMoney(this.checkedItems.reduce((sum, item) => sum + (lineTotalMinor(item) ?? 0), 0))
+      return formatTotals(this.checkedItems)
     },
     checkedStores() {
       return [...new Set(this.checkedItems.map((item) => storeName(item.storeKey)))].join(', ')
@@ -863,6 +864,10 @@ export default {
     apply(data) {
       this.items = data.items || []
       this.projects = data.projects || []
+      // A project filter from another scope would hide everything, with no control to clear it
+      const loaded = new Set(this.projects.map((p) => p.id))
+      if (this.filter.projectIds.some((id) => !loaded.has(id)))
+        this.filter = { ...this.filter, projectIds: this.filter.projectIds.filter((id) => loaded.has(id)) }
       this.addresses = data.addresses || []
       this.payers = data.payers || []
       this.people = (data.people || []).map((p) => ({ userId: p.id, name: p.name, image: p.image }))
@@ -1035,7 +1040,6 @@ export default {
         this.focusId = next.id
       }
     },
-    onListKey() {},
     onWindowKey(event) {
       if (this.isCompact || isTypingTarget(event.target) || event.altKey) return
       if (document.querySelector('[role="dialog"], [role="menu"]')) return

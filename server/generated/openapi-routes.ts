@@ -8393,6 +8393,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many page reads; shares the link preview limit of 30 per minute"
         }
       }
     }

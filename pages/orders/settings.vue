@@ -186,7 +186,7 @@ export default {
       try {
         const context = await loadActiveProject()
         this.project = context?.project || null
-        if (!this.project?.modules?.ordersEnabled) {
+        if (!context?.modules?.ordersEnabled) {
           this.disabled = true
           return
         }
