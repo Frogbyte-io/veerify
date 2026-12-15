@@ -7678,6 +7678,941 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/orders/addresses": {
+    "get": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "List the workspace's order addresses",
+      "description": "Every delivery address of the active workspace, for order items of any of its projects. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listOrderAddresses",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ addresses }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Add an order address",
+      "description": "Adds a delivery address to the active workspace. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createOrderAddress",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "label"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "example": "Office, Oslo"
+                },
+                "details": {
+                  "type": "string",
+                  "description": "The full address, one line per line"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ address }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/orders/addresses/{addressId}": {
+    "delete": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Delete an order address",
+      "description": "Removes a delivery address from the active workspace. Items and project defaults that used it are left without one. Workspace owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteOrderAddress",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "addressId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ deleted: true }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a workspace owner or admin"
+        },
+        "404": {
+          "description": "Not found in this workspace"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Change an order address",
+      "description": "Renames or edits a delivery address of the active workspace. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateOrderAddress",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "addressId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "example": "Office, Oslo"
+                },
+                "details": {
+                  "type": "string",
+                  "description": "The full address, one line per line"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ address }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found in this workspace"
+        }
+      }
+    }
+  },
+  "/api/orders/items": {
+    "get": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "List order items",
+      "description": "Every order item of the projects in the caller's scope that have the Orders tool on: the active project, or every project they can open in All projects. Narrow it with `projects` (comma-separated project ids; an id outside the scope is 403). Also returns the workspace's delivery addresses, payers and people, and each project's default address and payer. Prices are in minor units (øre, cents) per piece. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listOrderItems",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "projects",
+          "description": "Comma-separated project ids to narrow the scope to",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ organizationId, items, projects, addresses, payers, people, defaults }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "A requested project is outside the caller's scope"
+        }
+      }
+    }
+  },
+  "/api/orders/items/bulk": {
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Start ordering, mark ordered or received, or delete order items",
+      "description": "Applies one action to up to 200 items, each checked against its own project (access and the Orders tool on). `claim` marks wanted items as being ordered by the caller (others see \"X is ordering\"), `unclaim` clears that, `ordered` records the caller, the time and an optional `orderNumber`, `received` marks them received, `wanted` puts them back on the list, `delete` removes them. Results are per item. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "bulkOrderItems",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "ids",
+                "action"
+              ],
+              "properties": {
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "claim",
+                    "unclaim",
+                    "ordered",
+                    "received",
+                    "wanted",
+                    "delete"
+                  ]
+                },
+                "orderNumber": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ results: [{ id, ok, error?, item? }] }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/orders/link-preview": {
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Read a product link",
+      "description": "What quick add shows before an item is added: the store from the link's host, and the name, picture and price of one (minor units) from the page, up to 6 seconds. `fetched: false` means the page could not be read and the fields come from the link only. Only public addresses are fetched. 30 per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "previewOrderLink",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "url"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ url, storeKey, storeName, name, imageUrl, unitPriceMinor, currency, fetched }`"
+        },
+        "400": {
+          "description": "Not a link"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "429": {
+          "description": "Too many requests"
+        }
+      }
+    }
+  },
+  "/api/orders/payers": {
+    "get": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "List the workspace's order payers",
+      "description": "Every payer (the company that pays) of the active workspace, for order items of any of its projects. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listOrderPayers",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ payers }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Add an order payer",
+      "description": "Adds a payer (the company that pays) to the active workspace. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createOrderPayer",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "example": "Frogbyte AS"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ payer }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/orders/payers/{payerId}": {
+    "delete": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Delete an order payer",
+      "description": "Removes a payer (the company that pays) from the active workspace. Items and project defaults that used it are left without one. Workspace owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteOrderPayer",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "payerId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ deleted: true }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a workspace owner or admin"
+        },
+        "404": {
+          "description": "Not found in this workspace"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Change an order payer",
+      "description": "Renames or edits a payer (the company that pays) of the active workspace. Any workspace member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateOrderPayer",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "payerId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "example": "Frogbyte AS"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ payer }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found in this workspace"
+        }
+      }
+    }
+  },
+  "/api/orders/projects/{projectId}/defaults": {
+    "get": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Get a project's order defaults",
+      "description": "The delivery address and payer new items of the project get. Any project member; the Orders tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getOrderDefaults",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ addressId, payerId, canManage }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Set a project's order defaults",
+      "description": "Sets the delivery address and payer new items of the project get (fields left out stay; null clears). Both must belong to the project's workspace. Project admins; the Orders tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setOrderDefaults",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "addressId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "payerId": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ addressId, payerId }`"
+        },
+        "400": {
+          "description": "Unknown address or payer"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/orders/projects/{projectId}/items": {
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Add an order item",
+      "description": "Adds something to buy to the project's order list. A `url` alone is enough: the store is read from its host, and the name, picture and price from the page (up to 6 seconds; `fetchDetails: false` skips it). Without a link, give a `name`. The delivery address and payer default to the project's defaults, and the requester to the caller. `unitPriceMinor` is the price of one in minor units (øre, cents). Any project member; the Orders tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createOrderItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "Product page"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "needed": {
+                  "type": "boolean",
+                  "description": "Needed now (true) or when we order from there anyway (false, default)"
+                },
+                "unitPriceMinor": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "currency": {
+                  "type": "string",
+                  "example": "NOK"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "forLabel": {
+                  "type": "string",
+                  "description": "What it is for: a task or epic key, or a product name"
+                },
+                "addressId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "payerId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "requestedByUserId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "imageUrl": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "fetchDetails": {
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ item }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many page reads; shares the link preview limit of 30 per minute"
+        }
+      }
+    }
+  },
+  "/api/orders/projects/{projectId}/items/{itemId}": {
+    "delete": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Delete an order item",
+      "description": "Removes the item from the list. Any project member; the Orders tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteOrderItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ deleted: true }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project or item not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Change an order item",
+      "description": "Changes the fields sent (same fields as creating one, except `fetchDetails`). Use `POST /api/orders/items/bulk` to start ordering, mark ordered or received. Any project member; the Orders tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateOrderItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "needed": {
+                  "type": "boolean"
+                },
+                "unitPriceMinor": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "forLabel": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "addressId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "payerId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "requestedByUserId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "imageUrl": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ item }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project or item not found"
+        }
+      }
+    }
+  },
+  "/api/orders/projects/{projectId}/items/{itemId}/refresh": {
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Check an order item's price again",
+      "description": "Reads the item's link again for a fresh price and picture (up to 6 seconds). Keeps the old values when the page has none. Any project member; the Orders tool must be on; 20 per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "refreshOrderItem",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ item }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Orders is off": null
+        },
+        "404": {
+          "description": "Project or item not found"
+        },
+        "429": {
+          "description": "Too many requests"
+        }
+      }
+    }
+  },
   "/api/organizations/active": {
     "post": {
       "tags": [
@@ -9341,7 +10276,8 @@ export const openapiPaths = {
                       "marketingEnabled",
                       "statusEnabled",
                       "newsletterEnabled",
-                      "tasksEnabled"
+                      "tasksEnabled",
+                      "ordersEnabled"
                     ]
                   }
                 }
@@ -9457,7 +10393,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled, ordersEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -9553,6 +10489,10 @@ export const openapiPaths = {
                     "tasksEnabled": {
                       "type": "boolean",
                       "description": "Tasks tool (default false)"
+                    },
+                    "ordersEnabled": {
+                      "type": "boolean",
+                      "description": "Orders tool (default false)"
                     },
                     "accentColor": {
                       "type": "string",
@@ -12820,6 +13760,9 @@ export const openapiPaths = {
                       "type": "boolean"
                     },
                     "tasksEnabled": {
+                      "type": "boolean"
+                    },
+                    "ordersEnabled": {
                       "type": "boolean"
                     }
                   },

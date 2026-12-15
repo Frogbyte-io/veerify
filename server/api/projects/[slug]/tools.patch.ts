@@ -35,6 +35,7 @@
  *                   statusEnabled: { type: boolean }
  *                   newsletterEnabled: { type: boolean }
  *                   tasksEnabled: { type: boolean }
+ *                   ordersEnabled: { type: boolean }
  *                 additionalProperties: false
  *               isPublic: { type: boolean, description: "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog" }
  *     responses:

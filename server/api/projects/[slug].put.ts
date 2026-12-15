@@ -7,7 +7,7 @@
  *     description: >
  *       Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *       `settings` REPLACES the stored settings object, it is not merged: send the complete object or omitted keys fall back to their defaults. The exception is the tool switches (module flags): one left out keeps its stored value. To switch tools, use `PATCH /api/projects/{slug}/tools`, which changes only the tools you name. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is.
- *       Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.
+ *       Tools are switched per project with the module flags in `settings`: feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled, ordersEnabled. Projects created now store every flag; an unset key means off, except feedbackEnabled, which is on for projects created before tools were picked at creation. Set `customDomain` to a hostname to connect it, or null/empty to disconnect.
  *     operationId: updateProject
  *     security:
  *       - cookieAuth: []
@@ -45,6 +45,7 @@
  *                   statusEnabled: { type: boolean, description: "Status monitors tool (default false)" }
  *                   newsletterEnabled: { type: boolean, description: "Newsletter tool (default false)" }
  *                   tasksEnabled: { type: boolean, description: "Tasks tool (default false)" }
+ *                   ordersEnabled: { type: boolean, description: "Orders tool (default false)" }
  *                   accentColor: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
  *                   logoUrl: { type: string, maxLength: 2000, nullable: true }
  *                   bannerUrl: { type: string, maxLength: 2000, nullable: true }

@@ -24,6 +24,7 @@ export const PUBLIC_HOST_APP_ROUTES = [
   '/device',
   '/oauth',
   '/tasks',
+  '/orders',
 ]
 
 /** Routes that need a session on the app host. */
@@ -41,6 +42,7 @@ export const PROTECTED_ROUTES = [
   '/marketing',
   '/newsletter',
   '/tasks',
+  '/orders',
 ]
 
 export function matchesRoute(path: string, route: string) {

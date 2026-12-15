@@ -20,7 +20,7 @@ const projectField = z
 const toolKey = z
   .enum(MODULE_KEYS as [string, ...string[]])
   .describe(
-    'feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled (Inbox), marketingEnabled, statusEnabled, newsletterEnabled or tasksEnabled'
+    'feedbackEnabled, roadmapEnabled, changelogEnabled, supportEnabled (Inbox), marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled or ordersEnabled'
   )
 
 /** `/api/projects/{slug}/tools` for `project`, or for the active project when omitted. */

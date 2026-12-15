@@ -18,6 +18,7 @@ export interface VeerifyModule {
     | 'statusEnabled'
     | 'newsletterEnabled'
     | 'tasksEnabled'
+    | 'ordersEnabled'
   label: string
   icon: string
   /** One-line description in the project Tools tab and the "Add tool" flow */
@@ -117,6 +118,15 @@ export const MODULES: readonly VeerifyModule[] = [
     description: "Plan and track your team's work on a board",
     dataLabel: 'tasks',
     default: false,
+  },
+  {
+    key: 'ordersEnabled',
+    label: 'Orders',
+    icon: 'lucide:shopping-cart',
+    description: 'One shared list of things to buy, sorted by store, with delivery address and who pays',
+    dataLabel: 'order items',
+    default: false,
+    settingsUrl: '/orders/settings',
   },
 ]
 

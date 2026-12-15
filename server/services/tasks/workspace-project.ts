@@ -33,6 +33,7 @@ const SETTINGS = {
   statusEnabled: false,
   newsletterEnabled: false,
   tasksEnabled: true,
+  ordersEnabled: false,
 }
 
 /** The workspace's No project, or null before anyone used it. */

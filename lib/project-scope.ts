@@ -96,6 +96,7 @@ export function isProjectOnlyRoute(path: string): boolean {
     '/inbox/contacts',
     '/feedback/settings',
     '/dashboard/status/settings',
+    '/orders/settings',
   ].some((base) => clean === base || clean.startsWith(`${base}/`))
 }
 
