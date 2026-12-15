@@ -51,6 +51,13 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     action: 'Open Tasks',
   },
   {
+    tool: 'ordersEnabled',
+    title: 'Add something to buy',
+    description: 'Paste a product link: the name, price and store are read from the page.',
+    href: '/orders',
+    action: 'Open Orders',
+  },
+  {
     tool: 'marketingEnabled',
     title: 'Verify your site',
     description: 'Marketing audits and tracks only a site you have verified.',

@@ -7,6 +7,7 @@ import { newsletterList } from '~/server/database/schema/newsletter'
 import { statusMonitor } from '~/server/database/schema/status'
 import { projectMailAddress } from '~/server/database/schema/support'
 import { task } from '~/server/database/schema/tasks'
+import { orderItem } from '~/server/database/schema/orders'
 import { resolveProjectModules, type ModuleKey } from '~/lib/modules'
 import { SETUP_STEPS } from '~/lib/project-setup'
 
@@ -34,6 +35,7 @@ const PROBES: Partial<Record<ModuleKey, (projectId: string) => Promise<boolean>>
         .from(task)
         .where(and(eq(task.projectId, id), isNull(task.deletedAt)))
     ),
+  ordersEnabled: (id) => exists(db.select({ id: orderItem.id }).from(orderItem).where(eq(orderItem.projectId, id))),
   marketingEnabled: (id) =>
     exists(
       db

@@ -174,6 +174,7 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         hideInAllProjects: true,
         tab: true,
       },
+      { title: 'Orders', url: '/orders', icon: 'lucide:shopping-cart', module: 'ordersEnabled' },
     ],
   },
   {

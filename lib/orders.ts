@@ -180,7 +180,7 @@ export function formatMoney(minor: number | null | undefined, currency = 'NOK'):
       maximumFractionDigits: whole ? 0 : 2,
     })
       .format(minor / 100)
-      .replace(/ /g, ' ')
+      .replace(/[\u00a0\u202f]/g, ' ')
   } catch {
     return `${(minor / 100).toFixed(whole ? 0 : 2)} ${currency}`
   }
@@ -231,8 +231,8 @@ export const ORDER_SORTS = [
 export type OrderSort = (typeof ORDER_SORTS)[number]['key']
 
 export const ORDER_COLUMNS = [
-  { key: 'store', label: 'Store', width: '9rem', default: true },
-  { key: 'item', label: 'Item', width: 'minmax(14rem,1fr)', default: true, locked: true },
+  { key: 'store', label: 'Store', width: '8.5rem', default: true },
+  { key: 'item', label: 'Item', width: 'minmax(12rem,1fr)', default: true, locked: true },
   { key: 'quantity', label: 'Qty', width: '3.5rem', default: true, align: 'right' },
   { key: 'price', label: 'Est.', width: '6rem', default: true, align: 'right' },
   { key: 'flag', label: 'Flag', width: '7rem', default: true },
@@ -242,7 +242,7 @@ export const ORDER_COLUMNS = [
   { key: 'payer', label: 'Who pays', width: '9rem', default: false },
   { key: 'requestedBy', label: 'By', width: '6rem', default: true },
   { key: 'waiting', label: 'Waiting', width: '5rem', default: false, align: 'right', hint: 'days since added' },
-  { key: 'status', label: 'Status', width: '8.5rem', default: true },
+  { key: 'status', label: 'Status', width: '9.5rem', default: true },
 ] as const
 export type OrderColumn = (typeof ORDER_COLUMNS)[number]['key']
 

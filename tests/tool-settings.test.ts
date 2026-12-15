@@ -98,6 +98,17 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   // Newsletter settings
   ['get', '/api/projects/{slug}/newsletter/lists'],
   ['put', '/api/projects/{slug}/newsletter/lists/{listId}'],
+  // Orders settings
+  ['get', '/api/orders/addresses'],
+  ['post', '/api/orders/addresses'],
+  ['patch', '/api/orders/addresses/{addressId}'],
+  ['delete', '/api/orders/addresses/{addressId}'],
+  ['get', '/api/orders/payers'],
+  ['post', '/api/orders/payers'],
+  ['patch', '/api/orders/payers/{payerId}'],
+  ['delete', '/api/orders/payers/{payerId}'],
+  ['get', '/api/orders/projects/{projectId}/defaults'],
+  ['put', '/api/orders/projects/{projectId}/defaults'],
 ]
 
 /** `server/api/...` file of an operation: `/api/a/{b}` + put -> `a/[b].put.ts` or `a/[b]/index.put.ts`. */
