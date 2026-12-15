@@ -236,6 +236,18 @@ test('search finds a task by title and opens it; nothing found offers a new task
   await expect(page.getByTestId('task-create-description')).toHaveValue(text)
   await expect(page).not.toHaveURL(/text=/)
   await page.keyboard.press('Escape')
+
+  // Quick add: a line with a date (or @person, #project, !priority) is added right away, with what was read shown.
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill(`zz quick add ${RUN} tomorrow`)
+  const quick = palette(page).getByTestId('command-capture-add')
+  await expect(quick).toContainText(`Add “Zz quick add ${RUN}”`, { timeout: 15_000 })
+  await expect(quick.getByTestId('task-capture-preview-due')).toHaveText('Tomorrow')
+  await expect(quick.getByTestId('task-capture-preview-destination')).toHaveText('Personal')
+  await expect(palette(page).getByTestId('command-search-create-task')).toHaveCount(0)
+  await quick.click()
+  await expect(page.getByText(/Added ME-\d+ to Personal/)).toBeVisible({ timeout: 15_000 })
 })
 
 test('New changelog entry opens the editor, or the project picker in All projects', async ({ page }) => {
