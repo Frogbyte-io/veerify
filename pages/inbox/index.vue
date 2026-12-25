@@ -1958,7 +1958,7 @@ export default {
           if (!this.isCurrentConversation(generation, projectId, inboxId, conversationId)) return
           // The `finally` below only resets this while the conversation is still selected.
           this.isUpdatingConversation = false
-          this.offerUndo(before, patch)
+          this.offerUndo(before, patch, response?.data?.previous)
           await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })
           return
         }
@@ -2031,13 +2031,15 @@ export default {
       await this.loadConversations(true, { generation, projectId, inboxId })
     },
 
-    /** Toast for an action that moved a conversation out of the view, with a one-click undo. */
-    offerUndo(before, patch) {
+    /**
+     * Toast for an action that moved a conversation out of the view, with a one-click undo. `previous` is the status
+     * the server says this change replaced; the one on screen (`before`) may have been out of date (#241).
+     */
+    offerUndo(before, patch, previous = null) {
       if (!before?.id) return
       const label = before.behaviour === 'mail' ? 'Mail' : `#${before.displayId}`
       let message = ''
-      const undo = {}
-      let undoPatch = () => undo
+      let undo = {}
       if ('deleted' in patch) {
         message = patch.deleted ? `Moved ${label} to Trash` : `Restored ${label}`
         undo.deleted = !patch.deleted
@@ -2056,13 +2058,12 @@ export default {
           before.behaviour === 'mail' && patch.status === 'resolved'
             ? 'Marked done'
             : `${verbs[patch.status] || 'Updated'} ${label}`
-        // Worked out on click: a snooze whose time has passed meanwhile comes back open.
-        undoPatch = () => undoStatusPatch(before)
+        undo = undoStatusPatch(previous || before)
       } else {
         return
       }
       toast(message, {
-        action: { label: 'Undo', onClick: () => void this.patchConversationById(before.id, undoPatch()) },
+        action: { label: 'Undo', onClick: () => void this.patchConversationById(before.id, undo) },
       })
     },
 
@@ -2147,23 +2148,28 @@ export default {
       ])
     },
 
-    /** PATCH a conversation that may not be the selected one (quick actions, undo). */
+    /**
+     * PATCH a conversation that may not be the selected one (quick actions, undo). Returns the server's answer
+     * (`{ conversation, changed, previous }`), or null when the change failed.
+     */
     async patchConversationById(conversationId, patch) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
+      let result = null
       try {
-        await $fetch(`/api/support/conversations/${conversationId}`, { method: 'PATCH', body: patch })
+        const response = await $fetch(`/api/support/conversations/${conversationId}`, { method: 'PATCH', body: patch })
+        result = response?.data || {}
       } catch (err) {
-        if (!this.isCurrentContext(generation, projectId, inboxId)) return
+        if (!this.isCurrentContext(generation, projectId, inboxId)) return null
         if (this.isForbiddenError(err)) {
           await this.recoverFromForbiddenInbox({ generation, projectId, inboxId })
-          return
+          return null
         }
         toast.error(apiErrorMessage(err, 'Failed to update this conversation'))
-        return
+        return null
       }
-      if (!this.isCurrentContext(generation, projectId, inboxId)) return
+      if (!this.isCurrentContext(generation, projectId, inboxId)) return result
       const reloads = [this.loadConversations(true, { generation, projectId, inboxId })]
       if (this.selectedConversationId === conversationId) {
         reloads.push(
@@ -2172,6 +2178,7 @@ export default {
         )
       }
       await Promise.all(reloads)
+      return result
     },
 
     /** Hover and swipe actions on list rows. */
@@ -2184,8 +2191,8 @@ export default {
       }
       const before = this.conversations.find((conversation) => conversation.id === id)
       if (action === 'resolve') {
-        await this.patchConversationById(id, { status: 'resolved' })
-        this.offerUndo(before, { status: 'resolved' })
+        const result = await this.patchConversationById(id, { status: 'resolved' })
+        if (result) this.offerUndo(before, { status: 'resolved' }, result.previous)
         return
       }
       if (action === 'claim') {
@@ -2333,7 +2340,7 @@ export default {
       }
     },
 
-    async handleMessagePosted({ resolved = false, behaviour = null, heldMessageId = null } = {}) {
+    async handleMessagePosted({ resolved = false, previous = null, behaviour = null, heldMessageId = null } = {}) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
@@ -2348,7 +2355,7 @@ export default {
         const nextId = this.neighbourConversationId(conversationId)
         // This reply is held: its Undo (#38) takes back the reply and the resolve together.
         if (!heldMessageId) {
-          this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
+          this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' }, previous)
         }
         await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })
         return

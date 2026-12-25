@@ -140,8 +140,13 @@ export async function validateWebhookUrlForRequest(value: string): Promise<strin
   return normalized
 }
 
-/** POST JSON through a resolver pinned to the addresses checked above. */
-export async function postWebhookJson(value: string, body: unknown, timeoutMs = 10_000): Promise<number> {
+/** POST JSON through a resolver pinned to the addresses checked above. `idempotencyKey` goes out as a header. */
+export async function postWebhookJson(
+  value: string,
+  body: unknown,
+  timeoutMs = 10_000,
+  idempotencyKey?: string
+): Promise<number> {
   const normalized = validateWebhookUrlSyntax(value)
   const url = new URL(normalized)
   const hostname = normalizedHostname(url.hostname)
@@ -168,7 +173,11 @@ export async function postWebhookJson(value: string, body: unknown, timeoutMs = 
         port: url.port || undefined,
         path: `${url.pathname}${url.search}`,
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+          ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+        },
         servername: family ? undefined : hostname,
         // Node asks for a list (`all: true`) when it races IPv4 and IPv6 (autoSelectFamily, the default since
         // Node 20), and for a single address otherwise. Answering a list request with a bare address fails with

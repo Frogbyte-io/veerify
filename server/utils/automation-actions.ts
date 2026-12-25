@@ -26,6 +26,8 @@ export type AutomationActionExecution = {
   action: AutomationRuleAction
   status: 'applied' | 'failed'
   error?: string
+  /** The handler threw instead of answering with a failure: unexpected, so it may work another time. */
+  thrown?: boolean
 }
 
 function errorMessage(error: unknown): string {
@@ -72,7 +74,7 @@ export async function executeAutomationActions(
         executions.push({ index, action, status: 'applied' })
       }
     } catch (error) {
-      executions.push({ index, action, status: 'failed', error: errorMessage(error) })
+      executions.push({ index, action, status: 'failed', error: errorMessage(error), thrown: true })
     }
   }
 

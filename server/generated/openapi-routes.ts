@@ -16862,6 +16862,10 @@ export const openapiPaths = {
                   "nullable": true,
                   "description": "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Sent without status, it changes only the wake time of a conversation that is still snoozed (409 otherwise). Any other status clears it. A customer reply always reopens it."
                 },
+                "openIfPast": {
+                  "type": "boolean",
+                  "description": "With status snoozed and a snoozedUntil: when that time has already passed (by the server's clock), open the conversation instead of answering 400. For undoing a change to a snoozed conversation."
+                },
                 "priority": {
                   "type": "string",
                   "enum": [
@@ -16904,7 +16908,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "Conversation updated"
+          "description": "Conversation updated: `{ conversation, changed, previous }`; `previous` is the status and snoozedUntil this change replaced"
         },
         "400": {
           "description": "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days"
@@ -17191,7 +17195,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "Message created: `{ message, resolved, undoUntil?, undoMs? }`"
+          "description": "Message created: `{ message, resolved, previous?, undoUntil?, undoMs? }`; `previous` is the status and snoozedUntil the resolve replaced"
         },
         "400": {
           "description": "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note"

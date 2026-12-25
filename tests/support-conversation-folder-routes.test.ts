@@ -55,10 +55,11 @@ vi.mock('~/server/database/drizzle', () => {
     insert: () => ({
       values: async (values: Record<string, unknown>) => void state.inserts.push(values),
     }),
-    // The row `updateConversation` locks before working out the change: the conversation as it is.
-    select: () => ({ from: () => ({ where: () => ({ for: async () => [state.existing] }) }) }),
+    // `for` is the row `updateConversation` locks before working out the change: the conversation as it is. Without
+    // it, the contact and tag lookups for SLA assignment, which find no rows.
+    select: () => ({ from: () => ({ where: () => Object.assign(rows(), { for: async () => [state.existing] }) }) }),
   }
-  // Contact and tag lookups for SLA assignment: every select resolves to no rows.
+  // A query that resolves to no rows.
   const rows = () => {
     const chain: Record<string, unknown> = {
       from: () => chain,

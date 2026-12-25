@@ -47,19 +47,18 @@ export function snoozeFromLocalInput(value: string, now: Date = new Date()): Dat
 }
 
 /**
- * The patch that undoes a status change, given the conversation as it was. A snooze comes back with its wake time;
- * if that time has passed by the time Undo is clicked, the conversation comes back open, as the wake would have left it.
+ * The patch that undoes a status change, given the status it replaced (`previous` in the server's answer). A snooze
+ * comes back with its wake time; whether that time has passed meanwhile, and the conversation comes back open instead,
+ * is for the server's clock to say (`openIfPast`), never the browser's (#241).
  */
-export function undoStatusPatch(
-  before: { status: string; snoozedUntil?: string | Date | null },
-  now: Date = new Date()
-): { status: string; snoozedUntil?: string | null } {
-  if (before.status !== 'snoozed') return { status: before.status }
-  if (!before.snoozedUntil) return { status: 'snoozed', snoozedUntil: null }
-  const until = new Date(before.snoozedUntil)
-  return until.getTime() <= now.getTime()
-    ? { status: 'open' }
-    : { status: 'snoozed', snoozedUntil: until.toISOString() }
+export function undoStatusPatch(previous: { status: string; snoozedUntil?: string | Date | null }): {
+  status: string
+  snoozedUntil?: string | null
+  openIfPast?: boolean
+} {
+  if (previous.status !== 'snoozed') return { status: previous.status }
+  if (!previous.snoozedUntil) return { status: 'snoozed', snoozedUntil: null }
+  return { status: 'snoozed', snoozedUntil: new Date(previous.snoozedUntil).toISOString(), openIfPast: true }
 }
 
 /** `YYYY-MM-DDTHH:mm` for a `datetime-local` field's `min` / default value, in local time. */

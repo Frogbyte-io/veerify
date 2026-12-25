@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { hasProjectAccess } from '~/server/utils/project-access'
 import { listProjectUserIds } from '~/server/utils/support-access'
-import { and, asc, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
 import {
   automationRule,
   automationRuleRun,
@@ -14,11 +14,12 @@ import {
   type AutomationRuleAction,
   type AutomationRuleTrigger,
   type AutomationConditionGroup,
+  type AutomationRunProgress,
 } from '~/server/database/schema/support'
 import { db } from '~/server/database/drizzle'
 import { executeAutomationActions, type AutomationActionRegistry } from '~/server/utils/automation-actions'
 import { evaluateAutomationConditions, type AutomationConversationContext } from '~/server/utils/automation-conditions'
-import { applyConversationStatusTransition } from '~/server/utils/conversation-activity'
+import { applyConversationStatusTransition, lockConversationInOrder } from '~/server/utils/conversation-activity'
 import { postWebhookJson } from '~/server/utils/webhook-url'
 import { helpdeskAppliesTo, helpdeskConversationFilter } from '~/server/utils/conversation-behaviour'
 import { notHeldForUndo } from '~/server/utils/support-held-replies'
@@ -34,8 +35,14 @@ export type AutomationRunInput = {
   actorUserId?: string | null
   /** The message the event is about (`message_created`): body conditions read it, not the newest message. */
   messageId?: string
-  /** Run each rule at most once for this event (a reply released after its Undo hold, #38). */
+  /**
+   * Run each rule at most once for this event (a reply released after its Undo hold, #38), with its progress stored:
+   * called again with the same key, the event goes on where it stopped (#242). An unexpected error is thrown, for the
+   * caller to try again.
+   */
   eventKey?: string
+  /** With `eventKey`: the caller will not try again, so an action's unexpected error is recorded as its failure. */
+  finalAttempt?: boolean
 }
 
 export type AutomationRuleEvaluation = {
@@ -159,14 +166,33 @@ function buildConditionContext(state: ConversationAutomationState): AutomationCo
   }
 }
 
-function buildActionRegistry(state: ConversationAutomationState, actorUserId: string | null): AutomationActionRegistry {
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+/** Runs one action's writes in a transaction; a once-per-event run stores the action's result in the same one. */
+type ActionWriter = (write: (tx: Tx) => Promise<unknown>) => Promise<void>
+
+const writeInTransaction: ActionWriter = async (write) => {
+  await db.transaction(async (tx) => {
+    await write(tx)
+  })
+}
+
+/**
+ * The action handlers for one conversation. Each does its reads first, then all its writes in one `write` call.
+ * `idempotencyKey` is sent with a webhook that may go out again after a crash.
+ */
+function buildActionRegistry(
+  state: ConversationAutomationState,
+  actorUserId: string | null,
+  write: ActionWriter = writeInTransaction,
+  idempotencyKey?: string
+): AutomationActionRegistry {
   const registry: Record<string, AutomationActionRegistry[string]> = {
     set_status: async (action) => {
       const status = stringActionValue(action, 'status', 'value')
       if (!status || !['open', 'pending', 'resolved', 'snoozed', 'closed'].includes(status)) {
         return actionFailure('A valid status is required')
       }
-      await db.transaction(async (tx) => {
+      await write(async (tx) => {
         await applyConversationStatusTransition(tx, {
           conversationId: state.id,
           projectId: state.projectId,
@@ -182,28 +208,34 @@ function buildActionRegistry(state: ConversationAutomationState, actorUserId: st
       if (!priority || !['low', 'normal', 'high', 'urgent'].includes(priority)) {
         return actionFailure('A valid priority is required')
       }
-      await db
-        .update(conversation)
-        .set({ priority, updatedAt: new Date(), lastActivityAt: new Date() })
-        .where(eq(conversation.id, state.id))
+      await write((tx) =>
+        tx
+          .update(conversation)
+          .set({ priority, updatedAt: new Date(), lastActivityAt: new Date() })
+          .where(eq(conversation.id, state.id))
+      )
     },
     assign_to_agent: async (action) => {
       const userId = stringActionValue(action, 'userId', 'assigneeUserId', 'value')
       if (!userId) return actionFailure('An assignee user id is required')
       if (!(await hasProjectAccess(state.projectId, userId)))
         return actionFailure('Assignee is not a member of the conversation project')
-      await db
-        .update(conversation)
-        .set({ assigneeUserId: userId, updatedAt: new Date(), lastActivityAt: new Date() })
-        .where(eq(conversation.id, state.id))
+      await write((tx) =>
+        tx
+          .update(conversation)
+          .set({ assigneeUserId: userId, updatedAt: new Date(), lastActivityAt: new Date() })
+          .where(eq(conversation.id, state.id))
+      )
     },
     assign_round_robin: async () => {
       const [assigneeId] = (await listProjectUserIds(state.projectId)).sort()
       if (!assigneeId) return actionFailure('No project member is available for assignment')
-      await db
-        .update(conversation)
-        .set({ assigneeUserId: assigneeId, updatedAt: new Date(), lastActivityAt: new Date() })
-        .where(eq(conversation.id, state.id))
+      await write((tx) =>
+        tx
+          .update(conversation)
+          .set({ assigneeUserId: assigneeId, updatedAt: new Date(), lastActivityAt: new Date() })
+          .where(eq(conversation.id, state.id))
+      )
     },
     add_tag: async (action) => {
       const tagId = stringActionValue(action, 'tagId', 'value')
@@ -214,40 +246,51 @@ function buildActionRegistry(state: ConversationAutomationState, actorUserId: st
         .where(and(eq(supportTag.id, tagId), eq(supportTag.projectId, state.projectId)))
         .limit(1)
       if (!tag) return actionFailure('Tag is not part of the conversation project')
-      await db
-        .insert(conversationTag)
-        .values({ id: randomUUID(), conversationId: state.id, tagId, createdAt: new Date() })
-        .onConflictDoNothing()
+      await write((tx) =>
+        tx
+          .insert(conversationTag)
+          .values({ id: randomUUID(), conversationId: state.id, tagId, createdAt: new Date() })
+          .onConflictDoNothing()
+      )
     },
     remove_tag: async (action) => {
       const tagId = stringActionValue(action, 'tagId', 'value')
       if (!tagId) return actionFailure('A tag id is required')
-      await db
-        .delete(conversationTag)
-        .where(and(eq(conversationTag.conversationId, state.id), eq(conversationTag.tagId, tagId)))
+      await write((tx) =>
+        tx
+          .delete(conversationTag)
+          .where(and(eq(conversationTag.conversationId, state.id), eq(conversationTag.tagId, tagId)))
+      )
     },
     add_private_note: async (action) => {
       const body = stringActionValue(action, 'body', 'value')
       if (!body) return actionFailure('A private note body is required')
-      await db.insert(conversationMessage).values({
-        id: randomUUID(),
-        conversationId: state.id,
-        kind: 'note',
-        body,
-        bodyHtml: null,
-        senderKind: actorUserId ? 'agent' : 'system',
-        senderContactId: null,
-        senderUserId: actorUserId,
-        isPrivate: true,
-        deliveryStatus: 'delivered',
-        createdAt: new Date(),
-      })
+      await write((tx) =>
+        tx.insert(conversationMessage).values({
+          id: randomUUID(),
+          conversationId: state.id,
+          kind: 'note',
+          body,
+          bodyHtml: null,
+          senderKind: actorUserId ? 'agent' : 'system',
+          senderContactId: null,
+          senderUserId: actorUserId,
+          isPrivate: true,
+          deliveryStatus: 'delivered',
+          createdAt: new Date(),
+        })
+      )
     },
     call_webhook: async (action) => {
       const url = stringActionValue(action, 'url', 'value')
       if (!url) return actionFailure('A valid webhook URL is required')
       try {
-        const status = await postWebhookJson(url, action.payload ?? { conversationId: state.id })
+        const status = await postWebhookJson(
+          url,
+          action.payload ?? { conversationId: state.id },
+          undefined,
+          idempotencyKey
+        )
         if (status < 200 || status >= 300) return actionFailure(`Webhook returned HTTP ${status}`)
       } catch (error) {
         return actionFailure(error instanceof Error ? error.message : 'Webhook request failed')
@@ -277,22 +320,237 @@ async function recordRuleRun(input: {
   matchedConditions: AutomationConditionGroup
   appliedActions: AutomationRuleAction[]
   error?: string
-  eventKey?: string
 }): Promise<void> {
+  await db.insert(automationRuleRun).values({
+    id: randomUUID(),
+    ruleId: input.ruleId,
+    conversationId: input.conversationId,
+    status: input.status,
+    matchedConditions: input.matchedConditions,
+    appliedActions: input.appliedActions,
+    error: input.error ?? null,
+    createdAt: new Date(),
+  })
+}
+
+/** Actions that change the conversation, so its `conversation_updated` rules run after them. */
+const STATE_CHANGING_ACTIONS = [
+  'set_status',
+  'set_priority',
+  'assign_to_agent',
+  'assign_round_robin',
+  'add_tag',
+  'remove_tag',
+]
+const changesState = (action: AutomationRuleAction) => STATE_CHANGING_ACTIONS.includes(action.type)
+
+/** The enabled rules that listen to an event on this conversation, in order. */
+function rulesFor(state: ConversationAutomationState, trigger: AutomationRuleTrigger) {
+  return db
+    .select()
+    .from(automationRule)
+    .where(
+      and(
+        eq(automationRule.projectId, state.projectId),
+        eq(automationRule.trigger, trigger),
+        eq(automationRule.isEnabled, true),
+        or(isNull(automationRule.inboxId), eq(automationRule.inboxId, state.inboxId))
+      )
+    )
+    .orderBy(asc(automationRule.sortOrder), asc(automationRule.createdAt), asc(automationRule.id))
+}
+
+const cascadeLimitError = (maxDepth: number) => `Automation cascade depth limit (${maxDepth}) reached`
+
+/** The stored runs of one event on a conversation, in rule order. */
+function eventRuns(conversationId: string, eventKey: string) {
+  return db
+    .select({ run: automationRuleRun, ruleName: automationRule.name })
+    .from(automationRuleRun)
+    .innerJoin(automationRule, eq(automationRule.id, automationRuleRun.ruleId))
+    .where(and(eq(automationRuleRun.conversationId, conversationId), eq(automationRuleRun.eventKey, eventKey)))
+    .orderBy(asc(automationRule.sortOrder), asc(automationRule.createdAt), asc(automationRule.id))
+}
+
+type StoredRun = Awaited<ReturnType<typeof eventRuns>>[number]['run']
+
+/**
+ * Store the plan of one event: a `running` run for every rule that matches the conversation now, all in one
+ * statement. A later attempt goes by the plan, never by the conditions again: the actions already done may have
+ * changed what they read.
+ */
+async function planEvent(
+  state: ConversationAutomationState,
+  input: AutomationRunInput & { eventKey: string },
+  depth: number,
+  maxDepth: number
+): Promise<void> {
+  const context = buildConditionContext(state)
+  const matching = (await rulesFor(state, input.trigger)).filter((rule) =>
+    evaluateAutomationConditions(rule.conditions, context)
+  )
+  if (matching.length === 0) return
+  const truncated = depth >= maxDepth
   await db
     .insert(automationRuleRun)
-    .values({
-      id: randomUUID(),
-      ruleId: input.ruleId,
-      conversationId: input.conversationId,
-      status: input.status,
-      matchedConditions: input.matchedConditions,
-      appliedActions: input.appliedActions,
-      error: input.error ?? null,
-      eventKey: input.eventKey ?? null,
-      createdAt: new Date(),
-    })
+    .values(
+      matching.map((rule) => ({
+        id: randomUUID(),
+        ruleId: rule.id,
+        conversationId: state.id,
+        status: truncated ? 'skipped' : 'running',
+        matchedConditions: rule.conditions,
+        appliedActions: truncated ? [{ type: 'cascade_truncated', depth, maxDepth }] : [],
+        error: truncated ? cascadeLimitError(maxDepth) : null,
+        eventKey: input.eventKey,
+        progress: truncated ? null : { actions: rule.actions, results: rule.actions.map(() => null) },
+        createdAt: new Date(),
+      }))
+    )
     .onConflictDoNothing()
+}
+
+/** Store one action's result on its run, unless it has one already; true when it was stored. */
+async function storeActionResult(
+  tx: Tx,
+  runId: string,
+  index: number,
+  result: NonNullable<AutomationRunProgress['results'][number]>
+): Promise<boolean> {
+  const [run] = await tx
+    .select({ status: automationRuleRun.status, progress: automationRuleRun.progress })
+    .from(automationRuleRun)
+    .where(eq(automationRuleRun.id, runId))
+    .for('update')
+  if (!run?.progress || run.status !== 'running' || run.progress.results[index]) return false
+  const results = [...run.progress.results]
+  results[index] = result
+  await tx
+    .update(automationRuleRun)
+    .set({ progress: { ...run.progress, results } })
+    .where(eq(automationRuleRun.id, runId))
+  return true
+}
+
+/**
+ * Run the actions of a planned run that have no result yet, then close it. An action that writes to the database
+ * stores its result in the same transaction, so it happens once whatever crashes. A webhook can only be stored after
+ * it was sent: cut short in between it goes out again, with the same `Idempotency-Key`.
+ */
+async function runPlannedActions(state: ConversationAutomationState, run: StoredRun, input: AutomationRunInput) {
+  const progress = run.progress!
+  // Moved to Spam or Trash, or turned into plain mail, since it was planned: the rest is not run.
+  const applies = helpdeskAppliesTo(state)
+  for (const [index, action] of progress.actions.entries()) {
+    if (progress.results[index]) continue
+    const store = (result: NonNullable<AutomationRunProgress['results'][number]>) =>
+      db.transaction((tx) => storeActionResult(tx, run.id, index, result))
+    if (!applies) {
+      await store({ status: 'failed', error: 'The conversation is no longer a support case' })
+      continue
+    }
+    const writeOnce: ActionWriter = async (write) => {
+      await db.transaction(async (tx) => {
+        // The conversation before its run, the order deleting the conversation locks them in.
+        if (!(await lockConversationInOrder(tx, state))) throw new Error('The conversation moved or is gone')
+        if (await storeActionResult(tx, run.id, index, { status: 'applied' })) await write(tx)
+      })
+    }
+    const registry = buildActionRegistry(state, input.actorUserId ?? null, writeOnce, `${run.id}:${index}`)
+    const [execution] = await executeAutomationActions(
+      [action],
+      {
+        conversationId: state.id,
+        projectId: state.projectId,
+        inboxId: state.inboxId,
+        actorUserId: input.actorUserId ?? undefined,
+        cascadeDepth: input.depth ?? 0,
+      },
+      registry
+    )
+    if (execution?.status === 'applied') {
+      await store({ status: 'applied' })
+    } else {
+      // An action that threw (a database error) may work later; one that answered with a failure is final.
+      if (execution?.thrown && !input.finalAttempt) throw new Error(execution.error)
+      await store({ status: 'failed', error: execution?.error || 'Automation action failed' })
+    }
+  }
+
+  await db.transaction(async (tx) => {
+    // The rule before its run, the order deleting the rule locks them in.
+    await tx
+      .select({ id: automationRule.id })
+      .from(automationRule)
+      .where(eq(automationRule.id, run.ruleId))
+      .for('no key update')
+    const [locked] = await tx.select().from(automationRuleRun).where(eq(automationRuleRun.id, run.id)).for('update')
+    if (!locked?.progress || locked.status !== 'running') return
+    const { actions, results } = locked.progress
+    const errors = results.flatMap((result) => (result?.status === 'failed' ? [result.error] : []))
+    await tx
+      .update(automationRuleRun)
+      .set({
+        status: errors.length > 0 ? 'failed' : 'applied',
+        appliedActions: actions.filter((_, index) => results[index]?.status === 'applied'),
+        error: errors.length > 0 ? errors.join('; ') : null,
+      })
+      .where(eq(automationRuleRun.id, run.id))
+    await tx
+      .update(automationRule)
+      .set({ runCount: sql`${automationRule.runCount} + 1`, lastRunAt: new Date(), updatedAt: new Date() })
+      .where(eq(automationRule.id, run.ruleId))
+  })
+}
+
+/**
+ * The rules of an event that must run once (`eventKey`), from its stored plan, then the `conversation_updated` rules
+ * its changes set off, as an event of its own with a key derived from this one. Safe to call again at any point: what
+ * has a stored result is not done again, and what has none is (#242).
+ */
+async function runEventOnce(
+  state: ConversationAutomationState,
+  input: AutomationRunInput & { eventKey: string },
+  result: AutomationRunResult
+): Promise<AutomationRunResult> {
+  const depth = input.depth ?? 0
+  const maxDepth = input.maxDepth ?? DEFAULT_AUTOMATION_CASCADE_DEPTH
+  let runs = await eventRuns(state.id, input.eventKey)
+  // Runs without progress are finished ones from before it was stored; the event's other rules may still be missing.
+  if (!runs.some(({ run }) => run.progress) && helpdeskAppliesTo(state)) {
+    await planEvent(state, input, depth, maxDepth)
+    runs = await eventRuns(state.id, input.eventKey)
+  }
+  for (const { run } of runs) {
+    if (run.status === 'running') await runPlannedActions(state, run, input)
+  }
+
+  const finished = await eventRuns(state.id, input.eventKey)
+  for (const { run, ruleName } of finished) {
+    const cascadeTruncated = run.appliedActions.some((action) => action.type === 'cascade_truncated')
+    result.evaluations.push({
+      ruleId: run.ruleId,
+      ruleName,
+      status: run.status as AutomationRuleEvaluation['status'],
+      matched: true,
+      actions: run.appliedActions,
+      errors: run.error ? [run.error] : [],
+      cascadeTruncated,
+    })
+  }
+  if (finished.some(({ run }) => run.appliedActions.some(changesState))) {
+    const nested = await runAutomationRules({
+      conversationId: input.conversationId,
+      trigger: 'conversation_updated',
+      depth: depth + 1,
+      maxDepth,
+      actorUserId: input.actorUserId,
+      eventKey: `${input.eventKey}:cascade`,
+      finalAttempt: input.finalAttempt,
+    })
+    result.evaluations.push(...nested.evaluations)
+  }
+  return result
 }
 
 /**
@@ -312,24 +570,13 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
     dryRun,
     evaluations: [],
   }
+  if (state && input.eventKey && !dryRun) return runEventOnce(state, { ...input, eventKey: input.eventKey }, result)
   // Automation rules are helpdesk machinery: conversations started on a mail
   // address, and conversations in Spam or Trash, are never touched (dry runs
   // report the same empty plan).
   if (!state || !helpdeskAppliesTo(state)) return result
 
-  const rules = await db
-    .select()
-    .from(automationRule)
-    .where(
-      and(
-        eq(automationRule.projectId, state.projectId),
-        eq(automationRule.trigger, input.trigger),
-        eq(automationRule.isEnabled, true),
-        or(isNull(automationRule.inboxId), eq(automationRule.inboxId, state.inboxId))
-      )
-    )
-    .orderBy(asc(automationRule.sortOrder), asc(automationRule.createdAt), asc(automationRule.id))
-
+  const rules = await rulesFor(state, input.trigger)
   const conditionContext = buildConditionContext(state)
   let followUpRequired = false
 
@@ -350,7 +597,7 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
 
     if (depth >= maxDepth) {
       const truncation: AutomationRuleAction = { type: 'cascade_truncated', depth, maxDepth }
-      const error = `Automation cascade depth limit (${maxDepth}) reached`
+      const error = cascadeLimitError(maxDepth)
       if (!dryRun) {
         await recordRuleRun({
           ruleId: rule.id,
@@ -384,27 +631,6 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
         cascadeTruncated: false,
       })
       continue
-    }
-
-    if (input.eventKey) {
-      // Once per event: a retried follow-up skips the rules that already ran for it.
-      const [alreadyRan] = await db
-        .select({ id: automationRuleRun.id })
-        .from(automationRuleRun)
-        .where(and(eq(automationRuleRun.ruleId, rule.id), eq(automationRuleRun.eventKey, input.eventKey)))
-        .limit(1)
-      if (alreadyRan) {
-        result.evaluations.push({
-          ruleId: rule.id,
-          ruleName: rule.name,
-          status: 'skipped',
-          matched: true,
-          actions: [],
-          errors: [],
-          cascadeTruncated: false,
-        })
-        continue
-      }
     }
 
     if (input.trigger === 'time_based') {
@@ -453,12 +679,7 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
     const errors = executions
       .filter((execution) => execution.status === 'failed')
       .map((execution) => execution.error || 'Automation action failed')
-    const stateChangingAction = rule.actions.some((action) =>
-      ['set_status', 'set_priority', 'assign_to_agent', 'assign_round_robin', 'add_tag', 'remove_tag'].includes(
-        action.type
-      )
-    )
-    followUpRequired ||= stateChangingAction && appliedActions.length > 0
+    followUpRequired ||= rule.actions.some(changesState) && appliedActions.length > 0
     const status = errors.length > 0 ? 'failed' : 'applied'
     await recordRuleRun({
       ruleId: rule.id,
@@ -467,7 +688,6 @@ export async function runAutomationRules(input: AutomationRunInput): Promise<Aut
       matchedConditions: rule.conditions,
       appliedActions,
       error: errors.length > 0 ? errors.join('; ') : undefined,
-      eventKey: input.eventKey,
     })
     await db
       .update(automationRule)

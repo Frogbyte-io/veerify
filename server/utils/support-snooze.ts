@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, lte } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { conversation } from '~/server/database/schema/support'
-import { applyConversationStatusTransition } from '~/server/utils/conversation-activity'
+import { applyConversationStatusTransition, lockConversationInOrder } from '~/server/utils/conversation-activity'
 import { createLogger } from '~/server/utils/logger'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
 
@@ -18,12 +18,13 @@ export interface SnoozeWakeResult {
 /**
  * Reopens snoozed conversations whose time has come (#39): status back to `open`, the wake time cleared, the same
  * activity message and status event a person's change writes (by nobody), then the realtime event so open inboxes
- * move it back. Each row is locked and checked again, so one snoozed again or reopened meanwhile is left alone.
+ * move it back. Each row is locked (project and inbox first, so a deletion cannot deadlock with it, #241) and checked
+ * again, so one snoozed again or reopened meanwhile is left alone.
  */
 export async function runSnoozeWake(input: { now?: Date; maxBatch?: number } = {}): Promise<SnoozeWakeResult> {
   const now = input.now ?? new Date()
   const due = await db
-    .select({ id: conversation.id })
+    .select({ id: conversation.id, projectId: conversation.projectId, inboxId: conversation.inboxId })
     .from(conversation)
     .where(
       and(eq(conversation.status, 'snoozed'), isNotNull(conversation.snoozedUntil), lte(conversation.snoozedUntil, now))
@@ -32,19 +33,9 @@ export async function runSnoozeWake(input: { now?: Date; maxBatch?: number } = {
     .limit(Math.max(1, Math.min(input.maxBatch ?? SNOOZE_WAKE_BATCH, 1000)))
 
   let woken = 0
-  for (const { id } of due) {
+  for (const ref of due) {
     const reopened = await db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({
-          id: conversation.id,
-          projectId: conversation.projectId,
-          inboxId: conversation.inboxId,
-          status: conversation.status,
-          snoozedUntil: conversation.snoozedUntil,
-        })
-        .from(conversation)
-        .where(eq(conversation.id, id))
-        .for('update')
+      const row = await lockConversationInOrder(tx, ref)
       if (!row || row.status !== 'snoozed' || !row.snoozedUntil || row.snoozedUntil > now) return null
       await applyConversationStatusTransition(tx, {
         conversationId: row.id,

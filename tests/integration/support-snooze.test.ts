@@ -10,6 +10,8 @@ import {
   conversation,
   conversationMessage,
   conversationStatusEvent,
+  slaPolicy,
+  slaTarget,
   supportInbox,
 } from '../../server/database/schema/support'
 import { updateConversation } from '../../server/utils/conversation-update'
@@ -146,5 +148,65 @@ describe('inbox snooze (real Postgres)', () => {
     // Even once the old wake time has passed, the wake leaves it alone.
     await runSnoozeWake({ now: new Date(until.getTime() + 1000) })
     expect((await rowOf(id)).status).toBe('pending')
+  })
+
+  it('the wake waits for a deletion holding the project, and neither deadlocks (#241)', async () => {
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() - 1000) })
+    let wake: ReturnType<typeof runSnoozeWake> | undefined
+    // Deleting a project locks it, then its conversations.
+    await db.transaction(async (tx) => {
+      await tx.select({ id: project.id }).from(project).where(eq(project.id, ids.project)).for('update')
+      wake = runSnoozeWake({ now: new Date() })
+      wake.catch(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await tx.update(conversation).set({ subject: 'Locked last' }).where(eq(conversation.id, id))
+    })
+    await wake
+    expect(await rowOf(id)).toMatchObject({ status: 'open', subject: 'Locked last' })
+  })
+
+  it('the wake time it already had, chosen again after a reply reopened it, is refused too (#241)', async () => {
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: null })
+    const stale = await rowOf(id)
+    await db.update(conversation).set({ status: 'open' }).where(eq(conversation.id, id))
+    await expect(
+      updateConversation({ existing: stale, patch: { snoozedUntil: null }, actor: { id: ids.user } })
+    ).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('returns the status and wake time it replaced, not the ones the caller read (#241)', async () => {
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() + 60_000) })
+    const stale = await rowOf(id)
+    const moved = new Date(Date.now() + 3_600_000)
+    await db.update(conversation).set({ snoozedUntil: moved }).where(eq(conversation.id, id))
+    const result = await updateConversation({ existing: stale, patch: { status: 'resolved' }, actor: { id: ids.user } })
+    expect(result.previous).toEqual({ status: 'snoozed', snoozedUntil: moved })
+  })
+
+  it('a priority set back over a change made meanwhile gets its own deadlines (#241)', async () => {
+    const policyId = `snooze_sla_${run}`
+    await db
+      .insert(slaPolicy)
+      .values({ id: policyId, projectId: ids.project, name: 'By priority', conditions: {}, escalation: {} })
+    await db.insert(slaTarget).values([
+      { id: `${policyId}_n`, slaPolicyId: policyId, priority: 'normal', metric: 'resolution', targetMinutes: 600 },
+      { id: `${policyId}_h`, slaPolicyId: policyId, priority: 'high', metric: 'resolution', targetMinutes: 60 },
+    ])
+    try {
+      const id = await makeConversation({ status: 'pending', priority: 'normal', behaviour: 'helpdesk' })
+      const stale = await rowOf(id)
+      await updateConversation({ existing: stale, patch: { priority: 'high' }, actor: { id: ids.user } })
+      const high = (await rowOf(id)).resolutionDueAt!
+      await updateConversation({
+        existing: stale,
+        patch: { status: 'open', priority: 'normal' },
+        actor: { id: ids.user },
+      })
+      const row = await rowOf(id)
+      expect(row).toMatchObject({ status: 'open', priority: 'normal' })
+      expect(row.resolutionDueAt!.getTime() - high.getTime()).toBeGreaterThan(500 * 60_000)
+    } finally {
+      await db.delete(slaPolicy).where(eq(slaPolicy.id, policyId))
+    }
   })
 })

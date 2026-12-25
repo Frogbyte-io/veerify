@@ -2,8 +2,14 @@ import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
-import { conversation, conversationMessage, conversationStatusEvent } from '~/server/database/schema/support'
+import {
+  conversation,
+  conversationMessage,
+  conversationStatusEvent,
+  supportInbox,
+} from '~/server/database/schema/support'
 import { user } from '~/server/database/schema/auth'
+import { project } from '~/server/database/schema/feedback'
 
 /**
  * Activity messages for the Chatwoot-style inline event feed (`design.md` →
@@ -65,6 +71,22 @@ export interface ConversationStatusEventInput {
   toStatus: string
   actorUserId: string | null
   occurredAt: Date
+}
+
+/**
+ * Lock a conversation for a change that also writes its status event, in the order deleting a project or inbox takes
+ * its locks: project, inbox, conversation (#241). The event's foreign keys lock the project and inbox, so locking only
+ * the conversation first can deadlock with a deletion. Null when the conversation is gone or moved to another inbox
+ * since `ref` was read.
+ */
+export async function lockConversationInOrder(
+  tx: Tx,
+  ref: { id: string; projectId: string; inboxId: string }
+): Promise<typeof conversation.$inferSelect | null> {
+  await tx.select({ id: project.id }).from(project).where(eq(project.id, ref.projectId)).for('key share')
+  await tx.select({ id: supportInbox.id }).from(supportInbox).where(eq(supportInbox.id, ref.inboxId)).for('key share')
+  const [row] = await tx.select().from(conversation).where(eq(conversation.id, ref.id)).for('update')
+  return row && row.projectId === ref.projectId && row.inboxId === ref.inboxId ? row : null
 }
 
 /** Append one immutable status transition in the caller's transaction. */

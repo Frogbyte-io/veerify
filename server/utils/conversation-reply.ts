@@ -23,6 +23,7 @@ import {
   planBehaviourSwitch,
   updateConversation,
   type BehaviourSwitchPlan,
+  type PreviousConversationStatus,
 } from '~/server/utils/conversation-update'
 import {
   contact,
@@ -394,6 +395,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // reply is already sent, so a failure here is logged rather than turned into
   // an error a client would answer by sending the reply again.
   let resolved = false
+  let previous: PreviousConversationStatus | null = null
   if (isOutgoing && body.resolve && !held) {
     try {
       const [fresh] = await db.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1)
@@ -404,6 +406,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
           actor: session.user,
         })
         resolved = result.changed
+        previous = result.previous
       }
     } catch (error) {
       logger.error('Resolving the conversation after a reply failed', {
@@ -437,6 +440,8 @@ export async function createConversationReply(params: CreateConversationReplyPar
   return {
     message: created,
     resolved,
+    // What the resolve replaced, for its Undo.
+    ...(resolved && previous ? { previous } : {}),
     ...(undo ? { undoUntil: undo.undoUntil.toISOString(), undoMs: undo.undoMs } : {}),
   }
 }

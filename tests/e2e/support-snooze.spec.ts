@@ -119,6 +119,28 @@ async function snoozeFlow(page: Page, request: APIRequestContext) {
     await expect.poll(async () => (await stored())?.status).toBe('snoozed')
     expect((await stored())?.snoozedUntil?.getTime()).toBe(wakeTime)
 
+    // Someone moved the wake time while this page showed the old one: Undo brings back theirs (#241).
+    const moved = new Date(wakeTime + 3_600_000)
+    await page.goto(`/inbox?inboxId=${inboxId}&view=snoozed&conversationId=${conversationId}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    const reopened = await openThreadDetails(page)
+    await expect(reopened.getByTestId('support-thread-status')).toHaveValue('snoozed', { timeout: 30_000 })
+    await db.update(conversation).set({ snoozedUntil: moved }).where(eq(conversation.id, conversationId))
+    await reopened.getByTestId('support-thread-status').selectOption('resolved')
+    await expect.poll(async () => (await stored())?.status).toBe('resolved')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(async () => (await stored())?.status).toBe('snoozed')
+    expect((await stored())?.snoozedUntil?.getTime()).toBe(moved.getTime())
+
+    // A wake time that has passed is refused, unless the server is asked to open the conversation then (Undo).
+    const past = { status: 'snoozed', snoozedUntil: new Date(Date.now() - 1000).toISOString() }
+    const url = `/api/support/conversations/${conversationId}`
+    expect((await page.request.patch(url, { data: past })).status()).toBe(400)
+    expect((await page.request.patch(url, { data: { ...past, openIfPast: true } })).ok()).toBeTruthy()
+    expect(await stored()).toMatchObject({ status: 'open', snoozedUntil: null })
+    await db.update(conversation).set({ status: 'snoozed' }).where(eq(conversation.id, conversationId))
+
     // A reply reopened it while the page still shows it snoozed: Change says so and shows it open.
     await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
       waitUntil: 'domcontentloaded',

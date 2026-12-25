@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
@@ -25,10 +25,40 @@ import { updateConversation } from '../../server/utils/conversation-update'
 import { fileInboundMessage } from '../../server/utils/inbound-intake'
 import { notHeldForUndo, visibleWhileHeld } from '../../server/utils/support-held-replies'
 import { commitMessageWithAttachments } from '../../server/utils/support-attachment-finalization'
-import { holdFollowUpLease, releaseHeldReply, runHeldReplyFollowUps } from '../../server/utils/support-reply-hold'
+import {
+  HOLD_FOLLOW_UP_MAX_ATTEMPTS,
+  holdFollowUpLease,
+  releaseHeldReply,
+  runHeldReplyFollowUps,
+} from '../../server/utils/support-reply-hold'
 import { runCsatDispatchSweep } from '../../server/utils/csat'
 import { runSnoozeWake } from '../../server/utils/support-snooze'
 import { undoConversationReply } from '../../server/utils/support-undo-send'
+
+/** Rule actions that can be made to fail, and the webhooks sent. */
+const faults = vi.hoisted(() => ({ statusErrors: 0, webhookKeys: [] as (string | undefined)[] }))
+vi.mock('../../server/utils/conversation-activity', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../server/utils/conversation-activity')>()
+  return {
+    ...original,
+    applyConversationStatusTransition: async (
+      ...args: Parameters<typeof original.applyConversationStatusTransition>
+    ) => {
+      if (faults.statusErrors > 0) {
+        faults.statusErrors--
+        throw new Error('Connection terminated')
+      }
+      return original.applyConversationStatusTransition(...args)
+    },
+  }
+})
+vi.mock('../../server/utils/webhook-url', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../server/utils/webhook-url')>()),
+  postWebhookJson: async (_url: string, _body: unknown, _timeoutMs?: number, idempotencyKey?: string) => {
+    faults.webhookKeys.push(idempotencyKey)
+    return 200
+  },
+}))
 
 /**
  * Undo send (#38): a held reply changes nothing else until its hold is released; its author can take it back before
@@ -596,6 +626,136 @@ describe('undo send (real Postgres)', () => {
     } finally {
       await db.delete(automationRule).where(eq(automationRule.id, ruleId))
     }
+  })
+
+  describe('rules cut short go on where they stopped (#242)', () => {
+    const NOTE = 'Automation note'
+    /** A released reply with a rule on it (note, webhook, status) and a rule on the change that one makes. */
+    async function withRules(body: (context: Awaited<ReturnType<typeof setUp>>) => Promise<void>) {
+      const context = await setUp()
+      try {
+        await body(context)
+      } finally {
+        faults.statusErrors = 0
+        await db.delete(automationRule).where(eq(automationRule.id, context.ruleId))
+        await db.delete(automationRule).where(eq(automationRule.id, context.cascadeId))
+      }
+    }
+    async function setUp() {
+      const [ruleId, cascadeId] = [`undo_rule_${randomUUID()}`, `undo_rule_${randomUUID()}`]
+      faults.webhookKeys.length = 0
+      const base = { projectId: ids.project, inboxId: ids.inbox }
+      await db.insert(automationRule).values([
+        {
+          ...base,
+          id: ruleId,
+          name: 'On reply',
+          trigger: 'message_created',
+          // Its own second action makes this untrue: a later attempt must not ask again.
+          conditions: { all: [{ field: 'status', value: 'open' }] },
+          actions: [
+            { type: 'add_private_note', body: NOTE },
+            { type: 'set_status', status: 'pending' },
+            { type: 'call_webhook', url: 'https://hooks.example.com/reply' },
+          ],
+        },
+        {
+          ...base,
+          id: cascadeId,
+          name: 'On change',
+          trigger: 'conversation_updated',
+          conditions: { all: [{ field: 'status', value: 'pending' }] },
+          actions: [{ type: 'add_tag', tagId: ids.tag }],
+        },
+      ])
+      const conversationId = await newConversation()
+      const { messageId, delivery } = await heldReply(conversationId, {})
+      expect(await release(delivery.id)).toBe(true)
+      const runOf = async (id: string) =>
+        (await db.select().from(automationRuleRun).where(eq(automationRuleRun.ruleId, id)))[0]
+      const notes = async () =>
+        (
+          await db
+            .select({ body: conversationMessage.body })
+            .from(conversationMessage)
+            .where(and(eq(conversationMessage.conversationId, conversationId), eq(conversationMessage.body, NOTE)))
+        ).length
+      const deliveryRow = async () =>
+        (await db.select().from(supportOutboundDelivery).where(eq(supportOutboundDelivery.id, delivery.id)))[0]!
+      return { ruleId, cascadeId, conversationId, messageId, delivery, runOf, notes, deliveryRow }
+    }
+
+    it('an unexpected error keeps the rest for the next attempt, and nothing happens twice', async () => {
+      await withRules(async ({ ruleId, cascadeId, conversationId, delivery, runOf, notes, deliveryRow }) => {
+        faults.statusErrors = 1
+        await followUps(delivery.id)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'running' })
+        expect(await notes()).toBe(1)
+        expect(faults.webhookKeys).toHaveLength(0)
+        expect((await rowOf(conversationId)).status).toBe('open')
+        const waiting = await deliveryRow()
+        expect(waiting.followUpDueAt).not.toBeNull()
+        expect(waiting.hold?.followUpAttempts).toBe(1)
+
+        await followUps(delivery.id)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'applied', error: null })
+        expect((await runOf(ruleId))!.appliedActions).toHaveLength(3)
+        expect(await notes()).toBe(1)
+        expect(faults.webhookKeys).toHaveLength(1)
+        expect((await rowOf(conversationId)).status).toBe('pending')
+        expect(await runOf(cascadeId)).toMatchObject({ status: 'applied' })
+        expect((await deliveryRow()).followUpDueAt).toBeNull()
+        const [rule] = await db.select().from(automationRule).where(eq(automationRule.id, ruleId))
+        expect(rule!.runCount).toBe(1)
+      })
+    })
+
+    it('a crash right after a webhook sends it again with the same Idempotency-Key', async () => {
+      await withRules(async ({ ruleId, delivery, runOf, notes }) => {
+        await followUps(delivery.id)
+        const run = (await runOf(ruleId))!
+        // As a crash between sending and storing leaves it.
+        const results = [...run.progress!.results]
+        results[2] = null
+        await db
+          .update(automationRuleRun)
+          .set({ status: 'running', progress: { ...run.progress!, results } })
+          .where(eq(automationRuleRun.id, run.id))
+        await followUps(delivery.id)
+        expect(faults.webhookKeys).toEqual([`${run.id}:2`, `${run.id}:2`])
+        expect(await notes()).toBe(1)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'applied' })
+      })
+    })
+
+    it('a crash before the rules its changes set off still runs those', async () => {
+      await withRules(async ({ ruleId, cascadeId, conversationId, delivery, runOf, notes }) => {
+        await followUps(delivery.id)
+        // As a crash after the reply's rule, before the rules on its change, leaves it.
+        await db.delete(automationRuleRun).where(eq(automationRuleRun.ruleId, cascadeId))
+        await db.delete(conversationTag).where(eq(conversationTag.conversationId, conversationId))
+        await followUps(delivery.id)
+        expect(await runOf(cascadeId)).toMatchObject({ status: 'applied' })
+        expect(
+          await db.select().from(conversationTag).where(eq(conversationTag.conversationId, conversationId))
+        ).toHaveLength(1)
+        expect(await notes()).toBe(1)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'applied' })
+      })
+    })
+
+    it('an error that never goes away is recorded on the last attempt, and the rest still runs', async () => {
+      await withRules(async ({ ruleId, delivery, runOf, notes, deliveryRow }) => {
+        faults.statusErrors = 100
+        for (let attempt = 1; attempt < HOLD_FOLLOW_UP_MAX_ATTEMPTS; attempt++) await followUps(delivery.id)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'running' })
+        await followUps(delivery.id)
+        expect(await runOf(ruleId)).toMatchObject({ status: 'failed', error: 'Connection terminated' })
+        expect(faults.webhookKeys).toHaveLength(1)
+        expect(await notes()).toBe(1)
+        expect((await deliveryRow()).followUpDueAt).toBeNull()
+      })
+    })
   })
 
   describe('send and resolve is skipped when its intent went stale', () => {

@@ -166,6 +166,39 @@ export async function announceConversationUpdated(existing: ConversationRow, act
 }
 
 /**
+ * The SLA columns an update changes, from the locked row and the change worked out from it, never from an earlier read:
+ * a priority someone else set meanwhile must not get the old one's deadlines or the other way round (#241).
+ */
+async function slaColumnsForUpdate(
+  tx: Reader,
+  locked: ConversationRow,
+  updates: Record<string, unknown>,
+  folderChanges: { to: unknown }[],
+  now: Date
+): Promise<Record<string, unknown>> {
+  // Behaviour and folders after this patch, which decide whether an SLA applies.
+  const next = {
+    behaviour: (updates.behaviour as string | undefined) ?? locked.behaviour,
+    spamAt: 'spamAt' in updates ? (updates.spamAt as Date | null) : locked.spamAt,
+    deletedAt: 'deletedAt' in updates ? (updates.deletedAt as Date | null) : locked.deletedAt,
+    priority: (updates.priority !== undefined ? updates.priority : locked.priority) as string | null,
+  }
+  if (updates.behaviour !== undefined) {
+    const status = (updates.status as string | undefined) ?? locked.status
+    return behaviourSwitchColumns(locked, next.behaviour as ConversationBehaviour, { ...next, status }, now, tx)
+  }
+  // Provider spam is created without an SLA. Taking a conversation out of Spam
+  // (or Trash) without one assigns it now.
+  const assignSlaOnRestore =
+    folderChanges.some((change) => !change.to) && !locked.slaPolicyId && helpdeskAppliesTo(next)
+  if (updates.priority === undefined && !assignSlaOnRestore) return {}
+  return resolveSlaColumns(locked, next, now, assignSlaOnRestore ? Boolean(locked.firstResponseAt) : undefined, tx)
+}
+
+/** The status a change replaced, read under its lock: what Undo puts back (#241). */
+export type PreviousConversationStatus = Pick<ConversationRow, 'status' | 'snoozedUntil'>
+
+/**
  * Apply a status/priority/assignee/subject/folder/type patch to a conversation:
  * the update, its activity messages and status event in one transaction, then
  * the realtime event, automation trigger and assignee notification. The caller
@@ -180,59 +213,16 @@ export async function updateConversation(input: {
    * whose intent went stale, e.g. a held reply's "send and resolve", #38).
    */
   guard?: (locked: ConversationRow, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<boolean>
-}): Promise<{ conversation: ConversationRow; changed: boolean }> {
+}): Promise<{ conversation: ConversationRow; changed: boolean; previous: PreviousConversationStatus }> {
   const { existing, patch, actor } = input
   const conversationId = existing.id
 
   const now = new Date()
-  const { changes: plannedChanges, updates: fieldUpdates } = diffConversationPatch(existing, patch, now)
-  const { changes: folderChanges, updates: folderUpdates } = diffFolderPatch(existing, patch, now)
-  const updates = { ...fieldUpdates, ...folderUpdates }
-
-  if (Object.keys(updates).length === 0) {
-    return { conversation: existing, changed: false }
-  }
-
-  // Behaviour and folders after this patch, which decide whether an SLA applies.
-  const behaviourChange = plannedChanges.find((change) => change.field === 'behaviour')
-  const nextState = {
-    behaviour: (updates.behaviour as string | undefined) ?? existing.behaviour,
-    spamAt: 'spamAt' in updates ? (updates.spamAt as Date | null) : existing.spamAt,
-    deletedAt: 'deletedAt' in updates ? (updates.deletedAt as Date | null) : existing.deletedAt,
-  }
-  const nextPriority = (updates.priority !== undefined ? updates.priority : existing.priority) as string | null
-  // Provider spam is created without an SLA. Taking a conversation out of Spam
-  // (or Trash) without one assigns it now.
-  const assignSlaOnRestore =
-    folderChanges.some((change) => !change.to) && !existing.slaPolicyId && helpdeskAppliesTo(nextState)
-  const recomputeSla = updates.priority !== undefined || assignSlaOnRestore
-
-  let slaColumns: Record<string, unknown> = {}
-  if (behaviourChange) {
-    slaColumns = await behaviourSwitchColumns(
-      existing,
-      behaviourChange.to as ConversationBehaviour,
-      {
-        priority: nextPriority,
-        status: (updates.status as string | undefined) ?? existing.status,
-        spamAt: nextState.spamAt,
-        deletedAt: nextState.deletedAt,
-      },
-      now
-    )
-  } else if (recomputeSla) {
-    slaColumns = await resolveSlaColumns(
-      existing,
-      { priority: nextPriority, ...nextState },
-      now,
-      assignSlaOnRestore ? Boolean(existing.firstResponseAt) : undefined
-    )
-  }
-
   const result = await db.transaction(async (tx) => {
     // `existing` was read before this transaction. A customer reply or the snooze wake may have changed the status
-    // since (#39), so the row is locked and the change worked out again from it: a reopen that already happened is
-    // not recorded twice, and a new wake time never lands on a conversation that is no longer snoozed.
+    // since (#39), so the row is locked and everything is worked out from it, "nothing to change" included (#241): a
+    // reopen that already happened is not recorded twice, and a new wake time never lands on a conversation that is
+    // no longer snoozed.
     const [locked] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).for('update')
     if (!locked) {
       throw createError({
@@ -241,14 +231,19 @@ export async function updateConversation(input: {
         data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
       })
     }
-    if (input.guard && !(await input.guard(locked, tx))) return { row: locked, changes: [], changed: false }
+    if (input.guard && !(await input.guard(locked, tx)))
+      return { row: locked, previous: locked, changes: [], changed: false }
     if ('snoozedUntil' in patch && !('status' in patch) && locked.status !== 'snoozed') {
       throw snoozeEndedError()
     }
     const fresh = diffConversationPatch(locked, patch, now)
     const freshFolders = diffFolderPatch(locked, patch, now)
     const rowUpdates = { ...fresh.updates, ...freshFolders.updates }
-    if (Object.keys(rowUpdates).length === 0) return { row: locked, changes: [], changed: false }
+    if (Object.keys(rowUpdates).length === 0) {
+      return { row: locked, previous: locked, changes: [], changed: false }
+    }
+
+    const slaColumns = await slaColumnsForUpdate(tx, locked, rowUpdates, freshFolders.changes, now)
 
     const slaPause = rowUpdates.status === 'pending' && locked.status !== 'pending' ? { slaPausedAt: now } : {}
     const [row] = await tx
@@ -281,9 +276,10 @@ export async function updateConversation(input: {
       })
     }
 
-    return { row, changes: fresh.changes, changed: true }
+    return { row, previous: locked, changes: fresh.changes, changed: true }
   })
-  if (!result.changed) return { conversation: result.row, changed: false }
+  const previous = { status: result.previous.status, snoozedUntil: result.previous.snoozedUntil }
+  if (!result.changed) return { conversation: result.row, changed: false, previous }
   const updated = result.row
   const changes = result.changes
 
@@ -307,5 +303,5 @@ export async function updateConversation(input: {
     })
   }
 
-  return { conversation: updated, changed: true }
+  return { conversation: updated, changed: true, previous }
 }
