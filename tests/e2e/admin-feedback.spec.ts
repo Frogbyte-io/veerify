@@ -255,6 +255,59 @@ test.describe('Admin feedback workflow', () => {
     await deleteTestProject(request, sessionCookie, project)
   })
 
+  test('UI: list filters by category and keeps its filters in the address (#11)', async ({ request, page }) => {
+    test.setTimeout(UI_WORKFLOW_TIMEOUT)
+    const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await page
+      .context()
+      .addCookies((await request.storageState()).cookies.filter((cookie) => isBetterAuthCookie(cookie.name)))
+    const project = await createTestProject(request, sessionCookie, `e2e-fb-filters-${Date.now()}`)
+    await activateProject(page, project)
+
+    const category = await page.request.post(`/api/projects/${project.slug}/categories`, {
+      data: { name: 'Billing' },
+    })
+    expect(category.ok()).toBe(true)
+    const categoryId = (await category.json()).data.id
+    for (const body of [{ title: 'Invoice wrong', categoryId }, { title: 'Dark mode' }]) {
+      const created = await page.request.post('/api/feedback', {
+        data: { projectId: project.id, body: 'Body', feedbackType: 'other', ...body },
+      })
+      expect(created.status()).toBe(201)
+    }
+
+    await gotoWithRetry(page, '/feedback')
+    await page.locator(selectors.feedbackViewTable).click()
+    const items = page.locator('[data-testid="feedback-table"] tbody tr')
+    // Newest first by default
+    await expect(page.locator(selectors.feedbackSortFilter)).toHaveValue('createdAt')
+    await expect(items.first()).toContainText('Dark mode')
+
+    await page.locator(selectors.feedbackCategoryFilter).selectOption(categoryId)
+    await expect(items).toHaveCount(1)
+    await expect(items.first()).toContainText('Invoice wrong')
+    await page.locator(selectors.feedbackSortFilter).selectOption('voteCount')
+    await expect(page).toHaveURL(new RegExp(`category=${categoryId}&sort=votes$`))
+
+    // The address alone brings the same list back, also with Back from a post
+    await page.reload()
+    await expect(items).toHaveCount(1)
+    await expect(page.locator(selectors.feedbackSortFilter)).toHaveValue('voteCount')
+    await items.first().getByText('Invoice wrong').click()
+    await expect(page).toHaveURL(/\/feedback\/[^?]+$/)
+    await page.goBack()
+    await expect(page.locator(selectors.feedbackCategoryFilter)).toHaveValue(categoryId)
+    await expect(items).toHaveCount(1)
+
+    await page.locator(selectors.feedbackStatusFilter).selectOption('closed')
+    await expect(page.locator('[data-testid="feedback-no-matches"]')).toBeVisible()
+    await page.locator('[data-testid="feedback-clear-filters"]').click()
+    await expect(items).toHaveCount(2)
+    await expect(page).toHaveURL(/\/feedback\?sort=votes$/)
+
+    await deleteTestProject(request, sessionCookie, project)
+  })
+
   test('UI: feedback detail page supports edit, comment moderation, and admin controls', async ({ request, page }) => {
     test.setTimeout(UI_WORKFLOW_TIMEOUT)
     const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })

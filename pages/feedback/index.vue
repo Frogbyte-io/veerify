@@ -164,9 +164,9 @@
         </div>
 
         <!-- Fields shrink rather than push the page sideways (tablets, unfolded foldables) -->
-        <div class="flex min-w-0 items-center gap-2 w-full sm:w-auto sm:flex-1 sm:justify-end">
-          <!-- Search is always visible in both views -->
-          <div class="relative min-w-0 flex-1 sm:max-w-[200px]">
+        <div class="grid min-w-0 grid-cols-2 items-center gap-2 w-full sm:flex sm:w-auto sm:flex-1 sm:justify-end">
+          <!-- Search and category are always visible in both views -->
+          <div class="relative min-w-0 flex-1 sm:max-w-[200px]" :class="{ 'max-sm:col-span-2': !showCategoryFilter }">
             <Icon
               name="lucide:search"
               class="absolute left-2.5 top-2 w-4 h-4 text-muted-foreground pointer-events-none"
@@ -179,10 +179,29 @@
               @input="onSearchInput"
             />
           </div>
-          <!-- Status + Sort — always rendered to preserve toolbar height; hidden in kanban view -->
+          <div v-if="showCategoryFilter" class="relative min-w-0 flex-1 sm:max-w-[180px]">
+            <label for="feedback-category-filter" class="sr-only">Filter feedback by category</label>
+            <select
+              id="feedback-category-filter"
+              v-model="categoryFilter"
+              data-testid="feedback-category-filter"
+              class="w-full h-8 pl-2.5 pr-8 text-sm bg-background border border-input rounded-md appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+              @change="reloadFiltered"
+            >
+              <option value="">All categories</option>
+              <option v-for="category in categories" :key="category.id" :value="category.id">
+                {{ category.name }}
+              </option>
+            </select>
+            <Icon
+              name="lucide:chevron-down"
+              class="absolute right-2.5 top-2 w-4 h-4 text-muted-foreground pointer-events-none"
+            />
+          </div>
+          <!-- Status + Sort — always rendered to preserve toolbar height (not on phones); hidden in kanban view -->
           <div
             class="relative min-w-0 flex-1 sm:max-w-[180px]"
-            :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }"
+            :class="{ 'invisible pointer-events-none max-sm:hidden': viewMode === 'kanban' }"
           >
             <label for="feedback-status-filter" class="sr-only">Filter feedback by status</label>
             <select
@@ -214,7 +233,7 @@
           </div>
           <div
             class="relative min-w-0 flex-1 sm:max-w-[180px]"
-            :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }"
+            :class="{ 'invisible pointer-events-none max-sm:hidden': viewMode === 'kanban' }"
           >
             <label for="feedback-sort-filter" class="sr-only">Sort feedback</label>
             <select
@@ -225,6 +244,7 @@
               aria-label="Sort feedback"
               @change="onSortFilterChange"
             >
+              <option value="createdAt">Newest</option>
               <option value="voteCount">Most votes</option>
               <option value="updatedAt">Recently updated</option>
               <option value="title">Title</option>
@@ -257,6 +277,26 @@
           Retry
         </Button>
       </div>
+
+      <!-- Nothing matches the filters -->
+      <Empty
+        v-else-if="feedbackItems.length === 0 && hasActiveFilters"
+        data-testid="feedback-no-matches"
+        class="border border-dashed"
+      >
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Icon name="lucide:filter-x" class="w-5 h-5" />
+          </EmptyMedia>
+          <EmptyTitle>
+            <h2>No matching feedback</h2>
+          </EmptyTitle>
+          <EmptyDescription>No feedback matches these filters.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" data-testid="feedback-clear-filters" @click="clearFilters">Clear filters</Button>
+        </EmptyContent>
+      </Empty>
 
       <!-- Empty Feedback State -->
       <Empty v-else-if="feedbackItems.length === 0" data-testid="feedback-empty" class="border border-dashed">
@@ -831,6 +871,12 @@ import {
   readLastFeedbackProject,
   rememberLastFeedbackProject,
 } from '~/lib/feedback-scope'
+import {
+  DEFAULT_FEEDBACK_FILTERS,
+  feedbackFiltersKey,
+  feedbackFiltersQuery,
+  readFeedbackFilters,
+} from '~/lib/feedback-filters'
 import { findScopeProject, isAllProjects, scopeProjects, scopeProjectsWithModule } from '~/lib/project-scope'
 
 const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
@@ -849,6 +895,11 @@ export default {
   name: 'FeedbackPage',
 
   components: { VueDraggable },
+
+  beforeRouteLeave() {
+    // A search still waiting to be applied must not touch the address of the next page
+    if (this.searchTimer) clearTimeout(this.searchTimer)
+  },
 
   data() {
     // Warm navigation: start from the shared active-project cache so the chips and header render at once
@@ -931,10 +982,13 @@ export default {
       feedbackToDelete: null,
 
       viewMode: (import.meta.client && localStorage.getItem('feedback:viewMode')) || 'kanban',
+      // Kept in the address (lib/feedback-filters.ts); `filtersInUrl` is the key of what the page last read or wrote
       statusFilter: '',
-      sortBy: 'voteCount',
-      sortOrder: 'desc',
+      categoryFilter: '',
+      sortBy: DEFAULT_FEEDBACK_FILTERS.sortBy,
+      sortOrder: DEFAULT_FEEDBACK_FILTERS.sortOrder,
       searchQuery: '',
+      filtersInUrl: '',
       searchTimer: null,
       pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
 
@@ -1005,6 +1059,24 @@ export default {
     productFilterId() {
       return this.products.find((p) => p.slug === this.productFilterSlug)?.id || ''
     },
+    // Categories belong to one project, so All projects has no category filter
+    showCategoryFilter() {
+      return !this.isAll && this.categories.length > 0
+    },
+    hasActiveFilters() {
+      return Boolean(this.statusFilter || (!this.isAll && this.categoryFilter) || this.searchQuery.trim())
+    },
+    // The filters the address carries: the board has no status filter or sort of its own
+    urlFilters() {
+      const table = this.viewMode === 'table'
+      return {
+        status: table ? this.statusFilter : '',
+        categoryId: this.isAll ? '' : this.categoryFilter,
+        search: this.searchQuery,
+        sortBy: table ? this.sortBy : DEFAULT_FEEDBACK_FILTERS.sortBy,
+        sortOrder: table ? this.sortOrder : DEFAULT_FEEDBACK_FILTERS.sortOrder,
+      }
+    },
     canCreateFeedback() {
       if (this.isAll) return this.scopeProjectList.length > 0 && this.scopeData.length > 0
       return Boolean(this.project) && this.products.length > 0
@@ -1064,18 +1136,15 @@ export default {
     productFilterId() {
       if (this.project) this.onFilterScopeChange()
     },
+    // Another link to the list (sidebar, Back) while it is open: show what its address says
+    '$route.query': 'onRouteQueryChange',
   },
 
   created() {
     useHead({ title: 'Feedback' })
   },
   async mounted() {
-    // `?status=` (e.g. the Overview's Triage link) opens the list filtered to that status.
-    const status = this.$route.query.status
-    if (typeof status === 'string' && status) {
-      this.viewMode = 'table'
-      this.statusFilter = status
-    }
+    this.applyRouteFilters()
     if (import.meta.client) {
       window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.initProjectContext)
     }
@@ -1149,8 +1218,7 @@ export default {
       // The chips restore their selection on mount, before the first load
       if (!this.scopeReady) return
       if (this.statusFilter && !this.allStatuses.some((s) => s.value === this.statusFilter)) this.statusFilter = ''
-      this.pagination.page = 1
-      this.loadFeedback()
+      this.reloadFiltered()
     },
 
     async loadScopeData() {
@@ -1178,6 +1246,50 @@ export default {
       this.openCreateDialog()
     },
 
+    /** Takes the filters from the address. A status or a sort only exists in the list, so it opens that. */
+    applyRouteFilters() {
+      const filters = readFeedbackFilters(this.$route.query)
+      this.filtersInUrl = feedbackFiltersKey(filters)
+      this.statusFilter = filters.status
+      this.categoryFilter = filters.categoryId
+      this.searchQuery = filters.search
+      this.sortBy = filters.sortBy
+      this.sortOrder = filters.sortOrder
+      const { sortBy, sortOrder } = DEFAULT_FEEDBACK_FILTERS
+      if (filters.status || filters.sortBy !== sortBy || filters.sortOrder !== sortOrder) this.viewMode = 'table'
+    },
+
+    onRouteQueryChange() {
+      if (this.$route.path !== '/feedback') return
+      if (feedbackFiltersKey(readFeedbackFilters(this.$route.query)) === this.filtersInUrl) return
+      if (this.searchTimer) clearTimeout(this.searchTimer)
+      this.applyRouteFilters()
+      this.pagination.page = 1
+      // Before the first load there is nothing to reload: it reads these filters itself
+      if (this.scopeReady) this.loadFeedback()
+    },
+
+    writeRouteFilters() {
+      const key = feedbackFiltersKey(this.urlFilters)
+      if (key === this.filtersInUrl) return
+      this.filtersInUrl = key
+      this.$router.replace({ query: feedbackFiltersQuery(this.$route.query, this.urlFilters) }).catch(() => {})
+    },
+
+    /** After any filter or sort change: first page, address, list. */
+    async reloadFiltered() {
+      this.pagination.page = 1
+      this.writeRouteFilters()
+      await this.loadFeedback()
+    },
+
+    async clearFilters() {
+      this.statusFilter = ''
+      this.categoryFilter = ''
+      this.searchQuery = ''
+      await this.reloadFiltered()
+    },
+
     async initProjectContext() {
       if (!this.project) this.isLoading = true
       this.error = null
@@ -1188,6 +1300,8 @@ export default {
           this.error = 'No active project found'
           return
         }
+        // A category belongs to the project shown before
+        if (this.project && this.project.id !== context.project.id) this.categoryFilter = ''
         this.context = context
         this.project = context.project
         this.products = context.products || []
@@ -1202,6 +1316,7 @@ export default {
           this.selectedProjectIds = []
         }
         this.scopeReady = true
+        this.writeRouteFilters()
         await this.onFilterScopeChange()
       } catch (err) {
         console.error('Error loading the active project:', err)
@@ -1249,6 +1364,7 @@ export default {
         })
         if (this.productFilterId) params.set('productId', this.productFilterId)
         if (this.searchQuery.trim()) params.set('search', this.searchQuery.trim())
+        if (!this.isAll && this.categoryFilter) params.set('categoryId', this.categoryFilter)
         if (this.viewMode === 'table') {
           params.set('sortBy', this.sortBy)
           params.set('sortOrder', this.sortOrder)
@@ -1284,9 +1400,17 @@ export default {
         return
       }
 
+      const { slug } = this.project
       try {
-        const response = await $fetch(`/api/projects/${this.project.slug}/categories`)
+        const response = await $fetch(`/api/projects/${slug}/categories`)
+        // Another project was opened meanwhile: these are not its categories
+        if (this.isAll || this.project?.slug !== slug) return
         this.categories = response?.data || []
+        // An address with a category this project does not have (deleted, or another project's link)
+        if (this.categoryFilter && !this.categories.some((category) => category.id === this.categoryFilter)) {
+          this.categoryFilter = ''
+          await this.reloadFiltered()
+        }
       } catch (err) {
         console.error('Error loading categories:', err)
       }
@@ -1493,16 +1617,12 @@ export default {
 
     onSearchInput() {
       if (this.searchTimer) clearTimeout(this.searchTimer)
-      this.searchTimer = setTimeout(async () => {
-        this.pagination.page = 1
-        await this.loadFeedback()
-      }, 300)
+      this.searchTimer = setTimeout(() => this.reloadFiltered(), 300)
     },
 
     async onFilterChange() {
       if (this.viewMode !== 'table') return
-      this.pagination.page = 1
-      await this.loadFeedback()
+      await this.reloadFiltered()
     },
 
     async onSortFilterChange() {
@@ -1517,8 +1637,7 @@ export default {
         this.sortBy = field
         this.sortOrder = 'desc'
       }
-      this.pagination.page = 1
-      await this.loadFeedback()
+      await this.reloadFiltered()
     },
 
     async onViewModeChange(mode) {
@@ -1526,11 +1645,10 @@ export default {
 
       this.viewMode = mode
       if (import.meta.client) localStorage.setItem('feedback:viewMode', mode)
-      this.pagination.page = 1
       if (mode === 'kanban') {
         this.statusFilter = ''
       }
-      await this.loadFeedback()
+      await this.reloadFiltered()
     },
 
     async goToPage(page) {
@@ -1605,6 +1723,7 @@ export default {
         if (this.productFilterId) params.set('productId', this.productFilterId)
         if (this.searchQuery.trim()) params.set('search', this.searchQuery.trim())
         if (this.statusFilter) params.set('status', this.statusFilter)
+        if (!this.isAll && this.categoryFilter) params.set('categoryId', this.categoryFilter)
         params.set('sortBy', this.sortBy)
         params.set('sortOrder', this.sortOrder)
 
