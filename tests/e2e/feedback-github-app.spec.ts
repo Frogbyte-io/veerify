@@ -133,6 +133,19 @@ async function setup(page: Page) {
   expect(response.ok(), await response.text()).toBeTruthy()
 }
 
+/** Save is disabled while saving too, so wait for the answer: a post created before it would not be filed. */
+async function saveGithubSettings(page: Page) {
+  const save = page.getByTestId('feedback-github-save')
+  const [saved] = await Promise.all([
+    page.waitForResponse(
+      (response) => response.request().method() === 'PUT' && response.url().endsWith(`/${SLUG}/feedback-github`)
+    ),
+    save.click(),
+  ])
+  expect(saved.status()).toBe(200)
+  await expect(save).toBeDisabled()
+}
+
 async function postFeedback(page: Page, title: string) {
   const response = await page.request.post('/api/feedback', {
     data: { projectId, productId, title, body: 'Reported from the board' },
@@ -151,8 +164,7 @@ test('"GitHub issue only": a new post gets an issue, and closing it completes th
   await section.getByTestId('feedback-github-repo').selectOption(connectionId)
   await section.getByTestId('feedback-github-auto').click()
   await shot(page, '07c2-feedback-settings')
-  await section.getByTestId('feedback-github-save').click()
-  await expect(section.getByTestId('feedback-github-save')).toBeDisabled()
+  await saveGithubSettings(page)
 
   const title = `Crash on export ${RUN}`
   const id = await postFeedback(page, title)
