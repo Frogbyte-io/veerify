@@ -441,8 +441,9 @@ Planning reads the whole project and suggests many changes at once; people decid
 4. Once applied, `list_ready_tasks` shows what can start now; pick one up.
 
 People can ask the same panel for suggestions from the workspace's own AI key (`POST …/plan-proposals/generate`,
-5 per 10 minutes). `sort_tasks` (Stage 12D, sorting new tasks in rounds) joins this recipe when it ships. Checklist
-counts join `get_project_plan` with Stage 12B, and `missing_tasks` opens the task library with Stage 12F.
+5 per 10 minutes). New tasks without a priority or an owner are better sorted first with `sort_tasks` (see its recipe
+above), so the plan starts from real priorities. In the panel, `missing_tasks` offers From library with the matching
+blueprints ticked, so use the library's titles (`library_list`) where one fits.
 
 ### "Run our weekly meeting"
 
