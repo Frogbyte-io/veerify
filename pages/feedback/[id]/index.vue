@@ -384,7 +384,7 @@
               </Badge>
             </SettingsRow>
             <SettingsRow label="Visibility">
-              <Badge variant="outline">{{ item.isHidden ? 'Hidden' : 'Visible' }}</Badge>
+              <Badge variant="outline" data-testid="feedback-detail-visibility">{{ visibilityLabel }}</Badge>
             </SettingsRow>
             <SettingsRow label="Comments">
               <Badge variant="outline">{{ item.isLocked ? 'Locked' : 'Open' }}</Badge>
@@ -463,6 +463,28 @@
                 {{ item.githubPending.error ? 'GitHub issue failed' : 'Creating on GitHub…' }}
               </span>
             </SettingsRow>
+          </SettingsSection>
+
+          <SettingsSection
+            v-if="canManageFeedback && statusHistory.length > 0"
+            title="Status history"
+            data-testid="feedback-status-history"
+          >
+            <ol class="divide-y">
+              <li v-for="change in statusHistory" :key="change.id" class="px-4 py-2.5 text-[13px]">
+                <p>
+                  {{ resolveStatusMeta(change.from).name }}
+                  <Icon name="lucide:arrow-right" class="inline h-3 w-3 text-muted-foreground" aria-label="to" />
+                  <span class="font-medium">{{ resolveStatusMeta(change.to).name }}</span>
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  {{ historyActor(change) }} ·
+                  <time :datetime="change.createdAt" :title="new Date(change.createdAt).toLocaleString()">{{
+                    formatDate(change.createdAt)
+                  }}</time>
+                </p>
+              </li>
+            </ol>
           </SettingsSection>
 
           <FeedbackLinkedTasks
@@ -662,6 +684,8 @@ export default {
       categories: [],
       availableStatuses: [],
       projectProducts: [],
+      statusHistory: [],
+      historyRequestId: 0,
       isMovingProduct: false,
       isLoading: true,
       error: null,
@@ -762,6 +786,10 @@ export default {
     authorInitials() {
       return this.initialsFromName(this.displayAuthorName)
     },
+    visibilityLabel() {
+      if (this.item?.isHidden) return 'Hidden'
+      return this.resolveStatusMeta(this.item?.status).isPublic === false ? 'Private status' : 'Visible'
+    },
     statusOptions() {
       return this.ensureCurrentStatus(this.availableStatuses, this.item?.status)
     },
@@ -858,7 +886,9 @@ export default {
         next.status = fresh.status
         next.updatedAt = fresh.updatedAt
       }
+      const statusChanged = next.status !== this.item.status
       this.item = next
+      if (statusChanged) void this.loadStatusHistory()
       if (!overlappedSave) return
       if (this.isUpdatingStatus) this.statusCheckMissed = true
       else await this.refreshGithubState()
@@ -877,7 +907,12 @@ export default {
           this.error = 'Feedback not found'
           return
         }
-        await Promise.all([this.loadComments(), this.loadProjectControls(), this.loadGithubApp()])
+        await Promise.all([
+          this.loadComments(),
+          this.loadProjectControls(),
+          this.loadGithubApp(),
+          this.loadStatusHistory(),
+        ])
         if (!this.pageActive) return
         // Opened (or reloaded) while its GitHub issue is still being created: follow it until it lands
         if (this.item.githubPending && !this.item.githubPending.error && !this.githubPendingWatching) {
@@ -916,6 +951,21 @@ export default {
       if (categoriesResult.status === 'fulfilled') {
         this.categories = Array.isArray(categoriesResult.value?.data) ? categoriesResult.value.data : []
       }
+    },
+
+    /** Extra context: when it cannot be read the page works without it. Only the latest answer counts. */
+    async loadStatusHistory() {
+      if (!this.canManageFeedback) return
+      const requestId = ++this.historyRequestId
+      const response = await $fetch(`/api/feedback/${this.feedbackId}/status-history`).catch(() => null)
+      if (requestId !== this.historyRequestId || !Array.isArray(response?.data)) return
+      this.statusHistory = response.data
+    },
+
+    historyActor(change) {
+      if (change.source === 'github') return 'GitHub'
+      if (change.source === 'import') return 'Import'
+      return change.actor?.name || 'Deleted user'
     },
 
     async loadComments() {
@@ -978,8 +1028,12 @@ export default {
 
     async updateStatus(newStatus) {
       if (!this.item || !this.canManageFeedback || this.item.status === newStatus) return
+      const previousStatus = this.item.status
+      const loads = this.itemLoadGeneration
       this.isUpdatingStatus = true
       this.statusSaveGeneration++
+      // Shown at once; put back when the save fails, unless a full load brought the saved status meanwhile
+      this.item = { ...this.item, status: newStatus }
       try {
         const response = await $fetch(`/api/feedback/${this.feedbackId}/status`, {
           method: 'PATCH',
@@ -993,7 +1047,9 @@ export default {
             updatedAt: updated.updatedAt,
           }
         }
+        void this.loadStatusHistory()
       } catch (err) {
+        if (loads === this.itemLoadGeneration) this.item = { ...this.item, status: previousStatus }
         console.error('Error updating status:', err)
         alert(err?.data?.error?.message || 'Failed to update status')
       } finally {

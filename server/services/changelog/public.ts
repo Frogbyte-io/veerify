@@ -2,7 +2,8 @@ import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { changelogEntry, changelogEntryFeedback, changelogEntryProduct } from '~/server/database/schema/changelog'
-import { feedback, product } from '~/server/database/schema/feedback'
+import { feedback, product, project } from '~/server/database/schema/feedback'
+import { isPublicFeedbackStatus } from '~/server/utils/feedback-public-status'
 import { requirePublicProduct, resolvePublicProject } from '~/server/utils/project-access'
 import { isModuleEnabledForProject } from '~/server/utils/public-modules'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -72,7 +73,7 @@ async function loadPublicProductIds(entryIds: string[]) {
   return byEntry
 }
 
-/** Visible (non-hidden, non-support-conversation) feedback titles per entry. */
+/** Publicly visible (not hidden or in a private status, not from a support conversation) feedback titles per entry. */
 async function loadPublicFeedback(entryIds: string[]) {
   const byEntry = new Map<string, Array<{ id: string; title: string }>>()
   if (entryIds.length === 0) return byEntry
@@ -82,13 +83,17 @@ async function loadPublicFeedback(entryIds: string[]) {
       id: feedback.id,
       title: feedback.title,
       isHidden: feedback.isHidden,
+      status: feedback.status,
+      hiddenFeedbackStatuses: project.hiddenFeedbackStatuses,
       metadata: feedback.metadata,
     })
     .from(changelogEntryFeedback)
     .innerJoin(feedback, eq(changelogEntryFeedback.feedbackId, feedback.id))
+    .innerJoin(project, eq(feedback.projectId, project.id))
     .where(inArray(changelogEntryFeedback.entryId, entryIds))
   for (const row of rows) {
-    if (row.isHidden || (row.metadata as { source?: string } | null)?.source === 'support_conversation') continue
+    if (row.isHidden || !isPublicFeedbackStatus(row, row.status)) continue
+    if ((row.metadata as { source?: string } | null)?.source === 'support_conversation') continue
     const list = byEntry.get(row.entryId) ?? []
     list.push({ id: row.id, title: row.title })
     byEntry.set(row.entryId, list)

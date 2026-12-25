@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
+import { recordFeedbackStatusChanges } from '~/server/utils/feedback-public-status'
 import type { ImportFeedback } from '../format'
 import { SYNC_FIELDS, deepEqual, feedbackIncoming, planFieldSync, snapshotFor, unknownAuthorIssue } from '../planner'
 import { resolveFeedbackStatus } from '../taxonomy'
@@ -113,6 +114,9 @@ export const feedbackPhase: CommitPhase<FeedbackState, ImportFeedback> = {
       const set: Partial<typeof feedback.$inferInsert> = applied ? { ...plan.apply, updatedAt: now } : {}
       if (!deepEqual(plan.nextSnapshot, row.importSnapshot)) set.importSnapshot = plan.nextSnapshot
       if (Object.keys(set).length) await tx.update(feedback).set(set).where(eq(feedback.id, row.id))
+      if (set.status) {
+        await recordFeedbackStatusChanges(tx, [{ feedbackId: row.id, from: row.status, to: set.status }], 'import', now)
+      }
       return { result: applied ? ('update' as const) : ('unchanged' as const), kept: plan.kept.length > 0 }
     })
     if (outcome.result === 'deleted') return skipDeleted()

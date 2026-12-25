@@ -23,6 +23,8 @@ import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory } from '~/server/database/schema/feedback'
 import { testimonial } from '~/server/database/schema/marketing'
 import { isModuleEnabledForProject } from '~/server/utils/public-modules'
+import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
+import { listPublicStatuses } from '~/server/utils/project-statuses'
 import { resolveProjectModules } from '~/lib/modules'
 
 export default defineEventHandler(async (event) => {
@@ -34,9 +36,7 @@ export default defineEventHandler(async (event) => {
   const products = await listPublicProducts(proj.id)
   const productIds = products.map((p) => p.id)
   const visibleFeedback =
-    productIds.length > 0
-      ? and(eq(feedback.projectId, proj.id), eq(feedback.isHidden, false), inArray(feedback.productId, productIds))
-      : undefined
+    productIds.length > 0 ? and(publicFeedbackCondition(proj), inArray(feedback.productId, productIds)) : undefined
 
   const perProduct = new Map<string, number>()
   const statusMap: Record<string, number> = {}
@@ -103,6 +103,7 @@ export default defineEventHandler(async (event) => {
     })),
     modules: resolveProjectModules(proj.settings as Record<string, unknown> | null),
     categories,
+    statuses: (await listPublicStatuses(proj)).map(({ value, name, color }) => ({ value, name, color })),
     stats: {
       total,
       open: statusMap.open || 0,

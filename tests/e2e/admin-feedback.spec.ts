@@ -388,6 +388,103 @@ test.describe('Admin feedback workflow', () => {
     }
   })
 
+  test('UI: a private status keeps its posts off the public site; changes land in the history (#14, #21)', async ({
+    request,
+    page,
+  }) => {
+    test.setTimeout(UI_WORKFLOW_TIMEOUT)
+    const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await page
+      .context()
+      .addCookies((await request.storageState()).cookies.filter((cookie) => isBetterAuthCookie(cookie.name)))
+    const project = await createTestProject(request, sessionCookie, `e2e-fb-private-${Date.now()}`)
+    await activateProject(page, project)
+    const publish = await page.request.put(`/api/projects/${project.slug}`, { data: { isPublic: true } })
+    expect(publish.ok()).toBe(true)
+    const tools = await page.request.patch(`/api/projects/${project.slug}/tools`, {
+      data: { tools: { roadmapEnabled: true } },
+    })
+    expect(tools.ok(), await tools.text()).toBe(true)
+    const created = await page.request.post('/api/feedback', {
+      data: { projectId: project.id, title: 'Rejected idea', body: 'Body', feedbackType: 'other' },
+    })
+    const { id } = (await created.json()).data
+
+    // The badge follows the choice at once, and the change is in the history
+    await gotoWithRetry(page, `/feedback/${id}`)
+    const select = page.locator('[data-testid="feedback-detail-status-select"]')
+    await expect(select).toHaveValue('open')
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(`**/api/feedback/${id}/status`, async (route) => {
+      await held
+      await route.continue()
+    })
+    await select.selectOption('closed')
+    await expect(page.locator('main').getByText('Closed', { exact: true }).first()).toBeVisible()
+    release()
+    const history = page.locator('[data-testid="feedback-status-history"]')
+    await expect(history).toContainText('Closed')
+    await expect(history.locator('li')).toHaveCount(1)
+
+    // `request` has the session too: visitors use a context of their own
+    const org = process.env.E2E_ORG_SLUG || 'preview-org'
+    const visitor = await page.context().browser()!.newContext()
+    const board = `/api/public/o/${org}/${project.slug}`
+    const origin = new URL(page.url()).origin
+    const seen = async () => {
+      const read = async (path: string) => {
+        const response = await visitor.request.get(`${origin}${path}`)
+        return { status: response.status(), text: await response.text() }
+      }
+      const [list, open, roadmap, info, post, comments] = await Promise.all([
+        read(`${board}/products/${project.productSlug}/feedback`),
+        read(`/api/feedback?projectId=${project.id}`),
+        read(`${board}/roadmap`),
+        read(board),
+        read(`/api/feedback/${id}`),
+        read(`/api/feedback/${id}/comments`),
+      ])
+      return {
+        listed: [list, open, roadmap].map(({ text }) => text.includes('Rejected idea')),
+        column: roadmap.text.includes('"value":"closed"'),
+        named: info.text.includes('"value":"closed"'),
+        total: JSON.parse(info.text).data.stats.total,
+        post: [post.status, comments.status],
+      }
+    }
+    expect(await seen()).toEqual({
+      listed: [true, true, true],
+      column: true,
+      named: true,
+      total: 1,
+      post: [200, 200],
+    })
+
+    await gotoWithRetry(page, '/feedback/settings?tab=statuses')
+    const toggle = page.locator('[data-testid="status-visibility-closed"]')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(await seen()).toEqual({
+      listed: [false, false, false],
+      column: false,
+      named: false,
+      total: 0,
+      post: [404, 404],
+    })
+    // The team still sees it
+    expect((await page.request.get(`/api/feedback/${id}`)).status()).toBe(200)
+
+    await page.reload()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect((await seen()).listed).toEqual([true, true, true])
+
+    await visitor.close()
+    await deleteTestProject(request, sessionCookie, project)
+  })
+
   test('API: delete project cascades feedback', async ({ request }) => {
     const sessionCookie = await signInAndGetSessionCookie(request, { email: TEST_EMAIL, password: TEST_PASSWORD })
 

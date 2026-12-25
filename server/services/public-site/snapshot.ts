@@ -1,9 +1,10 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { feedback, feedbackCategory, feedbackComment, feedbackStatus } from '~/server/database/schema/feedback'
+import { feedback, feedbackCategory, feedbackComment } from '~/server/database/schema/feedback'
 import { user } from '~/server/database/schema/auth'
 import { listPublicProducts, resolvePublicProject } from '~/server/utils/project-access'
-import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
+import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
+import { listPublicStatuses } from '~/server/utils/project-statuses'
 import { listPublishedEntries } from '~/server/services/changelog/public'
 import { resolveProjectModules, type ModuleSettings } from '~/lib/modules'
 
@@ -53,6 +54,8 @@ export type PublicProjectSnapshot = {
     description: string | null
     customDomain: string | null
     settings: Record<string, unknown> | null
+    /** Server-side only: these must not be named on public pages */
+    hiddenFeedbackStatuses: string[]
     updatedAt: Date
   }
   products: Array<{ id: string; name: string; slug: string; description: string | null }>
@@ -100,12 +103,7 @@ export async function loadPublicProjectSnapshot(orgSlug: string, projectSlug: st
   const products = await listPublicProducts(proj.id)
   const productIds = products.map((p) => p.id)
 
-  const customStatuses = await db
-    .select()
-    .from(feedbackStatus)
-    .where(eq(feedbackStatus.projectId, proj.id))
-    .orderBy(feedbackStatus.sortOrder)
-  const statuses = (customStatuses.length > 0 ? customStatuses : SYSTEM_STATUSES).map((s) => ({
+  const statuses = (await listPublicStatuses(proj)).map((s) => ({
     value: s.value,
     name: s.name,
     description: s.description ?? null,
@@ -117,9 +115,7 @@ export async function loadPublicProjectSnapshot(orgSlug: string, projectSlug: st
           .select({ feedback, categoryName: feedbackCategory.name })
           .from(feedback)
           .leftJoin(feedbackCategory, eq(feedback.categoryId, feedbackCategory.id))
-          .where(
-            and(eq(feedback.projectId, proj.id), eq(feedback.isHidden, false), inArray(feedback.productId, productIds))
-          )
+          .where(and(publicFeedbackCondition(proj), inArray(feedback.productId, productIds)))
           .orderBy(desc(feedback.isPinned), desc(feedback.voteCount), desc(feedback.createdAt))
           .limit(SNAPSHOT_FEEDBACK_LIMIT)
       : []
@@ -147,6 +143,7 @@ export async function loadPublicProjectSnapshot(orgSlug: string, projectSlug: st
       description: proj.description,
       customDomain: proj.customDomain,
       settings,
+      hiddenFeedbackStatuses: proj.hiddenFeedbackStatuses,
       updatedAt: proj.updatedAt,
     },
     products: products.map((p) => ({ id: p.id, name: p.name, slug: p.slug, description: p.description })),
@@ -180,7 +177,7 @@ export async function loadPublicFeedbackPost(
     .select({ feedback, categoryName: feedbackCategory.name })
     .from(feedback)
     .leftJoin(feedbackCategory, eq(feedback.categoryId, feedbackCategory.id))
-    .where(and(eq(feedback.id, feedbackId), eq(feedback.projectId, s.project.id), eq(feedback.isHidden, false)))
+    .where(and(eq(feedback.id, feedbackId), publicFeedbackCondition(s.project)))
     .limit(1)
   if (!row) return null
   if (row.feedback.metadata?.source === 'support_conversation') return null

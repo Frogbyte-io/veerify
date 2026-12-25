@@ -81,7 +81,7 @@ function load(
         ...overrides.feedback,
       },
     ],
-    [{ id: 'p-1', organizationId: 'o-1', isPublic: true, ...overrides.project }],
+    [{ id: 'p-1', organizationId: 'o-1', isPublic: true, hiddenFeedbackStatuses: [], ...overrides.project }],
     [{ isPublic: true, ...overrides.product }],
   ]
   return loadFeedbackAttachmentContext({} as any, 'fb-1')

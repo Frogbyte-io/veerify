@@ -4,7 +4,7 @@
  *   get:
  *     tags: [Public]
  *     summary: Public feedback board of one product
- *     description: Only non-hidden items. Private products answer 404.
+ *     description: Only non-hidden items in statuses the project shows publicly. Private products answer 404.
  *     operationId: listPublicProductFeedback
  *     parameters:
  *       - { in: path, name: orgSlug, required: true, schema: { type: string } }
@@ -30,9 +30,10 @@ import { resolvePublicProject, requirePublicProduct } from '~/server/utils/proje
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, vote } from '~/server/database/schema/feedback'
 import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
+import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
 
 const querySchema = z.object({
-  status: z.enum(['open', 'in_progress', 'planned', 'completed', 'closed', 'declined']).optional(),
+  status: z.string().trim().min(1).max(100).optional(),
   categoryId: z.string().optional(),
   tag: z.enum(['feature_request', 'bug_report', 'improvement', 'question', 'other']).optional(),
   page: z.coerce.number().int().positive().default(1),
@@ -54,7 +55,7 @@ export default defineEventHandler(async (event) => {
   requirePublicFeedbackBoard(proj)
   const prod = await requirePublicProduct(proj, productSlug!)
 
-  const conditions = [eq(feedback.projectId, proj.id), eq(feedback.productId, prod.id), eq(feedback.isHidden, false)]
+  const conditions = [publicFeedbackCondition(proj), eq(feedback.productId, prod.id)]
   if (query.status) conditions.push(eq(feedback.status, query.status))
   if (query.categoryId) conditions.push(eq(feedback.categoryId, query.categoryId))
   if (query.tag) {

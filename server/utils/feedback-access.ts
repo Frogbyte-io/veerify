@@ -5,7 +5,7 @@
  * - Project members (see `hasProjectAccess`) see every item of the project,
  *   including hidden ones and private products.
  * - Everybody else (anonymous callers, or signed-in users who are not members)
- *   only sees non-hidden items of PUBLIC products of PUBLIC projects.
+ *   only sees non-hidden items, in statuses the project shows, of PUBLIC products of PUBLIC projects.
  * - A project that is neither accessible nor public is a 403 (404 when it does not exist),
  *   so callers can never read feedback by guessing ids.
  */
@@ -15,6 +15,7 @@ import { db } from '~/server/database/drizzle'
 import { feedback, product, project } from '~/server/database/schema/feedback'
 import { createErrorResponse, ErrorCode } from './response'
 import { requirePublicProject, resolveProjectRole } from './project-access'
+import { isPublicFeedbackStatus, publicFeedbackCondition } from './feedback-public-status'
 import { isModuleEnabled } from '~/lib/modules'
 
 export interface FeedbackListScope {
@@ -44,7 +45,7 @@ export async function resolveFeedbackListScope(
   if (projects.length !== ids.length) fail(404, 'Project not found')
 
   const memberProjectIds = new Set<string>()
-  const publicProjectIds: string[] = []
+  const publicProjects: (typeof projects)[number][] = []
   for (const proj of projects) {
     const role = userId ? await resolveProjectRole(proj, userId) : null
     if (role) {
@@ -53,7 +54,7 @@ export async function resolveFeedbackListScope(
     } else if (!options.membersOnly && proj.isPublic) {
       // The public board only lists while Feedback is on
       if (isModuleEnabled(proj.settings as Record<string, unknown> | null, 'feedbackEnabled')) {
-        publicProjectIds.push(proj.id)
+        publicProjects.push(proj)
       }
     } else fail(403, 'You do not have access to this project')
   }
@@ -61,22 +62,24 @@ export async function resolveFeedbackListScope(
   const branches: SQL[] = []
   if (memberProjectIds.size > 0) branches.push(inArray(feedback.projectId, [...memberProjectIds]))
 
-  if (publicProjectIds.length > 0) {
+  if (publicProjects.length > 0) {
     const publicProducts = await db
-      .select({ id: product.id })
+      .select({ id: product.id, projectId: product.projectId })
       .from(product)
-      .where(and(inArray(product.projectId, publicProjectIds), eq(product.isPublic, true)))
-    if (publicProducts.length > 0) {
-      branches.push(
+      .where(
         and(
-          inArray(feedback.projectId, publicProjectIds),
-          eq(feedback.isHidden, false),
           inArray(
-            feedback.productId,
-            publicProducts.map((p) => p.id)
-          )
-        )!
+            product.projectId,
+            publicProjects.map((proj) => proj.id)
+          ),
+          eq(product.isPublic, true)
+        )
       )
+    for (const proj of publicProjects) {
+      const productIds = publicProducts.filter((p) => p.projectId === proj.id).map((p) => p.id)
+      if (productIds.length > 0) {
+        branches.push(and(publicFeedbackCondition(proj), inArray(feedback.productId, productIds))!)
+      }
     }
   }
 
@@ -117,11 +120,11 @@ export function requirePublicFeedbackBoard(proj: { settings: unknown }) {
 /**
  * Gate for non-members reading or interacting with a single feedback item:
  * the project must be public, the item's product must be public (private
- * products answer 404 so they are not revealed), and hidden items are only
- * visible to their author (`allowHidden`). With Feedback and Roadmap both off, items 404.
+ * products answer 404 so they are not revealed), and hidden items, or items in
+ * a status the project keeps private, are only visible to their author (`allowHidden`). With Feedback and Roadmap both off, items 404.
  */
 export async function requirePublicFeedback(
-  fb: { projectId: string; productId: string; isHidden: boolean },
+  fb: { projectId: string; productId: string; isHidden: boolean; status: string },
   options: { allowHidden?: boolean } = {}
 ) {
   const proj = await requirePublicProject(fb.projectId)
@@ -135,6 +138,7 @@ export async function requirePublicFeedback(
     .from(product)
     .where(and(eq(product.id, fb.productId), eq(product.projectId, fb.projectId)))
     .limit(1)
-  if (!prod?.isPublic || (fb.isHidden && !options.allowHidden)) fail(404, 'Feedback not found')
+  const isHidden = fb.isHidden || !isPublicFeedbackStatus(proj, fb.status)
+  if (!prod?.isPublic || (isHidden && !options.allowHidden)) fail(404, 'Feedback not found')
   return proj
 }

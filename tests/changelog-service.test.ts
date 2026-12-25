@@ -301,12 +301,29 @@ describe('public access', () => {
       publishedAt: new Date(),
       body: 'Hi <script>alert(1)</script> **there**',
     }
+    const shown = { status: 'completed', hiddenFeedbackStatuses: ['closed'] }
     state.rows = [
       [published],
       [
-        { entryId: 'e1', id: 'f1', title: 'Public one', isHidden: false, metadata: null },
-        { entryId: 'e1', id: 'f2', title: 'Hidden', isHidden: true, metadata: null },
-        { entryId: 'e1', id: 'f3', title: 'Support', isHidden: false, metadata: { source: 'support_conversation' } },
+        {
+          entryId: 'e1',
+          id: 'f0',
+          title: 'Private status',
+          isHidden: false,
+          ...shown,
+          status: 'closed',
+          metadata: null,
+        },
+        { entryId: 'e1', id: 'f1', title: 'Public one', isHidden: false, ...shown, metadata: null },
+        { entryId: 'e1', id: 'f2', title: 'Hidden', isHidden: true, ...shown, metadata: null },
+        {
+          entryId: 'e1',
+          id: 'f3',
+          title: 'Support',
+          isHidden: false,
+          ...shown,
+          metadata: { source: 'support_conversation' },
+        },
       ],
     ]
     const { entries } = await listPublishedEntries('p1')
