@@ -15193,8 +15193,8 @@ export const openapiPaths = {
       "tags": [
         "Notifications"
       ],
-      "summary": "Get Web Push configuration",
-      "description": "Whether this instance can send push notifications, and the VAPID public key browsers subscribe with. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Get push configuration",
+      "description": "Whether this instance can send Web Push notifications, the VAPID public key browsers subscribe with, and whether it can push to the native app (FCM). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getPushConfig",
       "security": [
         {
@@ -15206,10 +15206,123 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ enabled: boolean, publicKey: string | null }"
+          "description": "{ enabled: boolean, publicKey: string | null, native: { android: boolean } }"
         },
         "401": {
           "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/push/devices": {
+    "delete": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Remove a native app device from push notifications",
+      "description": "Removes the caller's device with this token. Succeeds when nothing matched. Browser session only; personal API keys get 403.\n",
+      "operationId": "deletePushDevice",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "token"
+              ],
+              "properties": {
+                "token": {
+                  "type": "string",
+                  "maxLength": 4096
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ removed: number }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot manage devices"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Register a native app device for push notifications",
+      "description": "Stores the app's Firebase Cloud Messaging token for the caller. Registering the same token again updates it (and moves it to the caller if another account used the device). At most 20 devices are kept per user. Browser session only; personal API keys get 403.\n",
+      "operationId": "createPushDevice",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "platform",
+                "token"
+              ],
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "android"
+                  ]
+                },
+                "token": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "description": "FCM registration token"
+                },
+                "deviceName": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "appVersion": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ id }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot register devices"
+        },
+        "409": {
+          "description": "Native push notifications are not configured on this instance"
         }
       }
     }
@@ -15332,7 +15445,7 @@ export const openapiPaths = {
         "Notifications"
       ],
       "summary": "Send a test push notification",
-      "description": "Sends a test notification to the caller's device with this endpoint (every device when omitted), even when the push preference is off. Browser session only; personal API keys get 403.\n",
+      "description": "Sends a test notification to the caller's browser with this endpoint or native app device with this token (every device when both are omitted), even when the push preference is off. Browser session only; personal API keys get 403.\n",
       "operationId": "sendTestPush",
       "security": [
         {
@@ -15348,7 +15461,11 @@ export const openapiPaths = {
               "properties": {
                 "endpoint": {
                   "type": "string",
-                  "description": "PushSubscription.endpoint of the device to test"
+                  "description": "PushSubscription.endpoint of the browser to test. Not with deviceToken."
+                },
+                "deviceToken": {
+                  "type": "string",
+                  "description": "FCM token of the native app device to test. Not with endpoint."
                 }
               }
             }
@@ -15369,7 +15486,7 @@ export const openapiPaths = {
           "description": "Personal API keys cannot send test pushes"
         },
         "409": {
-          "description": "Push notifications are not configured on this instance"
+          "description": "Push notifications of this kind are not configured on this instance"
         }
       }
     }

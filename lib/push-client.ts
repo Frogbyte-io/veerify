@@ -14,6 +14,7 @@ import {
   detectPushBrowser,
   isValidVapidKey,
 } from '~/lib/push-errors'
+import { forgetNativePush } from '~/lib/native-app'
 
 export const SERVICE_WORKER_URL = '/sw.js'
 
@@ -292,7 +293,10 @@ export async function forgetPushDevice(): Promise<void> {
   if (!import.meta.client) return
   updateAppBadge(0)
   try {
-    await Promise.race([disablePush(), new Promise((resolve) => setTimeout(resolve, 3000))])
+    await Promise.race([
+      Promise.allSettled([disablePush(), forgetNativePush()]),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ])
   } catch {
     // Signing out matters more than tidying up the subscription.
   }

@@ -2,21 +2,36 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   rows: [] as Array<{ subscription: Record<string, unknown>; settings: Record<string, unknown> | null }>,
+  devices: [] as Array<{ device: Record<string, unknown>; settings: Record<string, unknown> | null }>,
   deleted: 0,
+  failWebQuery: false,
 }))
 const sendNotification = vi.hoisted(() => vi.fn())
+const sendFcmMessage = vi.hoisted(() => vi.fn())
+
+vi.mock('~/server/services/fcm', () => ({
+  readFcmConfig: () => (process.env.FCM_PROJECT_ID ? { projectId: process.env.FCM_PROJECT_ID } : null),
+  sendFcmMessage,
+}))
 
 vi.mock('web-push', () => ({ default: { sendNotification } }))
 vi.mock('~/server/utils/logger', () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn() }) }))
 vi.mock('~/server/database/drizzle', () => {
-  const select = {
-    from: () => select,
-    innerJoin: () => select,
-    where: () => Promise.resolve(state.rows),
+  // `select({ device })` reads push_device, `select({ subscription })` reads push_subscription.
+  const select = (columns: Record<string, unknown>) => {
+    const query = {
+      from: () => query,
+      innerJoin: () => query,
+      where: () => {
+        if ('device' in columns) return Promise.resolve(state.devices)
+        return state.failWebQuery ? Promise.reject(new Error('boom')) : Promise.resolve(state.rows)
+      },
+    }
+    return query
   }
   return {
     db: {
-      select: () => select,
+      select,
       delete: () => ({ where: () => Promise.resolve(void state.deleted++) }),
     },
   }
@@ -32,10 +47,19 @@ function row(id: string, settings: Record<string, unknown> | null = null) {
   }
 }
 
+function device(id: string, settings: Record<string, unknown> | null = null) {
+  return { device: { id, token: `token-${id}` }, settings }
+}
+
 beforeEach(() => {
   state.rows = []
+  state.devices = []
   state.deleted = 0
+  state.failWebQuery = false
   sendNotification.mockReset()
+  sendFcmMessage.mockReset()
+  sendFcmMessage.mockResolvedValue({ ok: true })
+  delete process.env.FCM_PROJECT_ID
   process.env.VAPID_PUBLIC_KEY = 'pub'
   process.env.VAPID_PRIVATE_KEY = 'priv'
 })
@@ -127,5 +151,64 @@ describe('sendPushToUser', () => {
     sendNotification.mockResolvedValue({})
     await sendPushToUser('u1', { title: 't', type: 'sla_breach' })
     expect(sendNotification.mock.calls[0]![2]).toMatchObject({ urgency: 'high' })
+  })
+})
+
+describe('sendPushToUser with native devices', () => {
+  beforeEach(() => {
+    process.env.FCM_PROJECT_ID = 'veerify-test'
+    sendNotification.mockResolvedValue({})
+  })
+
+  it('delivers to both transports, and to either one alone', async () => {
+    state.rows = [row('a')]
+    state.devices = [device('b')]
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 2, total: 2 })
+
+    delete process.env.VAPID_PRIVATE_KEY
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 1, total: 1 })
+
+    process.env.VAPID_PRIVATE_KEY = 'priv'
+    delete process.env.FCM_PROJECT_ID
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 1, total: 1 })
+  })
+
+  it('keeps going when one transport fails', async () => {
+    state.failWebQuery = true
+    state.devices = [device('b')]
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 1, total: 1 })
+  })
+
+  it('sends the same link, truncation and urgency rules as Web Push', async () => {
+    state.devices = [device('a')]
+    await sendPushToUser('u1', { title: 't', body: 'x'.repeat(1000), link: '/\\evil.example', type: 'sla_breach' })
+    const content = sendFcmMessage.mock.calls[0]![2]
+    expect(content).toMatchObject({ link: '/dashboard', type: 'sla_breach', channelId: 'inbox', highPriority: true })
+    expect(content.body.length).toBe(400)
+  })
+
+  it('respects the push preference unless forced', async () => {
+    state.devices = [device('a', { notificationPreferences: { pushNotifications: false } })]
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 0, total: 1 })
+    expect((await sendPushToUser('u1', { title: 't' }, { force: true })).sent).toBe(1)
+  })
+
+  it('prunes only gone devices', async () => {
+    state.devices = [device('ok'), device('gone'), device('flaky')]
+    sendFcmMessage.mockImplementation(async (_config, token: string) => {
+      if (token === 'token-ok') return { ok: true }
+      return { ok: false, gone: token === 'token-gone' }
+    })
+    expect(await sendPushToUser('u1', { title: 't' })).toEqual({ sent: 1, total: 3 })
+    expect(state.deleted).toBe(1)
+  })
+
+  it('limits a test send to the named transport', async () => {
+    state.rows = [row('a')]
+    state.devices = [device('b')]
+    await sendPushToUser('u1', { title: 't' }, { deviceToken: 'token-b' })
+    expect(sendNotification).not.toHaveBeenCalled()
+    await sendPushToUser('u1', { title: 't' }, { endpoint: 'https://fcm.googleapis.com/fcm/send/a' })
+    expect(sendFcmMessage).toHaveBeenCalledTimes(1)
   })
 })

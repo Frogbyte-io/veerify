@@ -1,3 +1,4 @@
+import { isNativeApp } from '~/lib/native-app'
 import { registerServiceWorker } from '~/lib/push-client'
 import { PUSH_RECEIVED_EVENT, captureInstallPrompt, pwaInstall } from '~/lib/pwa-events'
 
@@ -10,7 +11,8 @@ export default defineNuxtPlugin(() => {
   // The server classifies the host per request (server/middleware/subdomain.ts → plugins/subdomain.server.ts);
   // build-time domains in runtimeConfig can still say `localhost` in a prebuilt image.
   if (useState('publicOrgSlug').value || useState('publicProjectSlug').value) return
-  if (!('serviceWorker' in navigator)) return
+  // The native app has its own push and needs no installable-app plumbing (`plugins/native-app.client.ts`).
+  if (isNativeApp() || !('serviceWorker' in navigator)) return
 
   window.addEventListener('beforeinstallprompt', captureInstallPrompt)
   window.addEventListener('appinstalled', () => {

@@ -21,6 +21,16 @@
         <Button variant="outline" size="sm" @click="load">Retry</Button>
       </div>
 
+      <p v-else-if="inApp && !pushAvailable" class="text-sm text-muted-foreground">
+        This build of the app has no push notifications.
+      </p>
+
+      <p v-else-if="inApp && !serverEnabled" class="text-sm text-muted-foreground">
+        Push notifications aren't set up on this Veerify server yet. An administrator needs to set
+        <code class="text-xs">FCM_PROJECT_ID</code>, <code class="text-xs">FCM_CLIENT_EMAIL</code> and
+        <code class="text-xs">FCM_PRIVATE_KEY</code>.
+      </p>
+
       <p v-else-if="!serverEnabled" class="text-sm text-muted-foreground">
         Push notifications aren't set up on this Veerify server yet. An administrator needs to set
         <code class="text-xs">VAPID_PUBLIC_KEY</code> and <code class="text-xs">VAPID_PRIVATE_KEY</code>.
@@ -67,7 +77,7 @@
             <Button
               v-else
               size="sm"
-              :disabled="isBusy || permission === 'denied'"
+              :disabled="isBusy || (!inApp && permission === 'denied')"
               data-testid="push-enable"
               @click="enable"
             >
@@ -80,7 +90,7 @@
       </div>
     </div>
 
-    <div v-if="!isLoading && canInstall" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <div v-if="!isLoading && !inApp && canInstall" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
       <p class="text-[13px] text-muted-foreground">
         Install Veerify as an app for quick access from your dock or home screen.
       </p>
@@ -103,6 +113,15 @@ import {
   registerSubscription,
   subscriptionMatchesKey,
 } from '~/lib/push-client'
+import {
+  disableNativePush,
+  enableNativePush,
+  getShellInfo,
+  isNativeApp,
+  nativePushPermission,
+  nativePushToken,
+  syncNativePush,
+} from '~/lib/native-app'
 import { promptInstall, pwaInstall } from '~/lib/pwa-events'
 
 export default {
@@ -118,6 +137,9 @@ export default {
       isBusy: false,
       actionError: '',
       serverEnabled: false,
+      // Inside the native app the same row drives FCM instead of Web Push.
+      inApp: false,
+      pushAvailable: false,
       publicKey: null,
       support: 'unsupported',
       permission: 'default',
@@ -136,6 +158,7 @@ export default {
           : 'This device is registered, but push is switched off for your account below.'
       }
       if (this.permission === 'denied') {
+        if (this.inApp) return 'Notifications are blocked. Allow them for Veerify in Android settings, then try again.'
         return 'Notifications are blocked. Allow them for this site in your browser or system settings, then reload.'
       }
       return 'Push notifications are off for this device.'
@@ -150,6 +173,11 @@ export default {
       this.loadError = false
       try {
         const res = await $fetch('/api/push/config')
+        this.inApp = isNativeApp()
+        if (this.inApp) {
+          await this.loadNative(Boolean(res.data?.native?.android))
+          return
+        }
         this.serverEnabled = Boolean(res.data?.enabled)
         this.publicKey = res.data?.publicKey || null
         this.support = pushSupport()
@@ -172,18 +200,32 @@ export default {
         this.isLoading = false
       }
     },
+    async loadNative(serverEnabled) {
+      this.serverEnabled = serverEnabled
+      this.support = 'supported'
+      this.pushAvailable = Boolean((await getShellInfo()).pushAvailable)
+      if (!this.pushAvailable || !serverEnabled) return
+      this.permission = await nativePushPermission()
+      // As on the web, only "on" once the server has the device.
+      this.subscribed = await syncNativePush({ ask: false }).catch(() => false)
+    },
     async enable() {
       this.isBusy = true
       this.actionError = ''
       try {
-        const subscription = await enablePush(this.publicKey)
-        this.subscribed = true
-        this.endpoint = subscription.endpoint
+        if (this.inApp) {
+          await enableNativePush()
+          this.subscribed = true
+        } else {
+          const subscription = await enablePush(this.publicKey)
+          this.subscribed = true
+          this.endpoint = subscription.endpoint
+        }
         toast.success('Push notifications enabled')
       } catch (error) {
         this.actionError = error?.data?.statusMessage || error?.message || 'Could not enable push notifications.'
       } finally {
-        this.permission = pushPermission()
+        this.permission = this.inApp ? await nativePushPermission().catch(() => 'default') : pushPermission()
         this.isBusy = false
       }
     },
@@ -191,7 +233,8 @@ export default {
       this.isBusy = true
       this.actionError = ''
       try {
-        await disablePush()
+        if (this.inApp) await disableNativePush()
+        else await disablePush()
         this.subscribed = false
         this.endpoint = null
       } catch {
@@ -204,7 +247,8 @@ export default {
       this.isBusy = true
       this.actionError = ''
       try {
-        const res = await $fetch('/api/push/test', { method: 'POST', body: { endpoint: this.endpoint } })
+        const body = this.inApp ? { deviceToken: nativePushToken() } : { endpoint: this.endpoint }
+        const res = await $fetch('/api/push/test', { method: 'POST', body })
         if (res.data?.sent > 0) toast.success('Test notification sent')
         else this.actionError = 'This device did not accept the notification. Turn push off and on again.'
       } catch {

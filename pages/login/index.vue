@@ -14,8 +14,8 @@
           <span class="bg-card text-muted-foreground relative z-10 px-2"> Or continue with email </span>
         </div>
 
-        <!-- Login Method Toggle -->
-        <div class="flex rounded-md bg-muted p-0.5">
+        <!-- Login Method Toggle. Not in the native app: a magic link would open in the browser. -->
+        <div v-if="!inApp" class="flex rounded-md bg-muted p-0.5">
           <button
             type="button"
             class="flex-1 rounded-[5px] px-3 py-1 text-[13px] font-medium transition-colors"
@@ -155,6 +155,7 @@ import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import { authClient } from '~/lib/auth-client'
+import { isNativeApp } from '~/lib/native-app'
 import { resolvePostAuthRedirectTarget, resolveSafeRedirectTarget } from '~/lib/auth-redirect'
 
 export default {
@@ -167,6 +168,8 @@ export default {
       error: '',
       loginMethod: 'password',
       magicLinkSent: false,
+      // Set after mount: the server render cannot know it runs in the native app.
+      inApp: false,
       // False until Vue has hydrated. The submit buttons are `type="submit"`
       // inside a `@submit.prevent` form, so a click landing before hydration
       // performs a NATIVE form submission: the page reloads to `/login?`, the
@@ -189,6 +192,7 @@ export default {
   },
   mounted() {
     this.isHydrated = true
+    this.inApp = isNativeApp()
     const redirect = this.$route.query.redirect
     if (typeof redirect === 'string' && redirect) {
       this.requestedRedirect = redirect
