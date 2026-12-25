@@ -867,6 +867,7 @@ export default {
       // Feedback on the GitHub App per project (07C2): `{ mode, connection, appConfigured }`.
       githubApps: {},
       githubApp: null,
+      githubAppRequestId: 0,
       githubPendingTimer: null,
       githubPendingChecks: 0,
       feedbackRequestId: 0,
@@ -1291,7 +1292,12 @@ export default {
       }
     },
 
+    /** Only the latest request, for the project still shown, sets the column: a late answer is another project's (#240). */
     async loadGithubApp() {
+      const requestId = ++this.githubAppRequestId
+      const { project, isAll } = this
+      const current = () =>
+        requestId === this.githubAppRequestId && project?.id === this.project?.id && isAll === this.isAll
       const load = async (slug) => {
         try {
           const response = await $fetch(`/api/projects/${slug}/feedback-github`)
@@ -1303,10 +1309,11 @@ export default {
       if (this.isAll) {
         this.githubApp = null
         const entries = await Promise.all(this.scopeProjectList.map(async (p) => [p.id, await load(p.slug)]))
-        this.githubApps = Object.fromEntries(entries)
+        if (current()) this.githubApps = Object.fromEntries(entries)
         return
       }
-      this.githubApp = this.project?.slug ? await load(this.project.slug) : null
+      const app = project?.slug ? await load(project.slug) : null
+      if (current()) this.githubApp = app
     },
 
     async moveToProduct(item, productId) {

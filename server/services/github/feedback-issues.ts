@@ -930,20 +930,29 @@ export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map
 export async function githubStateOfFeedback(feedbackIds: string[]): Promise<{
   issues: Map<string, FeedbackGithubIssueRef>
   pending: Map<string, string | null>
+  posts: Map<string, { status: string; updatedAt: Date }>
 }> {
   const issues = new Map<string, FeedbackGithubIssueRef>()
   const pending = new Map<string, string | null>()
-  if (!feedbackIds.length) return { issues, pending }
+  // The posts' status of the same moment (#237): the worker links the issue and moves the post in one transaction, so
+  // a caller that read the post earlier takes these instead of pairing the new issue with the old status.
+  const posts = new Map<string, { status: string; updatedAt: Date }>()
+  if (!feedbackIds.length) return { issues, pending, posts }
   await db.transaction(
     async (tx) => {
       for (const chunk of chunksOf(feedbackIds)) {
         await issuesOfChunk(chunk, issues, tx)
         await pendingOfChunk(chunk, pending, tx)
+        const rows = await tx
+          .select({ id: feedback.id, status: feedback.status, updatedAt: feedback.updatedAt })
+          .from(feedback)
+          .where(inArray(feedback.id, chunk))
+        for (const { id, ...post } of rows) posts.set(id, post)
       }
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   )
-  return { issues, pending }
+  return { issues, pending, posts }
 }
 
 async function issuesOfChunk(feedbackIds: string[], found: Map<string, FeedbackGithubIssueRef>, exec: Db | Tx = db) {

@@ -263,3 +263,31 @@ test('the detail page renders the description as markdown and files the post on 
   await expect(github.getByTestId('feedback-detail-github-issue')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('with filing off, deleting the last post that has an issue hides the GitHub column', async ({ page }) => {
+  test.slow()
+  await setup(page)
+  const saved = await page.request.put(`/api/projects/${SLUG}/feedback-github`, {
+    data: { mode: 'off', connectionId: null, autoCreate: false },
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  // Keep one post with an issue and one without.
+  const plain = await postFeedback(page, `No issue ${RUN}`)
+  const posts = await db.select({ id: feedback.id }).from(feedback).where(eq(feedback.projectId, projectId))
+  const withIssue = posts.map((post) => post.id).filter((id) => id !== plain)
+  const last = withIssue.pop()!
+  for (const id of withIssue) {
+    const removed = await page.request.delete(`/api/feedback/${id}`)
+    expect(removed.ok(), await removed.text()).toBeTruthy()
+  }
+
+  await page.goto('/feedback', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('feedback-view-table').click({ timeout: 90_000 })
+  const column = page.getByRole('columnheader', { name: 'GitHub' })
+  await expect(column).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId(`feedback-item-delete-${last}`).click()
+  await page.getByTestId('feedback-delete-confirm').click()
+  await expect(page.getByTestId(`feedback-item-delete-${last}`)).toHaveCount(0)
+  await expect(page.getByTestId(`feedback-item-delete-${plain}`)).toBeVisible()
+  await expect(column).toHaveCount(0)
+})
