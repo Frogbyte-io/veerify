@@ -295,7 +295,15 @@ test('the detail page links a post to an existing issue and unlinks it', async (
   const github = page.getByTestId('feedback-detail-github')
   const dialog = page.getByTestId('feedback-github-link-dialog')
   const result = dialog.getByTestId(`feedback-github-link-issue-${issue.number}`)
-  await github.getByTestId('feedback-detail-github-link').click({ timeout: 90_000 })
+  await expect(github.getByTestId('feedback-detail-github-link')).toBeVisible({ timeout: 90_000 })
+  // The buttons leave the row's label readable in the narrow side column.
+  const label = (await github.getByText('GitHub', { exact: true }).boundingBox())!
+  const create = (await github.getByTestId('feedback-detail-github-create').boundingBox())!
+  const link = (await github.getByTestId('feedback-detail-github-link').boundingBox())!
+  expect(Math.min(create.x, link.x)).toBeGreaterThanOrEqual(label.x + label.width)
+  await github.scrollIntoViewIfNeeded()
+  await shot(page, '17-github-row')
+  await github.getByTestId('feedback-detail-github-link').click()
   await dialog.getByTestId('feedback-github-link-search').fill('Detail filing')
   await expect(result).toBeDisabled({ timeout: 30_000 })
   await expect(result).toContainText('linked to another post')

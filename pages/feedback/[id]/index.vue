@@ -459,7 +459,7 @@
                   <Icon name="lucide:unlink" class="h-3.5 w-3.5" />
                 </Button>
               </div>
-              <div v-else-if="canFileOnGithub || canLinkGithub" class="flex flex-wrap justify-end gap-2">
+              <div v-else-if="canFileOnGithub || canLinkGithub" class="flex flex-col items-end gap-2">
                 <Button
                   v-if="canFileOnGithub"
                   variant="outline"
