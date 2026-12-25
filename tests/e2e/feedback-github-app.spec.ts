@@ -276,6 +276,69 @@ test('the detail page renders the description as markdown and files the post on 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
+test('the detail page links a post to an existing issue and unlinks it', async ({ page }) => {
+  test.slow()
+  await setup(page)
+  const saved = await page.request.put(`/api/projects/${SLUG}/feedback-github`, {
+    data: { mode: 'issue_only', connectionId, autoCreate: false },
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  // The issue the previous test's post created: unlinked there, it is free for this one.
+  const issue = issueTitled(`Detail filing ${RUN}`)!
+  const [earlier] = await db
+    .select({ id: feedbackGithubIssue.feedbackId })
+    .from(feedbackGithubIssue)
+    .where(eq(feedbackGithubIssue.issueNodeId, issue.node_id))
+  const id = await postFeedback(page, `Reported again ${RUN}`)
+
+  await page.goto(`/feedback/${id}`, { waitUntil: 'domcontentloaded' })
+  const github = page.getByTestId('feedback-detail-github')
+  const dialog = page.getByTestId('feedback-github-link-dialog')
+  const result = dialog.getByTestId(`feedback-github-link-issue-${issue.number}`)
+  await expect(github.getByTestId('feedback-detail-github-link')).toBeVisible({ timeout: 90_000 })
+  // The buttons leave the row's label readable in the narrow side column.
+  const label = (await github.getByText('GitHub', { exact: true }).boundingBox())!
+  const create = (await github.getByTestId('feedback-detail-github-create').boundingBox())!
+  const link = (await github.getByTestId('feedback-detail-github-link').boundingBox())!
+  expect(Math.min(create.x, link.x)).toBeGreaterThanOrEqual(label.x + label.width)
+  await github.scrollIntoViewIfNeeded()
+  await shot(page, '17-github-row')
+  await github.getByTestId('feedback-detail-github-link').click()
+  await dialog.getByTestId('feedback-github-link-search').fill('Detail filing')
+  await expect(result).toBeDisabled({ timeout: 30_000 })
+  await expect(result).toContainText('linked to another post')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  const freed = await page.request.delete(`/api/feedback/${earlier!.id}/github-issue`)
+  expect(freed.ok(), await freed.text()).toBeTruthy()
+  await github.getByTestId('feedback-detail-github-link').click()
+  await dialog.getByTestId('feedback-github-link-search').fill(`#${issue.number}`)
+  await expect(result).toBeEnabled({ timeout: 30_000 })
+  await shot(page, '17-link-github-issue')
+  await result.click()
+  await expect(github.getByTestId('feedback-detail-github-issue')).toHaveText(`#${issue.number}`)
+  await expect(github.getByTestId('feedback-detail-github-state')).toHaveText('Open')
+  await expect(page.getByTestId('feedback-detail-status-select')).toHaveValue('in_progress')
+  await shot(page, '17-linked-github-issue')
+
+  await github.getByTestId('feedback-detail-github-unlink').click()
+  await page.getByTestId('feedback-detail-github-unlink-confirm').click()
+  await expect(github.getByTestId('feedback-detail-github-link')).toBeVisible()
+  await expect(github.getByTestId('feedback-detail-github-issue')).toHaveCount(0)
+  expect(issue.state).toBe('open')
+
+  // The row's two buttons and the dialog fit on a phone.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await github.getByTestId('feedback-detail-github-link').click()
+  await expect(dialog.getByTestId(`feedback-github-link-issue-${issue.number}`)).toBeVisible({ timeout: 30_000 })
+  await shot(page, '17-link-github-issue-phone')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  // Linked again: the next test needs posts with an issue.
+  await dialog.getByTestId(`feedback-github-link-issue-${issue.number}`).click()
+  await expect(github.getByTestId('feedback-detail-github-issue')).toBeVisible()
+})
+
 test('with filing off, deleting the last post that has an issue hides the GitHub column', async ({ page }) => {
   test.slow()
   await setup(page)

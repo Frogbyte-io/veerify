@@ -89,24 +89,27 @@ export async function linkTaskFeedback(
   return tx ? run(tx) : db.transaction(run)
 }
 
+/** Removes a post's link to a task (404 without one). Pass `tx` to unlink inside a caller's transaction. */
 export async function unlinkTaskFeedback(
   projectId: string,
   taskId: string,
   feedbackId: string,
-  actorUserId: string
+  actorUserId: string,
+  tx?: Tx
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    await lockLiveTask(tx, projectId, taskId)
-    const removed = await tx
+  const run = async (t: Tx) => {
+    await lockLiveTask(t, projectId, taskId)
+    const removed = await t
       .delete(taskFeedbackLink)
       .where(and(eq(taskFeedbackLink.taskId, taskId), eq(taskFeedbackLink.feedbackId, feedbackId)))
       .returning({ feedbackId: taskFeedbackLink.feedbackId })
     if (!removed.length) fail(404, 'Feedback not linked to this task')
-    const [post] = await tx.select({ title: feedback.title }).from(feedback).where(eq(feedback.id, feedbackId))
-    await recordTaskActivity(tx, taskId, actorUserId, [
+    const [post] = await t.select({ title: feedback.title }).from(feedback).where(eq(feedback.id, feedbackId))
+    await recordTaskActivity(t, taskId, actorUserId, [
       { kind: 'feedback_unlinked', data: { feedbackId, title: post?.title ?? null } },
     ])
-  })
+  }
+  return tx ? run(tx) : db.transaction(run)
 }
 
 /**

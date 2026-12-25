@@ -31,6 +31,11 @@ import {
   reconcileFeedbackIssues,
   updateFeedbackGithubSettings,
 } from '../../server/services/github/feedback-issues'
+import {
+  linkFeedbackToIssue,
+  searchLinkableIssues,
+  unlinkFeedbackIssue,
+} from '../../server/services/github/feedback-link'
 import { clearEtagCache } from '../../server/services/github/issues-api'
 import { rateLimitOf } from '../../server/services/github/http'
 import type { SyncOpRow } from '../../server/services/github/outbox'
@@ -1043,6 +1048,192 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       expect(
         feedbackConnectionProblem({ ...connection, syncDirection: 'both' }, { suspendedAt: null }, 'issue_only')
       ).toBeNull()
+    })
+  })
+
+  describe('existing issues (#17)', () => {
+    const find = (query = '') => searchLinkableIssues(config, { project: proj(), userId: fx.memberId, query })
+    const link = (feedbackId: string, number: number, userId = fx.memberId, connectionId = conn.two) =>
+      linkFeedbackToIssue(config, { project: proj(), feedbackId, userId, connectionId, number })
+    const unlink = (feedbackId: string) =>
+      unlinkFeedbackIssue({ projectId: fx.proj.id, feedbackId, userId: fx.memberId })
+    const close = async (issue: any, reason = 'completed') => {
+      Object.assign(issue, {
+        state: 'closed',
+        state_reason: reason,
+        updated_at: new Date(Date.now() + 60_000).toISOString(),
+      })
+      await deliver('issues', { action: 'closed', issue })
+    }
+
+    beforeEach(() => choose('issue_only', conn.two, false))
+
+    it('finds open and closed issues by words, number and address, only in the chosen repository', async () => {
+      const word = `needle${randomUUID().slice(0, 6)}`
+      const open = github.addIssue(repo, { title: `${word} one` })
+      const closed = github.addIssue(repo, { title: `${word} two`, state: 'closed' })
+      const found = await find(word)
+      expect(found.repository).toEqual({ connectionId: conn.two, fullName: 'acme/web' })
+      expect(found.issues.map((item) => [item.number, item.state])).toEqual([
+        [closed.number, 'closed'],
+        [open.number, 'open'],
+      ])
+      expect((await find(`#${open.number}`)).issues.map((item) => item.number)).toEqual([open.number])
+      expect((await find(`https://github.com/acme/web/issues/${open.number}`)).issues[0]!.number).toBe(open.number)
+      // Without a query: the open ones.
+      const numbers = (await find()).issues.map((item) => item.number)
+      expect(numbers).toContain(open.number)
+      expect(numbers).not.toContain(closed.number)
+      expect((await find('nothing-like-this')).issues).toEqual([])
+    })
+
+    it('links an open issue: the post moves to in progress and a close on GitHub completes it', async () => {
+      const issue = github.addIssue(repo, { title: 'Known crash' })
+      const row = await post()
+      expect(await link(row.id, issue.number)).toEqual({ issueNumber: issue.number, taskId: null })
+      expect(await issueRowOf(row.id)).toMatchObject({
+        state: 'linked',
+        issueNumber: issue.number,
+        issueNodeId: issue.node_id,
+        createdByUserId: fx.memberId,
+      })
+      expect(await statusOf(row.id)).toBe('in_progress')
+      expect((await githubIssuesOfFeedback([row.id])).get(row.id)).toMatchObject({ issueNumber: issue.number })
+      await close(issue)
+      expect(await statusOf(row.id)).toBe('completed')
+    })
+
+    it('links a closed issue without touching the status', async () => {
+      const issue = github.addIssue(repo, { title: 'Done long ago', state: 'closed' })
+      const row = await post()
+      await link(row.id, issue.number)
+      expect((await issueRowOf(row.id))!.issueOpen).toBe(false)
+      expect(await statusOf(row.id)).toBe('open')
+    })
+
+    it('one issue per post and one post per issue, also when two people link at once', async () => {
+      const [first, second] = [github.addIssue(repo, { title: 'A' }), github.addIssue(repo, { title: 'B' })]
+      const [a, b] = [await post(), await post()]
+      await link(a.id, first.number)
+      await expect(link(a.id, second.number)).rejects.toMatchObject({ statusCode: 409 })
+      await expect(link(b.id, first.number)).rejects.toMatchObject({ statusCode: 409 })
+      expect((await find(`${first.number}`)).issues[0]).toMatchObject({ taken: true })
+      expect((await find(`${second.number}`)).issues[0]).toMatchObject({ taken: false })
+      const c = await post()
+      const race = await Promise.allSettled([link(b.id, second.number), link(c.id, second.number)])
+      expect(race.map((item) => item.status).sort()).toEqual(['fulfilled', 'rejected'])
+    })
+
+    it('links posts through the task that has the issue, and unlinking disconnects the task', async () => {
+      const issue = github.addIssue(repo, { title: 'Task has it' })
+      const taskId = randomUUID()
+      await db.insert(task).values({
+        id: taskId,
+        projectId: fx.proj.id,
+        number: 900_000 + issue.number,
+        title: 'Task has it',
+        type: 'task',
+        status: 'todo',
+        priority: 'none',
+        position: issue.number,
+        createdByUserId: fx.ownerId,
+      })
+      await db.insert(taskGithubIssue).values({
+        id: randomUUID(),
+        taskId,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        issueNumber: issue.number,
+        issueId: issue.id,
+        issueNodeId: issue.node_id,
+        state: 'linked',
+        snapTitle: 'Task has it',
+      })
+      const [a, b] = [await post(), await post()]
+      expect((await link(a.id, issue.number)).taskId).toBe(taskId)
+      expect((await link(b.id, issue.number)).taskId).toBe(taskId)
+      expect(await issueRowOf(a.id)).toBeUndefined()
+      expect((await githubIssuesOfFeedback([b.id])).get(b.id)).toMatchObject({ issueNumber: issue.number })
+      expect(await unlink(a.id)).toEqual({ taskIds: [taskId] })
+      const left = await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
+      expect(left.map((item) => item.feedbackId)).toEqual([b.id])
+    })
+
+    it('unlinks: the post keeps its status, later changes do not reach it, and it can be linked again', async () => {
+      const issue = github.addIssue(repo, { title: 'Wrong one' })
+      const row = await post()
+      await link(row.id, issue.number)
+      expect(await unlink(row.id)).toEqual({ taskIds: [] })
+      expect(await issueRowOf(row.id)).toBeUndefined()
+      await expect(unlink(row.id)).rejects.toMatchObject({ statusCode: 404 })
+      await close(issue)
+      expect(await statusOf(row.id)).toBe('in_progress')
+      await link(row.id, issue.number)
+      expect((await issueRowOf(row.id))!.issueNumber).toBe(issue.number)
+    })
+
+    it('replaces a create that sent nothing (its op then does nothing), but not one that may have', async () => {
+      const issue = github.addIssue(repo, { title: 'Exists already' })
+      const row = await post()
+      await file(row, 'issue_only', conn.two, { autoCreate: false })
+      await expect(unlink(row.id)).rejects.toMatchObject({ statusCode: 409 })
+      await link(row.id, issue.number)
+      await runWorker()
+      // Other tests' filings may be due too: this post's own title must not have been created.
+      expect([...repo.issues.values()].filter((item) => item.title === row.title)).toEqual([])
+      expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.feedbackId, row.id))).toEqual([])
+      expect((await issueRowOf(row.id))!.issueNumber).toBe(issue.number)
+
+      const other = await post()
+      await file(other, 'issue_only', conn.two, { autoCreate: false })
+      const second = github.addIssue(repo, { title: 'Another' })
+      await db
+        .update(feedbackGithubIssue)
+        .set({ createAttemptAt: new Date(), createAttemptId: randomUUID() })
+        .where(eq(feedbackGithubIssue.feedbackId, other.id))
+      await expect(link(other.id, second.number)).rejects.toMatchObject({ statusCode: 409 })
+      await db.delete(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, other.id))
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.feedbackId, other.id))
+    })
+
+    it('refuses an issue that is not there, a stale repository, people without access and feedback off', async () => {
+      const issue = github.addIssue(repo, { title: 'Guarded' })
+      const row = await post()
+      await expect(link(row.id, 999_999)).rejects.toMatchObject({ statusCode: 404 })
+      await expect(link(row.id, issue.number, fx.memberId, conn.one)).rejects.toMatchObject({ statusCode: 409 })
+      await expect(link(row.id, issue.number, randomUUID())).rejects.toMatchObject({ statusCode: 403 })
+      await choose('off')
+      await expect(link(row.id, issue.number)).rejects.toMatchObject({ statusCode: 409 })
+      await expect(find()).rejects.toMatchObject({ statusCode: 409 })
+      expect(await issueRowOf(row.id)).toBeUndefined()
+    })
+
+    it('a private repository needs sharing confirmed; a one-way one can be linked to', async () => {
+      const issue = github.addIssue(repo, { title: 'Secret plan' })
+      const row = await post()
+      repo.visibility = 'private'
+      clearEtagCache()
+      try {
+        await expect(find()).rejects.toMatchObject({ statusCode: 409 })
+        await expect(link(row.id, issue.number)).rejects.toMatchObject({ statusCode: 409 })
+      } finally {
+        repo.visibility = 'public'
+        clearEtagCache()
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public', syncDirection: 'from_github' })
+          .where(eq(githubRepoConnection.id, conn.two))
+      }
+      try {
+        await link(row.id, issue.number)
+        expect((await issueRowOf(row.id))!.state).toBe('linked')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ syncDirection: 'both' })
+          .where(eq(githubRepoConnection.id, conn.two))
+      }
     })
   })
 })

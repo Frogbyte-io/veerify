@@ -2504,6 +2504,49 @@ export const openapiPaths = {
     }
   },
   "/api/feedback/{id}/github-issue": {
+    "delete": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Unlink a post's GitHub issue",
+      "description": "Removes the link between the post and the GitHub issue it shows. The issue stays on GitHub and the post keeps its status. A task that carries the same issue is disconnected from the post too (the task itself stays). Anyone who can open the project (Feedback tool on). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "unlinkFeedbackGithubIssue",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ taskIds } (tasks disconnected from the post)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the post's project, or the Feedback tool is off"
+        },
+        "404": {
+          "description": "Feedback not found, or it has no GitHub issue"
+        },
+        "409": {
+          "description": "The issue is still being created"
+        }
+      }
+    },
     "post": {
       "tags": [
         "Feedback"
@@ -2544,6 +2587,144 @@ export const openapiPaths = {
         },
         "409": {
           "description": "Not filed on the App, an issue exists already, the repository cannot take issues, or the GitHub settings changed meanwhile (try again)\n"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Link a post to an existing GitHub issue",
+      "description": "Links the post to an issue of the repository the project sends its feedback to (find one with `GET /api/feedback/{id}/github-issues`). An issue that is a task of the project already is linked through that task; any other issue can be linked to one post. Nothing is written to GitHub. An open issue moves an open post to in progress, and closing the issue on GitHub later completes the post; linking a closed issue leaves the post's status alone. Anyone who can open the project (Feedback tool on). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "linkFeedbackGithubIssue",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "connectionId",
+                "number"
+              ],
+              "properties": {
+                "connectionId": {
+                  "type": "string",
+                  "description": "`repository.connectionId` of the search"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ issueNumber, taskId } (`taskId` when linked through a task, else null)"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the post's project, or the Feedback tool is off"
+        },
+        "404": {
+          "description": "Feedback not found, or the issue is not in the repository"
+        },
+        "409": {
+          "description": "The post has an issue already, another post is linked to this issue, feedback does not go to GitHub, or the repository cannot be read now\n"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/feedback/{id}/github-issues": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Find a GitHub issue to link to a post",
+      "description": "Up to 20 issues, open and closed, of the repository the project sends its feedback to (Feedback settings → GitHub), read with the GitHub app's installation token. `q` is an issue number (`12`, `#12`), the address of an issue in that repository, or words to find in titles and bodies; without it the newest open issues are listed. `taken` issues are linked to another post already. Link one with `PUT /api/feedback/{id}/github-issue`, passing `repository.connectionId` back. Anyone who can open the project (Feedback tool on). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "searchFeedbackGithubIssues",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "schema": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "repository { connectionId, fullName }, issues[] ({ number, title, url, state, taken })"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the post's project, or the Feedback tool is off"
+        },
+        "404": {
+          "description": "Feedback not found"
+        },
+        "409": {
+          "description": "Feedback does not go to GitHub, or the repository cannot be read now (access lost, the app suspended, sharing not confirmed)"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }

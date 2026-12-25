@@ -1442,7 +1442,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
 }
 
 /** Project access for `userId`, with the project, workspace membership and project membership rows locked `for share`. */
-async function lockProjectAccess(tx: Tx, projectId: string, userId: string): Promise<boolean> {
+export async function lockProjectAccess(tx: Tx, projectId: string, userId: string): Promise<boolean> {
   const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
   if (!proj) return false
   await tx
