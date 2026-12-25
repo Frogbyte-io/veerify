@@ -103,7 +103,8 @@ with "GitHub sign-in isn't available on this server".
 - A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
   themselves in Settings → Integrations. One GitHub account belongs to one Veerify user (unique index), and a Veerify
   user has at most one GitHub account (`allowGithubAccountCreate`, an account create hook; a second link answers
-  `target_has_github`).
+  `target_has_github`). Unique indexes enforce one GitHub account and one password per user when requests race;
+  `server/services/auth/account-adapter.ts` turns their refusals into the same answers (#234).
 - better-auth never removes someone's last way to sign in. When GitHub is someone's only sign-in, Disconnect opens a
   dialog that sets a password first (`POST /api/user/password`: a sign-in from the last 24 hours, measured from the
   session's creation; the account's email is told), then unlinks. With an older sign-in it offers the email link to

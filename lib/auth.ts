@@ -10,6 +10,7 @@ import { restoreLastContext } from '../server/utils/last-context'
 import { critterAvatarUrl, randomCritterSeed } from './critter-avatar'
 import { betterAuthSecrets } from '../server/utils/auth-secrets'
 import { readGithubAppConfig } from '../server/services/github/config'
+import { withAccountConflicts } from '../server/services/auth/account-adapter'
 import {
   forgetGithubIdentity,
   recordGithubIdentity,
@@ -150,19 +151,21 @@ export const auth = betterAuth({
   // Versioned secrets for non-destructive rotation: each key keeps its version for as long as data encrypted with it
   // exists (OAuth tokens, two-factor secrets). Versions come from env; rotation steps in server/utils/auth-secrets.ts.
   secrets: betterAuthSecrets(betterAuthSecret),
-  database: drizzleAdapter(db, {
-    provider: 'pg',
-    schema: {
-      user: schema.user,
-      session: schema.session,
-      account: schema.account,
-      verification: schema.verification,
-      organization: schema.organization,
-      member: schema.member,
-      invitation: schema.invitation,
-      twoFactor: schema.twoFactor,
-    },
-  }),
+  database: withAccountConflicts(
+    drizzleAdapter(db, {
+      provider: 'pg',
+      schema: {
+        user: schema.user,
+        session: schema.session,
+        account: schema.account,
+        verification: schema.verification,
+        organization: schema.organization,
+        member: schema.member,
+        invitation: schema.invitation,
+        twoFactor: schema.twoFactor,
+      },
+    })
+  ),
   // Claim imported posts, comments and votes only on a verification event (server/services/imports/claim.ts):
   // - `emailVerification.afterEmailVerification` (below): the verify-email link, including a confirmed email change;
   // - `create.after`: a user created already verified (social sign-up asserting a verified email, magic-link sign-up);
@@ -203,7 +206,10 @@ export const auth = betterAuth({
       // One GitHub account per user (server/services/auth/github-move.ts).
       create: {
         before: async (account) => ((await allowGithubAccountCreate(account)) ? undefined : false),
-        after: async (account) => recordGithubIdentity(account),
+        // Null when the database refused a second GitHub account (account-adapter.ts).
+        after: async (account: Parameters<typeof recordGithubIdentity>[0] | null) => {
+          if (account) await recordGithubIdentity(account)
+        },
       },
       update: {
         after: async (account) => {

@@ -65,6 +65,14 @@ export const account = pgTable(
     githubAccountIdx: uniqueIndex('account_github_account_idx')
       .on(table.providerId, table.accountId)
       .where(sql`${table.providerId} = 'github'`),
+    // One GitHub account and one password per user, also when two requests race (#234, migration 0136 checks first).
+    // Refusals are answered in server/services/auth/account-adapter.ts.
+    userGithubIdx: uniqueIndex('account_user_github_idx')
+      .on(table.userId)
+      .where(sql`${table.providerId} = 'github'`),
+    userCredentialIdx: uniqueIndex('account_user_credential_idx')
+      .on(table.userId)
+      .where(sql`${table.providerId} = 'credential'`),
   })
 )
 

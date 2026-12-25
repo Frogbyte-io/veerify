@@ -85,9 +85,14 @@ export async function allowGithubAccountCreate(input: { providerId: string; acco
     )
     .limit(1)
   if (!other) return true
+  markSecondGithubRefused()
+  return false
+}
+
+/** The callback being handled gets `target_has_github` (here, and when the database refused the row: account-adapter.ts). */
+export function markSecondGithubRefused() {
   const scope = githubCallbackScope.getStore()
   if (scope) scope.secondGithubRefused = true
-  return false
 }
 
 /** Records that `userId` asked to move the GitHub account of the Connect GitHub with this OAuth `state` to them. */
@@ -129,7 +134,8 @@ export async function moveGithubAccount(
     if (!request) return { moved: false, reason: 'no_request' }
     const targetUserId = request.userId
 
-    // The target's user row first, then the GitHub account row: two moves to one target run one after the other.
+    // The target's user row first, then the GitHub account row: two moves to one target run one after the other, and a
+    // Connect GitHub of the target finishing right now is waited for (its insert holds the user row it refers to).
     await tx.select({ id: user.id }).from(user).where(eq(user.id, targetUserId)).for('update')
     const [row] = await tx
       .select({ id: account.id, userId: account.userId })
