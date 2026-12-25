@@ -187,7 +187,7 @@ describe('inbox snooze (real Postgres)', () => {
     const policyId = `snooze_sla_${run}`
     await db
       .insert(slaPolicy)
-      .values({ id: policyId, projectId: ids.project, name: 'By priority', conditions: {}, escalation: [] })
+      .values({ id: policyId, projectId: ids.project, name: 'By priority', conditions: {}, escalation: {} })
     await db.insert(slaTarget).values([
       { id: `${policyId}_n`, slaPolicyId: policyId, priority: 'normal', metric: 'resolution', targetMinutes: 600 },
       { id: `${policyId}_h`, slaPolicyId: policyId, priority: 'high', metric: 'resolution', targetMinutes: 60 },
