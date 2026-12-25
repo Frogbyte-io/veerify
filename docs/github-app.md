@@ -252,6 +252,13 @@ it can be connected from there too) and whether every new post is filed automati
 token; the post moves from open to in progress once the issue exists, and closing the issue completes the post (not
 planned closes it). A post gets at most one issue.
 
+The post's page can also **link an existing issue** of that repository (search by words, number or address; #17), also in
+a GitHub → Veerify only repository, since nothing is written to GitHub. An issue that is a task of the project is linked
+through the task, which several posts may share; any other issue belongs to one post. An open issue moves an open post to
+in progress and closing it completes the post; linking a closed one leaves the status alone. Unlinking keeps the issue
+and the post's status, and disconnects a task with the same issue from the post. A private repository needs its sharing
+confirmed first, because its issue titles are shown.
+
 The older per-project OAuth integration (and its move to the App) was removed in Stage 07D (#186): its tables,
 routes, webhook and `GITHUB_CLIENT_*` variables are gone, and nothing of it is migrated.
 

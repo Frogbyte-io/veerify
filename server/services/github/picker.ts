@@ -87,7 +87,7 @@ function fail(statusCode: number, code: string, message: string): never {
   })
 }
 
-interface PickerConnection {
+export interface PickerConnection {
   id: string
   projectId: string
   installationRowId: string
@@ -100,7 +100,7 @@ interface PickerConnection {
 }
 
 /** The project's connection, usable for reading issues now (409 with the reason otherwise). */
-async function usableConnection(proj: { id: string; organizationId: string }, connectionId: string) {
+export async function usableConnection(proj: { id: string; organizationId: string }, connectionId: string) {
   const [row] = await db
     .select({ connection: githubRepoConnection, installation: githubInstallation })
     .from(githubRepoConnection)
@@ -128,7 +128,7 @@ async function usableConnection(proj: { id: string; organizationId: string }, co
   } satisfies PickerConnection
 }
 
-async function readContext(config: GithubAppConfig, connection: PickerConnection): Promise<CallContext> {
+export async function readContext(config: GithubAppConfig, connection: PickerConnection): Promise<CallContext> {
   const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
   return { config, auth: auth.auth, quotaKey: connection.installationRowId }
 }
@@ -137,7 +137,7 @@ async function readContext(config: GithubAppConfig, connection: PickerConnection
  * The repository as GitHub says now (by id): its current name and visibility. Issue content is shown or imported only
  * when the connection may share it at that visibility (a repository made private needs the admin's confirmation).
  */
-async function currentRepository(ctx: CallContext, connection: PickerConnection) {
+export async function currentRepository(ctx: CallContext, connection: PickerConnection) {
   const found = await getRepository(ctx, connection.repoId)
   if (!found || found.id !== connection.repoId || !found.full_name) {
     fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')

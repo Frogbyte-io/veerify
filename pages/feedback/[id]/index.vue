@@ -431,29 +431,58 @@
               </span>
             </SettingsRow>
             <SettingsRow v-if="showGithubRow" label="GitHub" data-testid="feedback-detail-github">
-              <a
-                v-if="item.githubIssue?.issueUrl"
-                :href="item.githubIssue.issueUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 text-sm hover:underline"
-                data-testid="feedback-detail-github-issue"
-              >
-                <Icon name="lucide:github" class="h-3.5 w-3.5" />
-                #{{ item.githubIssue.issueNumber }}
-              </a>
-              <Button
-                v-else-if="canFileOnGithub"
-                variant="outline"
-                size="sm"
-                :disabled="isFilingGithub"
-                :title="item.githubPending?.error || undefined"
-                data-testid="feedback-detail-github-create"
-                @click="fileOnGithub"
-              >
-                <Icon v-if="isFilingGithub" name="lucide:loader-2" class="mr-2 h-3.5 w-3.5 animate-spin" />
-                {{ githubActionLabel }}
-              </Button>
+              <div v-if="item.githubIssue?.issueUrl" class="flex items-center gap-2">
+                <a
+                  :href="item.githubIssue.issueUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 text-sm hover:underline"
+                  data-testid="feedback-detail-github-issue"
+                >
+                  <Icon name="lucide:github" class="h-3.5 w-3.5" />
+                  #{{ item.githubIssue.issueNumber }}
+                </a>
+                <Badge
+                  :variant="item.githubIssue.issueState === 'open' ? 'success' : 'muted'"
+                  data-testid="feedback-detail-github-state"
+                >
+                  {{ item.githubIssue.issueState === 'open' ? 'Open' : 'Closed' }}
+                </Badge>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Unlink GitHub issue"
+                  title="Unlink GitHub issue"
+                  data-testid="feedback-detail-github-unlink"
+                  @click="showUnlinkDialog = true"
+                >
+                  <Icon name="lucide:unlink" class="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <div v-else-if="canFileOnGithub || canLinkGithub" class="flex flex-wrap justify-end gap-2">
+                <Button
+                  v-if="canFileOnGithub"
+                  variant="outline"
+                  size="sm"
+                  :disabled="isFilingGithub"
+                  :title="item.githubPending?.error || undefined"
+                  data-testid="feedback-detail-github-create"
+                  @click="fileOnGithub"
+                >
+                  <Icon v-if="isFilingGithub" name="lucide:loader-2" class="mr-2 h-3.5 w-3.5 animate-spin" />
+                  {{ githubActionLabel }}
+                </Button>
+                <Button
+                  v-if="canLinkGithub"
+                  variant="outline"
+                  size="sm"
+                  :disabled="isFilingGithub"
+                  data-testid="feedback-detail-github-link"
+                  @click="showLinkDialog = true"
+                >
+                  Link existing issue
+                </Button>
+              </div>
               <span
                 v-else-if="item.githubPending"
                 :class="['text-xs', item.githubPending.error ? 'text-destructive' : 'text-muted-foreground']"
@@ -489,6 +518,7 @@
 
           <FeedbackLinkedTasks
             v-if="canManageFeedback && item.project?.id"
+            :key="linkedTasksKey"
             :project-id="item.project.id"
             :feedback-id="item.id"
             :feedback-title="item.title"
@@ -632,6 +662,38 @@
         </DialogContent>
       </Dialog>
 
+      <FeedbackGithubLinkDialog
+        v-if="canManageFeedback"
+        v-model:open="showLinkDialog"
+        :feedback-id="item.id"
+        :repository-name="githubApp?.connection?.repoFullName"
+        @linked="onGithubLinkChanged"
+      />
+
+      <Dialog :open="showUnlinkDialog" @update:open="showUnlinkDialog = $event">
+        <DialogContent class="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Unlink GitHub issue</DialogTitle>
+            <DialogDescription>
+              Issue #{{ item.githubIssue?.issueNumber }} stays on GitHub, but its changes no longer update this post. If
+              a task has the same issue, the post is disconnected from that task too.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" :disabled="isUnlinkingGithub" @click="showUnlinkDialog = false">Cancel</Button>
+            <Button
+              variant="destructive"
+              :disabled="isUnlinkingGithub"
+              data-testid="feedback-detail-github-unlink-confirm"
+              @click="unlinkGithub"
+            >
+              <Icon v-if="isUnlinkingGithub" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              Unlink
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog :open="showDeleteDialog" @update:open="showDeleteDialog = $event">
         <DialogContent class="sm:max-w-[420px]">
           <DialogHeader>
@@ -671,6 +733,10 @@ export default {
       // The project's feedback → GitHub on the App (07C2): `{ mode, connection, appConfigured }`, members only.
       githubApp: null,
       isFilingGithub: false,
+      showLinkDialog: false,
+      showUnlinkDialog: false,
+      isUnlinkingGithub: false,
+      linkedTasksKey: 0,
       githubPendingTimer: null,
       // Bumped to stop a running watch (unmount, or a new watch); a poll in flight then schedules nothing
       githubPendingRun: 0,
@@ -736,13 +802,23 @@ export default {
   computed: {
     showGithubRow() {
       return Boolean(
-        this.canManageFeedback && (this.item?.githubIssue || this.item?.githubPending || this.githubAppReady())
+        this.canManageFeedback && (this.item?.githubIssue || this.item?.githubPending || this.canLinkGithub)
       )
     },
     /** Only through the GitHub App (07C2); on its way: nothing to do; stopped with a reason: filing again resumes it. */
     canFileOnGithub() {
       if (this.item?.githubIssue || (this.item?.githubPending && !this.item.githubPending.error)) return false
       return this.githubAppReady()
+    },
+    /**
+     * An existing issue can be linked (#17): nothing is written to GitHub, so a repository that syncs GitHub → Veerify
+     * only works too.
+     */
+    canLinkGithub() {
+      if (this.item?.githubIssue || (this.item?.githubPending && !this.item.githubPending.error)) return false
+      const app = this.githubApp
+      if (!app?.appConfigured || app.mode === 'off' || !app.connection) return false
+      return !app.connection.problem || app.connection.problem === 'one_way'
     },
     githubActionLabel() {
       if (this.item?.githubPending?.error) return 'Retry GitHub issue'
@@ -840,6 +916,27 @@ export default {
         toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
       } finally {
         this.isFilingGithub = false
+      }
+    },
+
+    /** Linking and unlinking may go through a task that has the issue, so the linked tasks load again too. */
+    async onGithubLinkChanged() {
+      this.linkedTasksKey++
+      await this.refreshGithubState()
+    },
+
+    async unlinkGithub() {
+      if (this.isUnlinkingGithub) return
+      this.isUnlinkingGithub = true
+      try {
+        await $fetch(`/api/feedback/${this.item.id}/github-issue`, { method: 'DELETE' })
+        this.showUnlinkDialog = false
+        toast.success('GitHub issue unlinked')
+        await this.onGithubLinkChanged()
+      } catch (err) {
+        toast.error(err?.data?.error?.message || 'Could not unlink the GitHub issue')
+      } finally {
+        this.isUnlinkingGithub = false
       }
     },
 
