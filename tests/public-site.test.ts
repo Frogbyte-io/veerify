@@ -31,6 +31,7 @@ function snapshot(overrides: Partial<PublicProjectSnapshot> = {}): PublicProject
       description: 'Rockets for everyone',
       customDomain: null,
       settings: null,
+      hiddenFeedbackStatuses: [],
       updatedAt: new Date('2026-10-01'),
     },
     products: [

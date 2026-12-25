@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   updated: null as Record<string, unknown> | null,
   selectRows: [] as unknown[],
+  stored: [] as unknown[],
+  hidden: [] as string[],
+  history: [] as unknown[],
   notifyProjectMembers: vi.fn(async () => [] as string[]),
   notifyFeedbackSubscribers: vi.fn(async () => {}),
   queueDiscordEvent: vi.fn(),
@@ -11,20 +14,37 @@ const mocks = vi.hoisted(() => ({
   sendStatusChangeNotificationEmail: vi.fn(async () => {}),
 }))
 
-vi.mock('~/server/database/drizzle', () => {
-  const chain = (result: () => unknown) => {
-    const node: Record<string, unknown> = {}
-    for (const name of ['from', 'where', 'set']) node[name] = () => node
-    node.returning = async () => [result()]
-    node.then = (resolve: (value: unknown) => unknown) => resolve(mocks.selectRows)
-    return node
-  }
-  return {
-    db: {
-      update: () => chain(() => mocks.updated),
-      select: () => chain(() => null),
+vi.mock('~/server/database/drizzle', async () => {
+  const { feedback, project } = await import('~/server/database/schema/feedback')
+  const rowsOf = (table: unknown) =>
+    table === feedback
+      ? mocks.stored
+      : table === project
+        ? [{ hiddenFeedbackStatuses: mocks.hidden }]
+        : mocks.selectRows
+  const db = {
+    select: () => {
+      let table: unknown
+      const node: Record<string, unknown> = {
+        from: (t: unknown) => ((table = t), node),
+        where: () => node,
+        for: () => node,
+        then: (resolve: (value: unknown) => unknown) => resolve(rowsOf(table)),
+      }
+      return node
     },
+    update: () => {
+      const node: Record<string, unknown> = {
+        set: () => node,
+        where: () => node,
+        returning: async () => (mocks.updated ? [mocks.updated] : []),
+      }
+      return node
+    },
+    insert: () => ({ values: async (rows: unknown[]) => void mocks.history.push(...rows) }),
+    transaction: (run: (tx: unknown) => unknown) => run(db),
   }
+  return { db }
 })
 vi.mock('~/server/utils/notifications', () => ({
   notifyProjectMembers: mocks.notifyProjectMembers,
@@ -45,6 +65,9 @@ const actor = { id: 'u1', name: 'Mara' }
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.selectRows = []
+  mocks.stored = [fb]
+  mocks.hidden = []
+  mocks.history = []
 })
 
 describe('changeFeedbackStatus', () => {
@@ -54,6 +77,7 @@ describe('changeFeedbackStatus', () => {
     expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
     expect(mocks.queueDiscordEvent).not.toHaveBeenCalled()
     expect(mocks.onFeedbackStatusChanged).not.toHaveBeenCalled()
+    expect(mocks.history).toEqual([])
   })
 
   it('notifies members, Discord, linked contacts and the review hook once on a change', async () => {
@@ -72,6 +96,36 @@ describe('changeFeedbackStatus', () => {
     )
     expect(mocks.notifyLinkedFeedbackContacts).toHaveBeenCalledTimes(1)
     expect(mocks.onFeedbackStatusChanged).toHaveBeenCalledWith('f1')
+    expect(mocks.history).toEqual([
+      expect.objectContaining({
+        feedbackId: 'f1',
+        fromStatus: 'planned',
+        toStatus: 'completed',
+        source: 'user',
+        actorUserId: 'u1',
+      }),
+    ])
+  })
+
+  it('a move to a private status is told to the team only', async () => {
+    mocks.hidden = ['completed']
+    mocks.selectRows = [{ email: 'fan@example.test', notifyChannel: 'email', token: 't' }]
+    mocks.updated = { id: 'f1', projectId: 'p1', title: 'Dark mode', status: 'completed' }
+    await changeFeedbackStatus(fb, 'completed', actor)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(mocks.notifyProjectMembers).toHaveBeenCalledTimes(1)
+    expect(mocks.queueDiscordEvent).toHaveBeenCalledTimes(1)
+    expect(mocks.onFeedbackStatusChanged).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyFeedbackSubscribers).not.toHaveBeenCalled()
+    expect(mocks.sendStatusChangeNotificationEmail).not.toHaveBeenCalled()
+    expect(mocks.notifyLinkedFeedbackContacts).not.toHaveBeenCalled()
+
+    mocks.hidden = ['closed']
+    await changeFeedbackStatus(fb, 'completed', actor)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(mocks.notifyFeedbackSubscribers).toHaveBeenCalledTimes(1)
+    expect(mocks.sendStatusChangeNotificationEmail).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyLinkedFeedbackContacts).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -86,7 +140,7 @@ describe('allowedFeedbackStatuses', () => {
 
 describe('changeFeedbackStatus onlyFromCurrent', () => {
   it('writes and sends nothing when the post changed meanwhile', async () => {
-    mocks.updated = undefined as never
+    mocks.stored = [{ ...(fb as object), status: 'closed' }]
     expect(await changeFeedbackStatus(fb, 'completed', actor, { onlyFromCurrent: true })).toBeNull()
     expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
   })
@@ -94,7 +148,7 @@ describe('changeFeedbackStatus onlyFromCurrent', () => {
 
 describe('changeFeedbackStatus on a deleted post', () => {
   it('answers 404 like the route lookup and sends nothing', async () => {
-    mocks.updated = undefined as never
+    mocks.stored = []
     await expect(changeFeedbackStatus(fb, 'completed', actor)).rejects.toMatchObject({ statusCode: 404 })
     expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
   })

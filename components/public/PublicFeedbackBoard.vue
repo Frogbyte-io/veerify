@@ -38,17 +38,9 @@
           <p class="text-sm text-muted-foreground">Total</p>
           <p class="text-2xl font-bold">{{ projectData.stats.total }}</p>
         </div>
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-sm text-muted-foreground">Open</p>
-          <p class="text-2xl font-bold text-orange-600">{{ projectData.stats.open }}</p>
-        </div>
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-sm text-muted-foreground">In Progress</p>
-          <p class="text-2xl font-bold text-blue-600">{{ projectData.stats.inProgress }}</p>
-        </div>
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-sm text-muted-foreground">Completed</p>
-          <p class="text-2xl font-bold text-green-600">{{ projectData.stats.completed }}</p>
+        <div v-for="tile in statusTiles" :key="tile.value" class="rounded-lg border bg-card p-4">
+          <p class="text-sm text-muted-foreground">{{ tile.label }}</p>
+          <p class="text-2xl font-bold" :class="tile.class">{{ tile.count }}</p>
         </div>
       </div>
 
@@ -63,8 +55,8 @@
             @change="onFiltersChange"
           >
             <option value="">All Status</option>
-            <option v-for="status in statusFilterOptions" :key="status.value" :value="status.value">
-              {{ status.label }}
+            <option v-for="status in statuses" :key="status.value" :value="status.value">
+              {{ status.name }}
             </option>
           </select>
 
@@ -837,19 +829,13 @@
 </template>
 
 <script>
+import { toast } from 'vue-sonner'
 import { feedbackBoardQuery, publicApiBase, publicCache, publicCacheKey, publicCacheScope } from '~/lib/public-cache'
 import { publicBoardFiltersQuery, readPublicBoardFilters } from '~/lib/feedback-filters'
 import { feedbackIdFromRef } from '~/lib/public-site-path'
 
 const FEEDBACK_DETAILS_PREFETCH_CACHE_TTL_MS = 30_000
 const FEEDBACK_DETAILS_PREFETCH_LIMIT = 3
-
-const STATUS_FILTER_OPTIONS = [
-  { value: 'open', label: 'Open' },
-  { value: 'in_progress', label: 'In Progress' },
-  { value: 'planned', label: 'Planned' },
-  { value: 'completed', label: 'Completed' },
-]
 
 const FEEDBACK_TYPE_OPTIONS = [
   { value: 'feature_request', label: 'Feature Request' },
@@ -903,7 +889,7 @@ export default {
       isAdmin: false,
       // Kept in the address, so a filtered board can be shared (lib/feedback-filters.ts)
       filters: readPublicBoardFilters(this.$route.query, {
-        statuses: STATUS_FILTER_OPTIONS.map((status) => status.value),
+        statuses: (this.projectData.statuses || []).map((status) => status.value),
         categoryIds: (this.projectData.categories || []).map((category) => category.id),
         tags: FEEDBACK_TYPE_OPTIONS.map((tag) => tag.value),
       }),
@@ -929,7 +915,6 @@ export default {
         closed: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
         declined: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
       },
-      statusFilterOptions: STATUS_FILTER_OPTIONS,
       feedbackTypeOptions: FEEDBACK_TYPE_OPTIONS,
     }
   },
@@ -955,6 +940,18 @@ export default {
     },
     products() {
       return this.projectData.products || []
+    },
+    // The project's statuses that are shown publicly
+    statuses() {
+      return this.projectData.statuses || []
+    },
+    statusTiles() {
+      const { stats } = this.projectData
+      return [
+        { value: 'open', label: 'Open', count: stats.open, class: 'text-orange-600' },
+        { value: 'in_progress', label: 'In Progress', count: stats.inProgress, class: 'text-blue-600' },
+        { value: 'completed', label: 'Completed', count: stats.completed, class: 'text-green-600' },
+      ].filter((tile) => this.statuses.some((status) => status.value === tile.value))
     },
     // A board URL that names a product which does not exist (or is not public)
     productMissing() {
@@ -1117,10 +1114,13 @@ export default {
 
       this.isSubmitting = true
       try {
-        await $fetch(this.feedbackApiPath, {
+        const response = await $fetch(this.feedbackApiPath, {
           method: 'POST',
           body: payload,
         })
+        if (response?.data?.isPublic === false) {
+          toast.success('Thanks! Your feedback will appear here once the team has reviewed it.')
+        }
         this.$refs.attachmentPicker?.clear()
         this.attachmentState = { ids: [], busy: false }
         this.showSubmitDialog = false
@@ -1400,15 +1400,11 @@ export default {
       }
     },
     formatStatus(status) {
-      const map = {
-        open: 'Open',
-        in_progress: 'In Progress',
-        planned: 'Planned',
-        completed: 'Completed',
-        closed: 'Closed',
-        declined: 'Declined',
-      }
-      return map[status] || status
+      const name = this.statuses.find((item) => item.value === status)?.name
+      if (name) return name
+      // Not in the public list: the author's own post in a private status, or a status removed since
+      const words = String(status || '').replace(/_/g, ' ')
+      return words.charAt(0).toUpperCase() + words.slice(1)
     },
     feedbackTypeLabel(value) {
       const option = this.feedbackTypeOptions.find((item) => item.value === value)

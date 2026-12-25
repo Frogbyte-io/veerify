@@ -47,6 +47,7 @@ import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { autoFileNewFeedback, lockForAutoFiling, type FiledFeedback } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { requirePublicFeedbackBoard } from '~/server/utils/feedback-access'
+import { isPublicFeedbackStatus } from '~/server/utils/feedback-public-status'
 
 const submitFeedbackSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200, 'Title too long'),
@@ -183,6 +184,8 @@ export default defineEventHandler(async (event) => {
     productId: created.productId,
     title: created.title,
     status: created.status,
+    // False when the project keeps new posts private until the team moves them to a public status
+    isPublic: isPublicFeedbackStatus(proj, created.status),
     createdAt: created.createdAt,
   })
 })

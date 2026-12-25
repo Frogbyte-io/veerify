@@ -40,6 +40,7 @@ import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { feedbackStatus } from '~/server/database/schema/feedback'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { isPublicFeedbackStatus } from '~/server/utils/feedback-public-status'
 import { validateBody } from '~/server/utils/validation'
 import { requireProjectStatusAccess, toStatusValue } from '~/server/utils/project-statuses'
 
@@ -105,5 +106,5 @@ export default defineEventHandler(async (event) => {
     .returning()
 
   setResponseStatus(event, 201)
-  return createSuccessResponse(created)
+  return createSuccessResponse({ ...created, isPublic: isPublicFeedbackStatus(project, value) })
 })

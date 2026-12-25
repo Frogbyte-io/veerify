@@ -81,7 +81,11 @@ async function fillAndSubmitFeedback(page: Page, opts: { title: string; body: st
 
   // Click the submit button inside the dialog
   const dialogSubmit = page.locator('[role="dialog"] button', { hasText: 'Submit' }).last()
+  const answer = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url().endsWith('/feedback')
+  )
   await dialogSubmit.click()
+  expect((await answer).status()).toBe(201)
 
   // Wait for the dialog to close and feedback list to reload
   await expect(page.locator('[role="dialog"]')).not.toBeVisible({ timeout: 15_000 })

@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackAttachment, product, project } from '~/server/database/schema/feedback'
 import { hasProjectAccess } from '~/server/utils/project-access'
+import { isPublicFeedbackStatus } from '~/server/utils/feedback-public-status'
 import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getAnonSession } from '~/server/utils/anonymous-session'
 import {
@@ -83,7 +84,7 @@ export async function loadFeedbackAttachmentContext(
     isAuthor,
     // The public board only exists for public products of public projects
     projectIsPublic: proj.isPublic && prod?.isPublic === true,
-    feedbackIsHidden: fb.isHidden,
+    feedbackIsHidden: fb.isHidden || !isPublicFeedbackStatus(proj, fb.status),
     feedbackIsSupportDerived: fb.metadata?.source === 'support_conversation',
   })
   return { feedback: fb, project: proj, actor, isTeamMember, isAuthor, access }

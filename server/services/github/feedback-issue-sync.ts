@@ -104,7 +104,7 @@ export async function markFeedbackInProgress(tx: Tx, feedbackIds: string[]): Pro
   const changes: FeedbackChange[] = []
   for (const post of posts) {
     if (!(await allowedFeedbackStatuses(post.projectId, tx)).includes('in_progress')) continue
-    const updated = await writeFeedbackStatus(tx, post, 'in_progress', { onlyFromCurrent: true })
+    const updated = await writeFeedbackStatus(tx, post, 'in_progress', 'github')
     if (updated && updated.status !== post.status) changes.push({ before: post, updated })
   }
   return changes
@@ -120,7 +120,7 @@ export async function completeForClose(
   if (!post || post.status === COMPLETED || post.status === 'closed') return []
   const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
   if (!(await allowedFeedbackStatuses(post.projectId, tx)).includes(status)) return []
-  const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })
+  const updated = await writeFeedbackStatus(tx, post, status, 'github')
   return updated && updated.status !== post.status ? [{ before: post, updated }] : []
 }
 

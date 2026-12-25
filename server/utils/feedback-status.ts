@@ -1,10 +1,15 @@
 import { createError } from 'h3'
 import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { feedback, feedbackStatus, feedbackSubscription } from '~/server/database/schema/feedback'
+import { feedback, feedbackStatus, feedbackSubscription, project } from '~/server/database/schema/feedback'
 import { sendStatusChangeNotificationEmail } from '~/lib/email'
 import { onFeedbackStatusChanged } from '~/server/services/marketing/reviews/hooks'
 import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
+import {
+  isPublicFeedbackStatus,
+  recordFeedbackStatusChanges,
+  type FeedbackStatusSource,
+} from '~/server/utils/feedback-public-status'
 import { createLogger } from '~/server/utils/logger'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
@@ -38,27 +43,14 @@ export async function changeFeedbackStatus(
   actor: { id: string; name: string },
   options: { onlyFromCurrent?: boolean } = {}
 ): Promise<FeedbackRow | null> {
-  const updated = await writeFeedbackStatus(db, fb, status, options)
-  if (!updated || updated.status === fb.status) return updated
-  await announceFeedbackStatusChange(fb, updated, actor)
-  return updated
-}
-
-/**
- * The write half of `changeFeedbackStatus`, on `executor` (a transaction, so the change commits or rolls back with the
- * caller's other writes). Call `announceFeedbackStatusChange` once it has committed and the status changed.
- */
-export async function writeFeedbackStatus(
-  executor: Pick<typeof db, 'update'>,
-  fb: FeedbackRow,
-  status: string,
-  options: { onlyFromCurrent?: boolean } = {}
-): Promise<FeedbackRow | null> {
-  const id = fb.id
-  const now = new Date()
-  const match = options.onlyFromCurrent ? and(eq(feedback.id, id), eq(feedback.status, fb.status)) : eq(feedback.id, id)
-  const [updated] = await executor.update(feedback).set({ status, updatedAt: now }).where(match).returning()
-  if (!updated) {
+  const change = await db.transaction(async (tx) => {
+    // The status being replaced, not the one the caller read: the history and the notices name it.
+    const [before] = await tx.select().from(feedback).where(eq(feedback.id, fb.id)).for('no key update')
+    if (!before || (options.onlyFromCurrent && before.status !== fb.status)) return null
+    const updated = await writeFeedbackStatus(tx, before, status, { userId: actor.id })
+    return updated ? { before, updated } : null
+  })
+  if (!change) {
     if (options.onlyFromCurrent) return null
     // Deleted between the caller's lookup and this update: same answer as the lookup would give.
     throw createError({
@@ -67,12 +59,38 @@ export async function writeFeedbackStatus(
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
     })
   }
+  if (change.updated.status !== change.before.status) {
+    await announceFeedbackStatusChange(change.before, change.updated, actor)
+  }
+  return change.updated
+}
+
+/**
+ * The write half of `changeFeedbackStatus`, in the caller's transaction, with the change added to the post's history.
+ * Writes only while the status is still `fb.status`; otherwise (someone changed it meanwhile) the result is null. Call
+ * `announceFeedbackStatusChange` once it has committed and the status changed.
+ */
+export async function writeFeedbackStatus(
+  executor: Pick<typeof db, 'update' | 'insert'>,
+  fb: FeedbackRow,
+  status: string,
+  source: FeedbackStatusSource
+): Promise<FeedbackRow | null> {
+  const now = new Date()
+  const [updated] = await executor
+    .update(feedback)
+    .set({ status, updatedAt: now })
+    .where(and(eq(feedback.id, fb.id), eq(feedback.status, fb.status)))
+    .returning()
+  if (!updated) return null
+  await recordFeedbackStatusChanges(executor, [{ feedbackId: fb.id, from: fb.status, to: status }], source, now)
   return updated
 }
 
 /**
  * Tells everyone the feedback status route tells about a status change (`fb` before, `updated` after): project
- * members, subscribers (in-app and email), Discord, linked support contacts and the marketing review hook.
+ * members, subscribers (in-app and email), Discord, linked support contacts and the marketing review hook. Moved to a
+ * status the project keeps private, only the team hears of it: members, Discord and the review hook.
  */
 export async function announceFeedbackStatusChange(
   fb: FeedbackRow,
@@ -80,7 +98,11 @@ export async function announceFeedbackStatusChange(
   actor: { id: string; name: string }
 ): Promise<void> {
   const id = fb.id
-  const subscribedEmails = new Set<string>()
+  const [proj] = await db
+    .select({ hiddenFeedbackStatuses: project.hiddenFeedbackStatuses })
+    .from(project)
+    .where(eq(project.id, fb.projectId))
+  const tellPublic = !proj || isPublicFeedbackStatus(proj, updated.status)
   const notifParams = {
     type: 'status_change' as const,
     title: `Status changed to "${updated.status}"`,
@@ -94,10 +116,9 @@ export async function announceFeedbackStatusChange(
   // In-app notifications for team members, then for non-team-member subscribers (app/both
   // channel) so a subscribed team member is not notified (and pushed) twice. Not awaited.
   void notifyProjectMembers(fb.projectId, actor.id, notifParams).then((memberIds) =>
-    notifyFeedbackSubscribers(id, actor.id, memberIds, {
-      ...notifParams,
-      projectId: fb.projectId,
-    })
+    tellPublic
+      ? notifyFeedbackSubscribers(id, actor.id, memberIds, { ...notifParams, projectId: fb.projectId })
+      : undefined
   )
   queueDiscordEvent(fb.projectId, {
     type: 'status_change',
@@ -106,6 +127,21 @@ export async function announceFeedbackStatusChange(
     to: updated.status,
     actorName: actor.name,
   })
+
+  if (tellPublic) await tellPublicOfStatusChange(fb, updated, actor)
+
+  // Marketing review requests for shipped statuses. Never throws into this flow.
+  await onFeedbackStatusChanged(id)
+}
+
+/** Emails subscribers and the contacts of linked support conversations. */
+async function tellPublicOfStatusChange(
+  fb: FeedbackRow,
+  updated: FeedbackRow,
+  actor: { id: string; name: string }
+): Promise<void> {
+  const id = fb.id
+  const subscribedEmails = new Set<string>()
 
   // Email notifications for subscribers (email/both channel)
   try {
@@ -155,7 +191,4 @@ export async function announceFeedbackStatusChange(
     actorUserId: actor.id,
     actorName: actor.name,
   })
-
-  // Marketing review requests for shipped statuses. Never throws into this flow.
-  await onFeedbackStatusChanged(id)
 }

@@ -258,6 +258,18 @@ Public boards load their data in the browser, so the server adds a machine-reada
   items), published changelog entries, and only tools that are on. Snapshots are cached for 60 s per project.
 - New public pages: add them to `lib/public-site-path.ts` and the renderers in `server/services/public-site/render.ts`.
 
+### Private feedback statuses and status history
+
+`project.hidden_feedback_statuses` (values, built-in ones too; Feedback settings → Statuses, `PUT
+/api/projects/[slug]/statuses/visibility`) keeps posts in those statuses off every public page.
+
+- A public reader of feedback uses `publicFeedbackCondition(project)` (lists) or `requirePublicFeedback` (one post) and
+  `listPublicStatuses`, never `is_hidden` alone. Members, and the author on the post itself, still see them.
+- Write a status only through `changeFeedbackStatus`, or `writeFeedbackStatus` in your own transaction: they add the
+  change to `feedback_status_change`. Bulk writes call `recordFeedbackStatusChanges` in the same transaction.
+- A move to a private status is announced to the team only, not to subscribers or linked support contacts.
+- List filters live in the address (`lib/feedback-filters.ts`), on `/feedback` and on the public board.
+
 ### Discord notifications
 
 Projects post events to Discord through incoming webhooks (Project settings → Integrations). Details: `docs/discord.md`.

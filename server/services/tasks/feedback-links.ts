@@ -175,7 +175,7 @@ export async function completeFeedbackForGithubClose(
     .for('no key update', { of: feedback })
   const changes: { before: FeedbackRow; updated: FeedbackRow }[] = []
   for (const { post } of pending) {
-    const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })
+    const updated = await writeFeedbackStatus(tx, post, status, 'github')
     if (updated && updated.status !== post.status) changes.push({ before: post, updated })
   }
   return changes

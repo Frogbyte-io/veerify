@@ -37,7 +37,20 @@
               <p class="font-medium text-sm">{{ status.name }}</p>
               <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
             </div>
+            <Badge v-if="status.isPublic === false" variant="warning">Private</Badge>
             <Badge variant="muted">System</Badge>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="isReordering || savingVisibility === status.value"
+              :data-testid="`status-visibility-${status.value}`"
+              :aria-pressed="status.isPublic !== false"
+              :aria-label="`Show ${status.name} publicly`"
+              :title="status.isPublic === false ? 'Private: click to show publicly' : 'Public: click to make private'"
+              @click="toggleVisibility(status)"
+            >
+              <Icon :name="status.isPublic === false ? 'lucide:eye-off' : 'lucide:eye'" class="w-4 h-4" />
+            </Button>
           </div>
         </div>
       </div>
@@ -83,12 +96,25 @@
               <div class="flex items-center gap-2">
                 <p class="font-medium text-sm">{{ status.name }}</p>
                 <Badge v-if="status.isDefault" variant="muted">Default</Badge>
+                <Badge v-if="status.isPublic === false" variant="warning">Private</Badge>
                 <code class="text-xs text-muted-foreground bg-muted px-1 py-0.5 rounded">{{ status.value }}</code>
               </div>
               <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
             </div>
           </div>
           <div class="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="isReordering || savingVisibility === status.value"
+              :data-testid="`status-visibility-${status.value}`"
+              :aria-pressed="status.isPublic !== false"
+              :aria-label="`Show ${status.name} publicly`"
+              :title="status.isPublic === false ? 'Private: click to show publicly' : 'Public: click to make private'"
+              @click="toggleVisibility(status)"
+            >
+              <Icon :name="status.isPublic === false ? 'lucide:eye-off' : 'lucide:eye'" class="w-4 h-4" />
+            </Button>
             <Button variant="ghost" size="sm" :disabled="isReordering" @click="openEditDialog(status)">
               <Icon name="lucide:pencil" class="w-4 h-4" />
             </Button>
@@ -105,6 +131,15 @@
         </div>
       </div>
     </SettingsSection>
+
+    <p class="text-[13px] text-muted-foreground" data-testid="status-visibility-note">
+      Posts in a private status stay off the public board, roadmap and changelog, and subscribers are not told when a
+      post moves to one. Your team still sees them.
+      <template v-if="openIsPrivate"
+        >New posts start as Open, which is private: they appear publicly once you move them to a public
+        status.</template
+      >
+    </p>
 
     <!-- Create/Edit Status Dialog -->
     <Dialog :open="showStatusDialog" @update:open="showStatusDialog = $event">
@@ -230,6 +265,7 @@ export default {
       isSavingStatus: false,
       isDeletingStatus: false,
       isReordering: false,
+      savingVisibility: '',
       draggedStatusId: null,
       dragOverStatusId: null,
       statusForm: {
@@ -259,6 +295,9 @@ export default {
       if (this.resourceState?.status !== 'error') return null
       return this.resourceState?.error || 'Failed to load statuses'
     },
+    openIsPrivate() {
+      return this.localStatuses.some((status) => status.value === 'open' && status.isPublic === false)
+    },
     isUsingDefaults() {
       return this.localStatuses.length > 0 && this.localStatuses[0].id === null
     },
@@ -287,6 +326,25 @@ export default {
       const latestStatuses = await this.refresh()
       this.emitStatuses(Array.isArray(latestStatuses) ? latestStatuses : [])
     },
+    async toggleVisibility(status) {
+      if (this.savingVisibility) return
+      const isPublic = status.isPublic === false
+      this.savingVisibility = status.value
+      try {
+        const response = await $fetch(`/api/projects/${this.project.slug}/statuses/visibility`, {
+          method: 'PUT',
+          body: { value: status.value, isPublic },
+        })
+        this.emitStatuses(response?.data || [])
+        toast.success(isPublic ? `${status.name} is now public` : `${status.name} is now private`)
+      } catch (err) {
+        console.error('Error changing status visibility:', err)
+        toast.error(err?.data?.error?.message || 'Failed to change who sees this status')
+      } finally {
+        this.savingVisibility = ''
+      }
+    },
+
     openCreateDialog() {
       this.editingStatus = null
       this.statusForm = { name: '', color: '#6b7280', description: '' }

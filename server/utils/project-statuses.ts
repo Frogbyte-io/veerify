@@ -1,4 +1,8 @@
 import type { H3Event } from 'h3'
+import { asc, eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { feedbackStatus, type project } from '~/server/database/schema/feedback'
+import { isPublicFeedbackStatus } from './feedback-public-status'
 import { requireProjectCategoryAccess, type ProjectSlugAccessOptions } from './project-categories'
 
 // Default system statuses returned when a project has no custom statuses
@@ -44,6 +48,26 @@ export const SYSTEM_STATUSES = [
     isDefault: false,
   },
 ]
+
+/**
+ * The project's statuses in order, custom ones or else the system ones (null ids), each with `isPublic`: whether its
+ * posts appear on public pages.
+ */
+export async function listProjectStatuses(proj: Pick<typeof project.$inferSelect, 'id' | 'hiddenFeedbackStatuses'>) {
+  const custom = await db
+    .select()
+    .from(feedbackStatus)
+    .where(eq(feedbackStatus.projectId, proj.id))
+    .orderBy(asc(feedbackStatus.sortOrder), asc(feedbackStatus.createdAt))
+  const statuses =
+    custom.length > 0 ? custom : SYSTEM_STATUSES.map((s) => ({ ...s, id: null, projectId: proj.id, createdAt: null }))
+  return statuses.map((status) => ({ ...status, isPublic: isPublicFeedbackStatus(proj, status.value) }))
+}
+
+/** `listProjectStatuses` without the ones kept private. */
+export async function listPublicStatuses(proj: Pick<typeof project.$inferSelect, 'id' | 'hiddenFeedbackStatuses'>) {
+  return (await listProjectStatuses(proj)).filter((status) => status.isPublic)
+}
 
 export function toStatusValue(name: string) {
   return name

@@ -45,6 +45,12 @@ export const project = pgTable(
     accessMode: text('access_mode').$type<ProjectAccessMode>().default('workspace').notNull(),
     kind: text('kind').$type<ProjectKind>().default('standard').notNull(),
     settings: jsonb('settings').$type<Record<string, any>>(),
+    // Feedback status values whose posts stay off every public page (server/utils/feedback-public-status.ts). A column,
+    // not a setting: the built-in statuses have no rows, and public pages receive `settings`.
+    hiddenFeedbackStatuses: text('hidden_feedback_statuses')
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
@@ -403,6 +409,31 @@ export const feedback = pgTable(
     importedPersonIdx: index('feedback_imported_person_idx')
       .on(table.importedPersonId)
       .where(sql`${table.importedPersonId} IS NOT NULL`),
+  })
+)
+
+// A post's status changes, oldest first with `created_at`. Written with the change (`recordFeedbackStatusChanges`);
+// changes from before this table existed are not in it.
+export const feedbackStatusChange = pgTable(
+  'feedback_status_change',
+  {
+    id: text('id').primaryKey(),
+    feedbackId: text('feedback_id')
+      .notNull()
+      .references(() => feedback.id, { onDelete: 'cascade' }),
+    fromStatus: text('from_status').notNull(),
+    toStatus: text('to_status').notNull(),
+    // 'user': `actorUserId` (null once that account is deleted)
+    source: text('source').$type<'user' | 'github' | 'import'>().notNull(),
+    actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    feedbackCreatedAtIdx: index('feedback_status_change_feedback_created_at_idx').on(table.feedbackId, table.createdAt),
+    actorIdx: index('feedback_status_change_actor_idx').on(table.actorUserId),
+    validSource: check('feedback_status_change_source_check', sql`${table.source} in ('user','github','import')`),
   })
 )
 

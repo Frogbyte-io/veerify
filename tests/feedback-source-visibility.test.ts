@@ -31,7 +31,7 @@ vi.mock('~/server/utils/project-access', () => ({
     return { id: 'p1', settings: { feedbackEnabled: true } }
   }),
   requirePublicProject: vi.fn(async () => undefined),
-  resolvePublicProject: vi.fn(async () => ({ project: { id: 'p1' } })),
+  resolvePublicProject: vi.fn(async () => ({ project: { id: 'p1', hiddenFeedbackStatuses: [] } })),
   requirePublicProduct: vi.fn(async () => ({ id: 'prod-1' })),
 }))
 vi.mock('~/server/utils/feedback-access', () => ({

@@ -4,9 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
-import { feedback, product, project } from '../../server/database/schema/feedback'
+import { feedback, feedbackStatusChange, product, project } from '../../server/database/schema/feedback'
 import { changelogEntry, changelogEntryProduct } from '../../server/database/schema/changelog'
 import { resolveFeedbackListScope } from '../../server/utils/feedback-access'
+import { changeFeedbackStatus } from '../../server/utils/feedback-status'
 import { listEntries } from '../../server/services/changelog/entries'
 import { listPublishedEntries } from '../../server/services/changelog/public'
 
@@ -114,6 +115,61 @@ describe('feedback list scope', () => {
   it('anonymous callers and non-members only see non-hidden items of public products', async () => {
     expect(await visibleFeedbackIds([ids.pubProject], null)).toEqual([ids.fbVisible])
     expect(await visibleFeedbackIds([ids.pubProject], ids.outsider)).toEqual([ids.fbVisible])
+  })
+
+  it('leaves out statuses a project keeps private, per project, but not for its members (#14)', async () => {
+    const other = { project: `scope_other_${key}`, product: `scope_other_p_${key}`, post: `scope_fb_other_${key}` }
+    const closed = `scope_fb_closed_${key}`
+    await db.insert(project).values({
+      id: other.project,
+      organizationId: ids.org,
+      slug: 'other',
+      name: 'Other',
+      isPublic: true,
+    })
+    await db
+      .insert(product)
+      .values({ id: other.product, projectId: other.project, name: 'O', slug: 'o', isPublic: true, sortOrder: 0 })
+    await db.insert(feedback).values([
+      { id: closed, projectId: ids.pubProject, productId: ids.prodA, title: 'Closed here', status: 'closed' },
+      { id: other.post, projectId: other.project, productId: other.product, title: 'Closed there', status: 'closed' },
+    ])
+    const scope = [ids.pubProject, other.project]
+    try {
+      expect(await visibleFeedbackIds(scope, null)).toEqual([ids.fbVisible, closed, other.post].sort())
+      await db
+        .update(project)
+        .set({ hiddenFeedbackStatuses: ['closed'] })
+        .where(eq(project.id, ids.pubProject))
+      expect(await visibleFeedbackIds(scope, null)).toEqual([ids.fbVisible, other.post].sort())
+      expect(await visibleFeedbackIds([ids.pubProject], ids.member)).toContain(closed)
+    } finally {
+      await db.update(project).set({ hiddenFeedbackStatuses: [] }).where(eq(project.id, ids.pubProject))
+      await db.delete(feedback).where(eq(feedback.id, closed))
+      await db.delete(project).where(eq(project.id, other.project))
+    }
+  })
+
+  it('records status changes in order, also when two people change it at once (#21)', async () => {
+    const read = () => db.select().from(feedback).where(eq(feedback.id, ids.fbVisible))
+    const [before] = await read()
+    const actor = { id: ids.member, name: 'Member' }
+    await Promise.all([
+      changeFeedbackStatus(before!, 'planned', actor),
+      changeFeedbackStatus(before!, 'completed', actor),
+    ])
+    const [after] = await read()
+    const changes = await db
+      .select()
+      .from(feedbackStatusChange)
+      .where(eq(feedbackStatusChange.feedbackId, ids.fbVisible))
+    expect(changes).toHaveLength(2)
+    const first = changes.find((change) => change.fromStatus === 'open')!
+    const second = changes.find((change) => change !== first)!
+    expect(second).toMatchObject({ fromStatus: first.toStatus, toStatus: after!.status, source: 'user' })
+    expect(second.actorUserId).toBe(ids.member)
+    await changeFeedbackStatus(after!, after!.status, actor)
+    expect(await db.$count(feedbackStatusChange, eq(feedbackStatusChange.feedbackId, ids.fbVisible))).toBe(2)
   })
 
   it('refuses private projects the caller cannot open, and unknown ids', async () => {

@@ -73,6 +73,7 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   ['get', '/api/projects/{slug}/statuses'],
   ['post', '/api/projects/{slug}/statuses'],
   ['put', '/api/projects/{slug}/statuses/{statusId}'],
+  ['put', '/api/projects/{slug}/statuses/visibility'],
   ['delete', '/api/projects/{slug}/statuses/{statusId}'],
   ['get', '/api/projects/{slug}/feedback-github'],
   ['put', '/api/projects/{slug}/feedback-github'],

@@ -23,8 +23,9 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 import { listPublicProducts, requirePublicProduct, resolvePublicProject } from '~/server/utils/project-access'
 import { isModuleEnabledForProject } from '~/server/utils/public-modules'
 import { db } from '~/server/database/drizzle'
-import { feedback, feedbackCategory, feedbackStatus } from '~/server/database/schema/feedback'
-import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
+import { feedback, feedbackCategory } from '~/server/database/schema/feedback'
+import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
+import { listPublicStatuses } from '~/server/utils/project-statuses'
 
 export default defineEventHandler(async (event) => {
   const orgSlug = getRouterParam(event, 'orgSlug')
@@ -47,14 +48,8 @@ export default defineEventHandler(async (event) => {
     typeof productParam === 'string' && productParam ? await requirePublicProduct(proj, productParam) : null
   const visibleProductIds = filterProduct ? [filterProduct.id] : products.map((p) => p.id)
 
-  // Load custom statuses for this project, falling back to system defaults
-  const customStatuses = await db
-    .select()
-    .from(feedbackStatus)
-    .where(eq(feedbackStatus.projectId, proj.id))
-    .orderBy(feedbackStatus.sortOrder)
-
-  const statuses = customStatuses.length > 0 ? customStatuses : SYSTEM_STATUSES
+  // The project's statuses that are shown publicly, one column each
+  const statuses = await listPublicStatuses(proj)
 
   // Visible feedback of the project's public products, with categories
   const items =
@@ -64,13 +59,7 @@ export default defineEventHandler(async (event) => {
           .select({ feedback: feedback, category: feedbackCategory })
           .from(feedback)
           .leftJoin(feedbackCategory, eq(feedback.categoryId, feedbackCategory.id))
-          .where(
-            and(
-              eq(feedback.projectId, proj.id),
-              eq(feedback.isHidden, false),
-              inArray(feedback.productId, visibleProductIds)
-            )
-          )
+          .where(and(publicFeedbackCondition(proj), inArray(feedback.productId, visibleProductIds)))
           .orderBy(desc(feedback.isPinned), desc(feedback.voteCount))
 
   // Group feedback by status
@@ -85,7 +74,7 @@ export default defineEventHandler(async (event) => {
     value: status.value,
     name: status.name,
     color: status.color,
-    description: (status as any).description ?? null,
+    description: status.description ?? null,
     sortOrder: status.sortOrder,
     items: (grouped[status.value] || []).map((item) => ({
       id: item.feedback.id,

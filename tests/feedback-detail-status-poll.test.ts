@@ -41,6 +41,7 @@ describe('Feedback detail → status and the GitHub check', () => {
       statusCheckMissed: false,
       item: { id: 'post', status: 'open', updatedAt: at(0), githubIssue: null, githubPending: { error: null } },
     }
+    instance.loadStatusHistory = vi.fn(async () => {})
     for (const name of ['refreshGithubState', 'updateStatus']) instance[name] = methods[name]!.bind(instance)
     return instance
   }
@@ -75,13 +76,39 @@ describe('Feedback detail → status and the GitHub check', () => {
     expect(gets).toHaveLength(2)
   })
 
+  it('shows the new status before the save answers and puts the old one back when it fails (#21)', async () => {
+    const instance = page()
+    const save = instance.updateStatus('planned')
+    expect(instance.item.status).toBe('planned')
+    patches[0]!.reject(new Error('offline'))
+    await save
+    expect(instance.item.status).toBe('open')
+    expect(instance.loadStatusHistory).not.toHaveBeenCalled()
+    const retry = instance.updateStatus('planned')
+    patches[1]!.resolve({ data: { status: 'planned', updatedAt: at(4) } })
+    await retry
+    expect(instance.item).toMatchObject({ status: 'planned', updatedAt: at(4) })
+    expect(instance.loadStatusHistory).toHaveBeenCalledOnce()
+  })
+
+  it('a failed save does not undo what a full load brought meanwhile', async () => {
+    const instance = page()
+    const save = instance.updateStatus('planned')
+    instance.itemLoadGeneration++
+    instance.item = { ...instance.item, status: 'completed' }
+    patches[0]!.reject(new Error('offline'))
+    await save
+    expect(instance.item.status).toBe('completed')
+  })
+
   it('a save that fails after the last check still ends on the status the issue brought', async () => {
     const instance = page()
     const save = instance.updateStatus('planned')
     const check = instance.refreshGithubState()
     gets[0]!.resolve(linked('in_progress', 5))
     await check
-    expect(instance.item).toMatchObject({ status: 'open', githubIssue: ISSUE })
+    // Still the status being saved (shown at once, #21), not the one the issue brought
+    expect(instance.item).toMatchObject({ status: 'planned', githubIssue: ISSUE })
     patches[0]!.reject(new Error('offline'))
     await save
     expect(gets).toHaveLength(2)

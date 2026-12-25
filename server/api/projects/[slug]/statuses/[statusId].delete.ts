@@ -41,6 +41,7 @@ import { and, count, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackStatus } from '~/server/database/schema/feedback'
+import { recordFeedbackStatusChanges } from '~/server/utils/feedback-public-status'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireProjectStatusAccess } from '~/server/utils/project-statuses'
 
@@ -49,7 +50,7 @@ const deleteStatusSchema = z.object({
 })
 
 export default defineEventHandler(async (event) => {
-  const { project } = await requireProjectStatusAccess(event, { admin: true })
+  const { project, session } = await requireProjectStatusAccess(event, { admin: true })
   const statusId = getRouterParam(event, 'statusId')
 
   if (!statusId) {
@@ -125,14 +126,25 @@ export default defineEventHandler(async (event) => {
         data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Replacement status is invalid'),
       })
     }
-
-    await db
-      .update(feedback)
-      .set({ status: replacement.value })
-      .where(and(eq(feedback.projectId, project.id), eq(feedback.status, status.value)))
   }
 
-  await db.delete(feedbackStatus).where(and(eq(feedbackStatus.id, status.id), eq(feedbackStatus.projectId, project.id)))
+  await db.transaction(async (tx) => {
+    if (usageCount > 0 && body.replacementValue) {
+      const moved = await tx
+        .update(feedback)
+        .set({ status: body.replacementValue })
+        .where(and(eq(feedback.projectId, project.id), eq(feedback.status, status.value)))
+        .returning({ id: feedback.id })
+      await recordFeedbackStatusChanges(
+        tx,
+        moved.map(({ id }) => ({ feedbackId: id, from: status.value, to: body.replacementValue! })),
+        { userId: session.user.id }
+      )
+    }
+    await tx
+      .delete(feedbackStatus)
+      .where(and(eq(feedbackStatus.id, status.id), eq(feedbackStatus.projectId, project.id)))
+  })
 
   return createSuccessResponse({ id: status.id, deleted: true })
 })

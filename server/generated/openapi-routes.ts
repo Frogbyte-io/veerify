@@ -2701,6 +2701,48 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/feedback/{id}/status-history": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Status history of a post",
+      "description": "The post's status changes, newest first (at most 200): `from`, `to`, `source` (`user`, `github` or `import`), `actor` (name of the person, null for GitHub, imports and deleted accounts) and `createdAt`. Changes made before the history existed are missing. Project members only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getFeedbackStatusHistory",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Status changes, newest first"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or its Feedback and Roadmap tools are off"
+        },
+        "404": {
+          "description": "Feedback not found"
+        }
+      }
+    }
+  },
   "/api/feedback/{id}/subscribe": {
     "delete": {
       "tags": [
@@ -13381,7 +13423,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "List statuses",
-      "description": "Lists the project's feedback statuses; when none are customised, the system statuses are returned with null ids. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Lists the project's feedback statuses; when none are customised, the system statuses are returned with null ids. `isPublic` is false for a status whose posts are kept off the public site. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listProjectStatuses",
       "security": [
         {
@@ -13642,6 +13684,77 @@ export const openapiPaths = {
       "responses": {
         "200": {
           "description": "Updated status"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project or status not found"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/statuses/visibility": {
+    "put": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Show or hide a status publicly",
+      "description": "Chooses whether posts in one status appear on the project's public site. Posts in a private status are left out of the public board, roadmap, changelog links and machine-readable pages, their own address answers 404 to visitors, and subscribers and linked support contacts are not told about a move to it. Members, and a post's author, still see them. Works for the built-in statuses too. New posts start in `open`, so keeping `open` private means the team reviews posts before they appear. Project admins only (organization owners and admins count as project admins). The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setProjectStatusVisibility",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "value",
+                "isPublic"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "The status value, for example `closed`"
+                },
+                "isPublic": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The project's statuses, each with `isPublic`"
         },
         "400": {
           "description": "Validation failed"
@@ -14601,7 +14714,7 @@ export const openapiPaths = {
         "Public"
       ],
       "summary": "Public feedback board of one product",
-      "description": "Only non-hidden items. Private products answer 404.",
+      "description": "Only non-hidden items in statuses the project shows publicly. Private products answer 404.",
       "operationId": "listPublicProductFeedback",
       "parameters": [
         {
