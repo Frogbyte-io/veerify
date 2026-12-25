@@ -626,9 +626,12 @@ Apps that cannot hold a personal API key, such as a ChatGPT dot (OpenAI's always
 app, connect to the same `/mcp` URL with OAuth instead. Nobody pastes a key into chat. Plan and decisions:
 `docs/plans/2026-12-09-dot-connection.md`.
 
-**Whether a dot can use a custom MCP server is not confirmed.** OpenAI documents custom MCP apps for ChatGPT
-Business, Enterprise and Edu workspaces (https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
-Try it in your dot with the checklist below; if it is not offered, use the email fallback.
+**Tested with a personal dot on ChatGPT Plus (Android app) on 2026-12-25:** adding Veerify as a custom MCP server,
+OAuth, creating and updating tasks, and `task.due_soon` events all worked (#172). An event reached the dot within
+about 2 seconds of being sent, a task already done sent none, and the dot stayed silent when its instructions said so.
+Other plans and apps are untested; OpenAI documents custom MCP apps for Business, Enterprise and Edu workspaces
+(https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). If yours does not offer them,
+use the email fallback.
 
 ### How it works
 
@@ -774,8 +777,8 @@ is sent out.
 ### Manual test in your own dot
 
 1. In Veerify, Settings → Integrations → **Connect ChatGPT**: copy the URL and press **Open ChatGPT** (the Plugins
-   page). Choose **+** → **Add custom MCP server**. Note whether custom MCP servers are offered at all for dots, and on
-   which plan. If not, record that in issue #172 and try the email fallback.
+   page). Choose **+** → **Add custom MCP server**. If your plan does not offer custom MCP
+   servers, use the email fallback.
 2. Paste the URL, choose OAuth and create it. ChatGPT should open Veerify's consent screen.
 3. Sign in, allow `Read feedback` and `Read tasks` only, untick All projects and pick one test project. Back in ChatGPT, ask: "Summarize
    recent feedback in <project> with links". Check the links open the items in Veerify.
@@ -802,7 +805,7 @@ is sent out.
     says it is watching (it subscribes with `events/subscribe`). Email the test inbox from your own
     address: within about a minute the dot should get the event (subject, sender, link; no message text), read the
     conversation and save a "Suggested reply" note in Veerify. Assign a task to yourself from a teammate's account
-    and check the dot hears `task.assigned`. Record in issue #172 whether events reached the dot.
+    and check the dot hears `task.assigned`.
 12. Fallback: give the dot the polling instruction from "Keeping a dot up to date". Email the test inbox from your
     own address and
     check that within the interval the dot sees it (via `inbox_changes`) and saves a suggested reply.

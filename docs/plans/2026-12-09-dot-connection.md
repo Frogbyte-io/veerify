@@ -1,6 +1,6 @@
 # Veerify connection for ChatGPT dots (and other OAuth MCP clients)
 
-Issue: [#172](https://github.com/Frogbyte-io/veerify/issues/172). Status: building (2026-12-09).
+Issue: [#172](https://github.com/Frogbyte-io/veerify/issues/172). Status: built; confirmed with a personal dot on ChatGPT Plus (2026-12-25, `docs/mcp.md` §8).
 
 ## Goal
 
@@ -13,7 +13,7 @@ into chat, and can:
 4. suggest tasks the dot could do by itself;
 5. hand a task to a coding agent (for example a T3 Code webhook-triggered task).
 
-It is not confirmed that a dot can use a custom MCP server at all (see "Open questions"). Everything here is a
+When this was written it was not confirmed that a dot can use a custom MCP server at all (it can, see Status). Everything here is a
 standard OAuth-protected remote MCP server, so it also works in ChatGPT workspaces with custom connectors, Claude and
 any other MCP client that speaks the MCP authorization spec. The fallback without MCP is the dot-email path below.
 
