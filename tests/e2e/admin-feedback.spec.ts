@@ -432,6 +432,7 @@ test.describe('Admin feedback workflow', () => {
     const visitor = await page.context().browser()!.newContext()
     const board = `/api/public/o/${org}/${project.slug}`
     const origin = new URL(page.url()).origin
+    const values = (statuses: { value: string }[]) => statuses.map((status) => status.value)
     const seen = async () => {
       const read = async (path: string) => {
         const response = await visitor.request.get(`${origin}${path}`)
@@ -447,8 +448,8 @@ test.describe('Admin feedback workflow', () => {
       ])
       return {
         listed: [list, open, roadmap].map(({ text }) => text.includes('Rejected idea')),
-        column: roadmap.text.includes('"value":"closed"'),
-        named: info.text.includes('"value":"closed"'),
+        column: values(JSON.parse(roadmap.text).data.columns).includes('closed'),
+        named: values(JSON.parse(info.text).data.statuses).includes('closed'),
         total: JSON.parse(info.text).data.stats.total,
         post: [post.status, comments.status],
       }

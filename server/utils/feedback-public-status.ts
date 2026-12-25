@@ -5,7 +5,7 @@
  */
 import { and, eq, notInArray, type SQL } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
-import type { project } from '~/server/database/schema/feedback';
+import type { project } from '~/server/database/schema/feedback'
 import { feedback, feedbackStatusChange } from '~/server/database/schema/feedback'
 
 type StatusVisibility = Pick<typeof project.$inferSelect, 'hiddenFeedbackStatuses'>

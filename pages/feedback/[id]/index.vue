@@ -384,7 +384,7 @@
               </Badge>
             </SettingsRow>
             <SettingsRow label="Visibility">
-              <Badge variant="outline" data-testid="feedback-detail-visibility">{{ visibilityLabel }}</Badge>
+              <Badge variant="outline">{{ visibilityLabel }}</Badge>
             </SettingsRow>
             <SettingsRow label="Comments">
               <Badge variant="outline">{{ item.isLocked ? 'Locked' : 'Open' }}</Badge>
