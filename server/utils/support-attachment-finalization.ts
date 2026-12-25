@@ -382,6 +382,7 @@ export async function commitMessageWithAttachments(
                     // Under the conversation lock, which inbound intake also takes before filing a message.
                     incomingCount: await countIncoming(tx, input.conversationId),
                     startStatus: before.status,
+                    startBehaviour: before.behaviour,
                   },
                 }
               : {}),

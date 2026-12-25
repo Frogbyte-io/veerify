@@ -11,12 +11,14 @@
  * worker's follow-ups run again later; each rule runs at most once per reply (`eventKey`).
  */
 import { and, asc, desc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { isError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import {
   contact,
   conversation,
   conversationMessage,
+  conversationStatusEvent,
   conversationTag,
   supportOutboundDelivery,
   type SupportReplyHold,
@@ -28,6 +30,7 @@ import { applyBehaviourSwitch, planBehaviourSwitch, updateConversation } from '~
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import { resolveSlaAssignment } from '~/server/utils/sla-assignment'
 import { ACTIVE_STATUSES } from '~/server/utils/support-conversation-list'
+import { requireInboxAccess } from '~/server/utils/support-access'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
 import { createLogger } from '~/server/utils/logger'
 
@@ -102,6 +105,36 @@ async function nextResponseDeadline(tx: Tx, conv: typeof conversation.$inferSele
   return sla?.nextResponseDueAt ?? null
 }
 
+/** Whether the user can still open this inbox: a reply's author may lose access during its hold (#243). */
+async function canWorkInbox(tx: Pick<typeof db, 'select'>, inboxId: string, userId: string): Promise<boolean> {
+  try {
+    await requireInboxAccess(inboxId, userId, tx)
+    return true
+  } catch (error) {
+    // Only a refusal is an answer; a database error fails the pass, which runs again.
+    if (isError(error) && (error.statusCode === 403 || error.statusCode === 404)) return false
+    throw error
+  }
+}
+
+/**
+ * Whether a snoozed conversation is open now only because its snooze ended by itself (#254): its newest status change
+ * is the wake's, made by nobody. A customer's message reopens it the same way; `customerWroteSince` covers that.
+ */
+async function wokeBySnooze(tx: Pick<typeof db, 'select'>, conversationId: string): Promise<boolean> {
+  const [last] = await tx
+    .select({
+      from: conversationStatusEvent.fromStatus,
+      to: conversationStatusEvent.toStatus,
+      actorUserId: conversationStatusEvent.actorUserId,
+    })
+    .from(conversationStatusEvent)
+    .where(eq(conversationStatusEvent.conversationId, conversationId))
+    .orderBy(desc(conversationStatusEvent.createdAt))
+    .limit(1)
+  return last?.from === 'snoozed' && last.to === 'open' && !last.actorUserId
+}
+
 /**
  * Release one held reply whose hold has ended. Returns false when there is nothing to release (undone, already
  * released, or still within its hold).
@@ -166,8 +199,10 @@ export async function releaseHeldReply(deliveryId: string): Promise<boolean> {
     else if (!conv.firstResponseAt && helpdeskAppliesTo(conv)) {
       updates.nextResponseDueAt = await nextResponseDeadline(tx, conv, incoming.createdAt)
     }
-    // Auto-claim, as an unheld reply does at once: only while nobody owns the conversation.
-    const claim = !conv.assigneeUserId && actorUserId ? actorUserId : null
+    // Auto-claim, as an unheld reply does at once: only while nobody owns the conversation, and only for an author who
+    // can still work in the inbox (#243).
+    const claim =
+      !conv.assigneeUserId && actorUserId && (await canWorkInbox(tx, conv.inboxId, actorUserId)) ? actorUserId : null
     if (claim) updates.assigneeUserId = claim
     await tx.update(conversation).set(updates).where(eq(conversation.id, conv.id))
     if (claim)
@@ -226,9 +261,9 @@ export async function releaseHeldReplies(): Promise<number> {
   return released
 }
 
-/** Take the lease on one released reply's due follow-ups. */
+/** Take the lease on one released reply's due follow-ups; `lease` is its end, which names this owner. */
 async function claimFollowUp() {
-  const result = await db.execute<{ id: string; message_id: string; hold: SupportReplyHold | null }>(sql`
+  const result = await db.execute<{ id: string; message_id: string; hold: SupportReplyHold | null; lease: string }>(sql`
     UPDATE support_outbound_delivery
     SET follow_up_due_at = clock_timestamp() + make_interval(secs => ${HOLD_FOLLOW_UP_LEASE_SECONDS})
     WHERE id = (
@@ -238,15 +273,76 @@ async function claimFollowUp() {
       FOR UPDATE SKIP LOCKED
       LIMIT 1
     )
-    RETURNING id, message_id, hold
+    RETURNING id, message_id, hold, follow_up_due_at::text AS lease
   `)
   return result.rows[0] ?? null
 }
 
 /**
+ * Keeps a claimed follow-up's lease while its rules run, however long they take (#243): renewed every third of its
+ * length, only while it is still this owner's. `finish` clears the due marker under the same condition, so a worker
+ * that lost its lease never ends the attempt that took over.
+ */
+export function holdFollowUpLease(
+  deliveryId: string,
+  lease: string,
+  renewMs = (HOLD_FOLLOW_UP_LEASE_SECONDS * 1000) / 3
+) {
+  let current: string | null = lease
+  let renewing: Promise<void> = Promise.resolve()
+  const renew = async () => {
+    if (!current) return
+    try {
+      const result = await db.execute<{ lease: string }>(sql`
+        UPDATE support_outbound_delivery
+        SET follow_up_due_at = clock_timestamp() + make_interval(secs => ${HOLD_FOLLOW_UP_LEASE_SECONDS})
+        WHERE id = ${deliveryId} AND follow_up_due_at = ${current}::timestamp
+        RETURNING follow_up_due_at::text AS lease
+      `)
+      current = result.rows[0]?.lease ?? null
+    } catch (error) {
+      // Still ours until it runs out; the next renewal tries again.
+      logger.warn('Renewing a held reply follow-up lease failed', {
+        deliveryId,
+        error: error instanceof Error ? error.message : error,
+      })
+    }
+  }
+  const timer = setInterval(() => {
+    renewing = renewing.then(renew)
+  }, renewMs)
+  timer.unref?.()
+  const stop = async () => {
+    clearInterval(timer)
+    await renewing
+  }
+  return {
+    /** Renews now; false when another worker owns the follow-ups. */
+    async stillOwned(): Promise<boolean> {
+      renewing = renewing.then(renew)
+      await renewing
+      return current !== null
+    },
+    stop,
+    async finish(): Promise<boolean> {
+      await stop()
+      if (!current) return false
+      const result = await db.execute<{ id: string }>(sql`
+        UPDATE support_outbound_delivery
+        SET follow_up_due_at = NULL, updated_at = ${new Date().toISOString()}::timestamp
+        WHERE id = ${deliveryId} AND follow_up_due_at = ${current}::timestamp
+        RETURNING id
+      `)
+      return result.rows.length > 0
+    },
+  }
+}
+
+/**
  * "Send and resolve" of a released reply, only while that intent still holds, checked with the conversation locked:
- * the status it had when the reply was accepted (snoozed included), the type it had at release, not in Spam or Trash,
- * and no customer message filed since the reply was accepted.
+ * the status it had when the reply was accepted (snoozed included, or open because that snooze ended by itself), the
+ * type its sender expected, not in Spam or Trash, no customer message filed since the reply was accepted, and an author
+ * who can still open the inbox.
  */
 async function resolveAfterRelease(
   message: { id: string; conversationId: string; senderUserId: string; createdAt: Date },
@@ -255,19 +351,23 @@ async function resolveAfterRelease(
   const [fresh] = await db.select().from(conversation).where(eq(conversation.id, message.conversationId))
   if (!fresh) return
   const [actor] = await db.select({ id: user.id, name: user.name }).from(user).where(eq(user.id, message.senderUserId))
+  // The type the sender asked for, else the one they saw; someone else's switch during the hold is neither (#243).
+  const expectedBehaviour = hold.behaviour ?? hold.startBehaviour ?? hold.releasedBehaviour
   await updateConversation({
     existing: fresh,
     patch: { status: 'resolved' },
     actor: actor ?? { id: message.senderUserId },
     guard: async (locked, tx) =>
       (hold.startStatus
-        ? locked.status === hold.startStatus
+        ? locked.status === hold.startStatus ||
+          (hold.startStatus === 'snoozed' && locked.status === 'open' && (await wokeBySnooze(tx, locked.id)))
         : (ACTIVE_STATUSES as readonly string[]).includes(locked.status)) &&
       !['resolved', 'closed'].includes(locked.status) &&
       locked.status === fresh.status &&
       !locked.spamAt &&
       !locked.deletedAt &&
-      (!hold.releasedBehaviour || locked.behaviour === hold.releasedBehaviour) &&
+      (!expectedBehaviour || locked.behaviour === expectedBehaviour) &&
+      (await canWorkInbox(tx, locked.inboxId, message.senderUserId)) &&
       !(await customerWroteSince(tx, locked.id, hold, message.createdAt)),
   })
 }
@@ -288,6 +388,7 @@ export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {})
       return ran
     }
     if (!row) break
+    const lease = holdFollowUpLease(row.id, row.lease)
     try {
       const [message] = await db
         .select({
@@ -317,21 +418,20 @@ export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {})
             eventKey: releasedReplyEventKey(message.id),
           })
         }
-        if (hold.resolve && message.senderUserId) {
+        if (hold.resolve && message.senderUserId && (await lease.stillOwned())) {
           await resolveAfterRelease({ ...message, senderUserId: message.senderUserId }, hold)
         }
       }
-      await db
-        .update(supportOutboundDelivery)
-        .set({ followUpDueAt: null, updatedAt: new Date() })
-        .where(eq(supportOutboundDelivery.id, row.id))
-      ran++
+      if (await lease.finish()) ran++
+      else logger.warn('A held reply follow-up outlived its lease', { deliveryId: row.id })
     } catch (error) {
       // The lease runs out and a later pass tries again; rules already recorded for this reply do not run twice.
       logger.error('A held reply follow-up failed', {
         deliveryId: row.id,
         error: error instanceof Error ? error.message : error,
       })
+    } finally {
+      await lease.stop()
     }
   }
   return ran

@@ -6,7 +6,7 @@ process.env.PG_POOL_MAX = '1'
 
 const { eq } = await import('drizzle-orm')
 const { db } = await import('../../server/database/drizzle')
-const { organization } = await import('../../server/database/schema/auth')
+const { member, organization } = await import('../../server/database/schema/auth')
 const { project } = await import('../../server/database/schema/feedback')
 const support = await import('../../server/database/schema/support')
 const { user } = await import('../../server/database/schema/auth')
@@ -33,10 +33,22 @@ describe('releasing a held reply with a pool of one connection (real Postgres)',
   beforeAll(async () => {
     pool.options.connectionTimeoutMillis = CHECKOUT_TIMEOUT_MS
     await db.insert(organization).values({ id: ids.org, name: 'Hold pool', slug: `hold-pool-${run}` })
-    await db
-      .insert(project)
-      .values({ id: ids.project, name: 'Hold pool', slug: `hold-pool-${run}`, organizationId: ids.org })
+    await db.insert(project).values({
+      id: ids.project,
+      name: 'Hold pool',
+      slug: `hold-pool-${run}`,
+      organizationId: ids.org,
+      settings: { supportEnabled: true },
+    })
     await db.insert(user).values({ id: ids.user, name: 'Agent', email: `hold-pool-${run}@example.com` })
+    // The auto-claim checks that the author can still open the inbox, in the release's transaction.
+    await db.insert(member).values({
+      id: `hold_pool_member_${run}`,
+      organizationId: ids.org,
+      userId: ids.user,
+      role: 'admin',
+      createdAt: new Date(),
+    })
     await db.insert(support.supportInbox).values({
       id: ids.inbox,
       projectId: ids.project,
