@@ -60,13 +60,12 @@
             data-testid="public-feedback-filter-status"
             aria-label="Filter by status"
             class="px-3 py-2 rounded-md border bg-background text-sm"
-            @change="resetFeedback"
+            @change="onFiltersChange"
           >
             <option value="">All Status</option>
-            <option value="open">Open</option>
-            <option value="in_progress">In Progress</option>
-            <option value="planned">Planned</option>
-            <option value="completed">Completed</option>
+            <option v-for="status in statusFilterOptions" :key="status.value" :value="status.value">
+              {{ status.label }}
+            </option>
           </select>
 
           <select
@@ -74,7 +73,7 @@
             data-testid="public-feedback-filter-category"
             aria-label="Filter by category"
             class="px-3 py-2 rounded-md border bg-background text-sm"
-            @change="resetFeedback"
+            @change="onFiltersChange"
           >
             <option value="">All Categories</option>
             <option v-for="cat in projectData.categories" :key="cat.id" :value="cat.id">
@@ -87,7 +86,7 @@
             data-testid="public-feedback-filter-tag"
             aria-label="Filter by tag"
             class="px-3 py-2 rounded-md border bg-background text-sm"
-            @change="resetFeedback"
+            @change="onFiltersChange"
           >
             <option value="">All Tags</option>
             <option v-for="tag in feedbackTypeOptions" :key="tag.value" :value="tag.value">
@@ -100,7 +99,7 @@
             data-testid="public-feedback-filter-sort"
             aria-label="Sort feedback"
             class="px-3 py-2 rounded-md border bg-background text-sm"
-            @change="resetFeedback"
+            @change="onFiltersChange"
           >
             <option value="voteCount">Most Voted</option>
             <option value="createdAt">Newest</option>
@@ -839,10 +838,26 @@
 
 <script>
 import { feedbackBoardQuery, publicApiBase, publicCache, publicCacheKey, publicCacheScope } from '~/lib/public-cache'
+import { publicBoardFiltersQuery, readPublicBoardFilters } from '~/lib/feedback-filters'
 import { feedbackIdFromRef } from '~/lib/public-site-path'
 
 const FEEDBACK_DETAILS_PREFETCH_CACHE_TTL_MS = 30_000
 const FEEDBACK_DETAILS_PREFETCH_LIMIT = 3
+
+const STATUS_FILTER_OPTIONS = [
+  { value: 'open', label: 'Open' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'planned', label: 'Planned' },
+  { value: 'completed', label: 'Completed' },
+]
+
+const FEEDBACK_TYPE_OPTIONS = [
+  { value: 'feature_request', label: 'Feature Request' },
+  { value: 'bug_report', label: 'Bug Report' },
+  { value: 'improvement', label: 'Improvement' },
+  { value: 'question', label: 'Question' },
+  { value: 'other', label: 'Other' },
+]
 
 export default {
   name: 'PublicFeedbackBoard',
@@ -886,7 +901,12 @@ export default {
       commentOptionName: '',
       commentOptionEmail: '',
       isAdmin: false,
-      filters: { status: '', categoryId: '', tag: '', sortBy: 'voteCount' },
+      // Kept in the address, so a filtered board can be shared (lib/feedback-filters.ts)
+      filters: readPublicBoardFilters(this.$route.query, {
+        statuses: STATUS_FILTER_OPTIONS.map((status) => status.value),
+        categoryIds: (this.projectData.categories || []).map((category) => category.id),
+        tags: FEEDBACK_TYPE_OPTIONS.map((tag) => tag.value),
+      }),
       pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
       submitForm: { title: '', body: '', categoryId: '', authorName: '', authorEmail: '' },
       attachmentState: { ids: [], busy: false },
@@ -909,13 +929,8 @@ export default {
         closed: 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200',
         declined: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
       },
-      feedbackTypeOptions: [
-        { value: 'feature_request', label: 'Feature Request' },
-        { value: 'bug_report', label: 'Bug Report' },
-        { value: 'improvement', label: 'Improvement' },
-        { value: 'question', label: 'Question' },
-        { value: 'other', label: 'Other' },
-      ],
+      statusFilterOptions: STATUS_FILTER_OPTIONS,
+      feedbackTypeOptions: FEEDBACK_TYPE_OPTIONS,
     }
   },
   computed: {
@@ -1058,6 +1073,10 @@ export default {
     invalidateBoardCache() {
       publicCache.clear(`${this.cacheScope}/feedback/`)
       publicCache.clear(`${this.cacheScope}/roadmap/`)
+    },
+    onFiltersChange() {
+      this.$router.replace({ query: publicBoardFiltersQuery(this.$route.query, this.filters) }).catch(() => {})
+      this.resetFeedback()
     },
     resetFeedback() {
       this.pagination.page = 1

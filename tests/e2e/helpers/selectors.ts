@@ -53,6 +53,7 @@ export const selectors = {
   feedbackViewTable: '[data-testid="feedback-view-table"]',
   feedbackSearch: '[data-testid="feedback-search"]',
   feedbackStatusFilter: '[data-testid="feedback-status-filter"]',
+  feedbackCategoryFilter: '[data-testid="feedback-category-filter"]',
   feedbackSortFilter: '[data-testid="feedback-sort-filter"]',
   feedbackTable: '[data-testid="feedback-table"]',
   feedbackAddButton: '[data-testid="feedback-add-button"]',

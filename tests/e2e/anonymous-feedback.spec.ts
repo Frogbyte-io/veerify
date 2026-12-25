@@ -187,6 +187,13 @@ test.describe('Anonymous feedback sessions', () => {
     await expect(page.getByText(featureTitle)).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText(bugTitle)).toHaveCount(0)
 
+    // The filtered board can be shared: its address alone shows the same posts
+    await expect(page).toHaveURL(/[?&]tag=feature_request/)
+    await page.reload()
+    await expect(tagFilter).toHaveValue('feature_request')
+    await expect(page.getByText(featureTitle)).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(bugTitle)).toHaveCount(0)
+
     await tagFilter.selectOption('')
     // The seeded demo board accumulates items across runs; look at the newest page.
     await sortFeedbackByNewest(page)
