@@ -669,6 +669,9 @@ export default {
       commentsError: null,
       isVoting: false,
       isUpdatingStatus: false,
+      // Bumped when a status save starts and when it ends: a GitHub check that overlapped one says nothing about the status
+      statusSaveGeneration: 0,
+      statusCheckMissed: false,
       isSubmittingComment: false,
       isSavingComment: false,
       isSavingFeedback: false,
@@ -839,20 +842,26 @@ export default {
 
     /**
      * Updates the post's GitHub issue state, plus its status when the server's copy is newer (the worker moves an open
-     * post to In Progress as it links the issue). A failed check, or one a full load overtook, changes nothing.
+     * post to In Progress as it links the issue). A failed check, or one a full load overtook, changes nothing. One that
+     * overlapped a status save keeps the page's status and checks again once no save is running (#237).
      */
     async refreshGithubState() {
       const generation = this.itemLoadGeneration
+      const saves = this.statusSaveGeneration
       const response = await $fetch(`/api/feedback/${this.feedbackId}`).catch(() => null)
       const fresh = response?.data
       if (!this.pageActive || generation !== this.itemLoadGeneration) return
       if (!fresh || !this.item || fresh.id !== this.item.id) return
       const next = { ...this.item, githubIssue: fresh.githubIssue ?? null, githubPending: fresh.githubPending ?? null }
-      if (!this.isUpdatingStatus && isNewer(fresh.updatedAt, this.item.updatedAt)) {
+      const overlappedSave = this.isUpdatingStatus || saves !== this.statusSaveGeneration
+      if (!overlappedSave && isNewer(fresh.updatedAt, this.item.updatedAt)) {
         next.status = fresh.status
         next.updatedAt = fresh.updatedAt
       }
       this.item = next
+      if (!overlappedSave) return
+      if (this.isUpdatingStatus) this.statusCheckMissed = true
+      else await this.refreshGithubState()
     },
 
     async loadFeedback() {
@@ -970,6 +979,7 @@ export default {
     async updateStatus(newStatus) {
       if (!this.item || !this.canManageFeedback || this.item.status === newStatus) return
       this.isUpdatingStatus = true
+      this.statusSaveGeneration++
       try {
         const response = await $fetch(`/api/feedback/${this.feedbackId}/status`, {
           method: 'PATCH',
@@ -988,6 +998,11 @@ export default {
         alert(err?.data?.error?.message || 'Failed to update status')
       } finally {
         this.isUpdatingStatus = false
+        this.statusSaveGeneration++
+        if (this.statusCheckMissed) {
+          this.statusCheckMissed = false
+          void this.refreshGithubState()
+        }
       }
     },
 

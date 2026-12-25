@@ -194,14 +194,18 @@ export default defineEventHandler(async (event) => {
     | { issueNumber: number; issueUrl: string; issueState: string | null }
     | null = null
   let githubPending: { error: string | null } | null = null
+  // The post's status of the same moment as its GitHub state (#237).
+  let current: { status: string; updatedAt: Date } | undefined
   if (isTeamMember) {
-    const { issues: appIssues, pending: appPending } = await githubStateOfFeedback([item.feedback.id])
+    const { issues: appIssues, pending: appPending, posts } = await githubStateOfFeedback([item.feedback.id])
+    current = posts.get(item.feedback.id)
     githubIssue = appIssues.get(item.feedback.id) ?? null
     if (appPending.has(item.feedback.id)) githubPending = { error: appPending.get(item.feedback.id) ?? null }
   }
 
   return createSuccessResponse({
     ...publicSafeFeedback,
+    ...current,
     category: item.category,
     author: publicSafeAuthor,
     project: proj,

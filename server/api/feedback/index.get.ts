@@ -182,7 +182,7 @@ export default defineEventHandler(async (event) => {
   const memberFeedbackIds = items
     .filter((item) => memberProjectIds.has(item.feedback.projectId))
     .map((item) => item.feedback.id)
-  const { issues: appIssues, pending: appPending } = await githubStateOfFeedback(memberFeedbackIds)
+  const { issues: appIssues, pending: appPending, posts } = await githubStateOfFeedback(memberFeedbackIds)
   const result = items.map((item) => {
     const isMember = memberProjectIds.has(item.feedback.projectId)
     const isOwn = session?.user
@@ -208,6 +208,8 @@ export default defineEventHandler(async (event) => {
         }
     return {
       ...base,
+      // The status of the same moment as the GitHub state below (#237).
+      ...posts.get(item.feedback.id),
       productId: item.feedback.productId,
       product: item.product,
       category: item.category,

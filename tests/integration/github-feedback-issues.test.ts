@@ -890,10 +890,13 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       const before = await githubStateOfFeedback([row.id])
       expect(before.issues.has(row.id)).toBe(false)
       expect(before.pending.get(row.id)).toBeNull()
+      expect(before.posts.get(row.id)?.status).toBe('open')
       await runWorker()
       const after = await githubStateOfFeedback([row.id])
       expect(after.issues.get(row.id)).toMatchObject({ issueState: 'open' })
       expect(after.pending.has(row.id)).toBe(false)
+      // The status the worker wrote with the link, for callers that read the post before it (#237).
+      expect(after.posts.get(row.id)?.status).toBe('in_progress')
       expect((await githubStateOfFeedback([])).issues.size).toBe(0)
     })
 
