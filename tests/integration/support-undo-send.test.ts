@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { organization, user } from '../../server/database/schema/auth'
+import { member, organization, user } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import {
   automationRule,
@@ -12,6 +12,8 @@ import {
   conversation,
   conversationMessage,
   conversationTag,
+  csatResponse,
+  csatSurvey,
   supportInbox,
   slaPolicy,
   slaTarget,
@@ -23,7 +25,9 @@ import { updateConversation } from '../../server/utils/conversation-update'
 import { fileInboundMessage } from '../../server/utils/inbound-intake'
 import { notHeldForUndo, visibleWhileHeld } from '../../server/utils/support-held-replies'
 import { commitMessageWithAttachments } from '../../server/utils/support-attachment-finalization'
-import { releaseHeldReply, runHeldReplyFollowUps } from '../../server/utils/support-reply-hold'
+import { holdFollowUpLease, releaseHeldReply, runHeldReplyFollowUps } from '../../server/utils/support-reply-hold'
+import { runCsatDispatchSweep } from '../../server/utils/csat'
+import { runSnoozeWake } from '../../server/utils/support-snooze'
 import { undoConversationReply } from '../../server/utils/support-undo-send'
 
 /**
@@ -180,11 +184,26 @@ const messagesOf = (id: string) =>
 
 beforeAll(async () => {
   await db.insert(organization).values({ id: ids.org, name: 'Undo Org', slug: `undo-${run}` })
-  await db.insert(project).values({ id: ids.project, name: 'Undo', slug: `undo-${run}`, organizationId: ids.org })
+  await db.insert(project).values({
+    id: ids.project,
+    name: 'Undo',
+    slug: `undo-${run}`,
+    organizationId: ids.org,
+    settings: { supportEnabled: true },
+  })
   await db.insert(user).values([
     { id: ids.user, name: 'Undo Agent', email: `undo-${run}@example.com` },
     { id: ids.other, name: 'Other Agent', email: `undo-other-${run}@example.com` },
   ])
+  await db.insert(member).values(
+    [ids.user, ids.other].map((userId) => ({
+      id: `undo_member_${randomUUID()}`,
+      organizationId: ids.org,
+      userId,
+      role: 'admin',
+      createdAt: new Date(),
+    }))
+  )
   await db.insert(supportInbox).values({
     id: ids.inbox,
     projectId: ids.project,
@@ -219,7 +238,13 @@ describe('undo send (real Postgres)', () => {
     expect(committed.undo!.undoMs).toBeGreaterThan(15_000)
     expect(committed.undo!.undoMs).toBeLessThanOrEqual(20_000)
     expect(delivery).toMatchObject({ status: 'pending', attemptCount: 0, releasedAt: null })
-    expect(delivery.hold).toEqual({ resolve: false, automation: true, incomingCount: 1, startStatus: 'open' })
+    expect(delivery.hold).toEqual({
+      resolve: false,
+      automation: true,
+      incomingCount: 1,
+      startStatus: 'open',
+      startBehaviour: 'helpdesk',
+    })
     expect(await rowOf(conversationId)).toMatchObject({
       firstResponseAt: null,
       lastAgentReplyAt: null,
@@ -375,6 +400,139 @@ describe('undo send (real Postgres)', () => {
     expect(await release(delivery.id)).toBe(true)
     await followUps(delivery.id)
     expect((await rowOf(conversationId)).status).toBe('resolved')
+  })
+
+  it('send and resolve still resolves when the snooze ends by itself during the hold (#254)', async () => {
+    const conversationId = await newConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() - 1000) })
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    await runSnoozeWake()
+    expect((await rowOf(conversationId)).status).toBe('open')
+    expect(await release(delivery.id)).toBe(true)
+    await followUps(delivery.id)
+    expect((await rowOf(conversationId)).status).toBe('resolved')
+  })
+
+  it('send and resolve is skipped when a person reopened the snoozed conversation during the hold', async () => {
+    const conversationId = await newConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() + 3600_000) })
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    await updateConversation({
+      existing: await rowOf(conversationId),
+      patch: { status: 'open' },
+      actor: { id: ids.other, name: 'Other Agent' },
+    })
+    expect(await release(delivery.id)).toBe(true)
+    await followUps(delivery.id)
+    expect((await rowOf(conversationId)).status).toBe('open')
+  })
+
+  it('send and resolve is skipped when someone else switched the type during the hold (#243)', async () => {
+    const conversationId = await newConversation()
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    await updateConversation({
+      existing: await rowOf(conversationId),
+      patch: { behaviour: 'mail' },
+      actor: { id: ids.other, name: 'Other Agent' },
+    })
+    expect(await release(delivery.id)).toBe(true)
+    await followUps(delivery.id)
+    expect(await rowOf(conversationId)).toMatchObject({ status: 'open', behaviour: 'mail' })
+  })
+
+  it('send and resolve goes ahead after the type switch its sender asked for', async () => {
+    const conversationId = await newConversation()
+    const { delivery } = await heldReply(conversationId, { resolve: true, behaviour: 'mail' })
+    expect(await release(delivery.id)).toBe(true)
+    await followUps(delivery.id)
+    expect(await rowOf(conversationId)).toMatchObject({ status: 'resolved', behaviour: 'mail' })
+  })
+
+  it('an author who lost access during the hold gets no claim and no resolve; the reply still goes out (#243)', async () => {
+    const conversationId = await newConversation()
+    const { delivery } = await heldReply(conversationId, { resolve: true })
+    const mine = and(eq(member.organizationId, ids.org), eq(member.userId, ids.user))
+    const [membership] = await db.select().from(member).where(mine)
+    await db.delete(member).where(mine)
+    try {
+      expect(await release(delivery.id)).toBe(true)
+      await followUps(delivery.id)
+    } finally {
+      await db.insert(member).values(membership!)
+    }
+    const row = await rowOf(conversationId)
+    expect(row).toMatchObject({ status: 'open', assigneeUserId: null })
+    expect(row.lastAgentReplyAt).not.toBeNull()
+  })
+
+  it('a follow-up lease is renewed only by its owner, and only its owner ends it (#243)', async () => {
+    const conversationId = await newConversation()
+    const { delivery } = await heldReply(conversationId)
+    const leaseOf = async () => {
+      const result = await db.execute<{ lease: string | null }>(
+        sql`SELECT follow_up_due_at::text AS lease FROM support_outbound_delivery WHERE id = ${delivery.id}`
+      )
+      return result.rows[0]!.lease
+    }
+    const setLease = async (seconds: number) => {
+      await db.execute(
+        sql`UPDATE support_outbound_delivery SET follow_up_due_at = clock_timestamp() + make_interval(secs => ${seconds}) WHERE id = ${delivery.id}`
+      )
+      return (await leaseOf())!
+    }
+    const first = await setLease(1)
+    const slow = holdFollowUpLease(delivery.id, first, 20)
+    await wait(200)
+    expect(await slow.stillOwned()).toBe(true)
+    expect((await leaseOf())! > first).toBe(true)
+
+    // Another worker took over: the slow one neither renews nor ends its attempt.
+    const taken = await setLease(120)
+    expect(await slow.stillOwned()).toBe(false)
+    expect(await slow.finish()).toBe(false)
+    expect(await leaseOf()).toBe(taken)
+
+    const owner = holdFollowUpLease(delivery.id, taken)
+    expect(await owner.finish()).toBe(true)
+    expect(await leaseOf()).toBeNull()
+  })
+
+  it('no satisfaction survey goes out for a reply still held (#239)', async () => {
+    const surveyId = `undo_survey_${randomUUID()}`
+    // Its own customer: surveys are spaced out per contact, and other tests resolved conversations of the shared one.
+    const contactId = `undo_survey_contact_${randomUUID()}`
+    await db.insert(contact).values({
+      id: contactId,
+      projectId: ids.project,
+      name: 'Surveyed',
+      email: `undo-survey-${run}@example.com`,
+    })
+    await db.insert(csatSurvey).values({
+      id: surveyId,
+      projectId: ids.project,
+      inboxId: ids.inbox,
+      name: 'Undo survey',
+      scale: 'csat_5',
+      question: 'How did we do?',
+      sendTrigger: 'on_resolve',
+      delayMinutes: 0,
+      isEnabled: true,
+    })
+    try {
+      // Resolved without an answer; the first reply is written afterwards and still held.
+      const conversationId = await newConversation({
+        contactId,
+        status: 'resolved',
+        resolvedAt: new Date(Date.now() - 60_000),
+      })
+      const { delivery } = await heldReply(conversationId)
+      const surveys = () => db.select().from(csatResponse).where(eq(csatResponse.conversationId, conversationId))
+      await runCsatDispatchSweep()
+      expect(await surveys()).toHaveLength(0)
+      expect(await release(delivery.id)).toBe(true)
+      await runCsatDispatchSweep()
+      expect(await surveys()).toHaveLength(1)
+    } finally {
+      await db.delete(csatSurvey).where(eq(csatSurvey.id, surveyId))
+    }
   })
 
   it('a type switch sent with the reply waits for the release', async () => {

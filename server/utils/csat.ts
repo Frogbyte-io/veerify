@@ -13,6 +13,7 @@ import {
   supportInbox,
 } from '~/server/database/schema/support'
 import { onCsatRatingRecorded } from '~/server/services/marketing/reviews/hooks'
+import { notHeldForUndo } from '~/server/utils/support-held-replies'
 import { enqueueOutboundDelivery } from '~/server/utils/outbound-delivery'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
 import { createLogger } from '~/server/utils/logger'
@@ -212,6 +213,20 @@ function surveyEventAt(row: {
   return row.sendTrigger === 'on_resolve' ? (row.resolvedAt ?? row.updatedAt) : row.updatedAt
 }
 
+const triggerStatus = (trigger: 'on_resolve' | 'on_close') => (trigger === 'on_resolve' ? 'resolved' : 'closed')
+
+function surveyDueAt(
+  survey: Pick<typeof csatSurvey.$inferSelect, 'sendTrigger' | 'delayMinutes'>,
+  row: { resolvedAt: Date | null; updatedAt: Date }
+): Date {
+  const eventAt = surveyEventAt({
+    sendTrigger: survey.sendTrigger,
+    resolvedAt: row.resolvedAt,
+    updatedAt: row.updatedAt,
+  })
+  return new Date(eventAt.getTime() + survey.delayMinutes * 60_000)
+}
+
 type CsatCandidate = {
   survey: typeof csatSurvey.$inferSelect
   conversation: typeof conversation.$inferSelect
@@ -219,15 +234,17 @@ type CsatCandidate = {
   inbox: typeof supportInbox.$inferSelect
 }
 
-async function hasAgentReply(conversationId: string): Promise<boolean> {
-  const [reply] = await db
+/** An agent has answered: a reply still held for Undo (#38) may never be sent, so it does not count (#239). */
+async function hasAgentReply(conversationId: string, executor: Pick<typeof db, 'select'> = db): Promise<boolean> {
+  const [reply] = await executor
     .select({ id: conversationMessage.id })
     .from(conversationMessage)
     .where(
       and(
         eq(conversationMessage.conversationId, conversationId),
         eq(conversationMessage.kind, 'outgoing'),
-        eq(conversationMessage.senderKind, 'agent')
+        eq(conversationMessage.senderKind, 'agent'),
+        notHeldForUndo()
       )
     )
     .limit(1)
@@ -295,6 +312,18 @@ async function dispatchCandidate(candidate: CsatCandidate, now: Date): Promise<b
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${candidate.contact.id}, 0))`)
     if (await contactWasRecentlySurveyed(candidate.contact.id, cooldown, now, tx)) return false
 
+    // The sweep read the conversation before this transaction: check it again under its lock, so nothing is queued for
+    // one reopened, switched to plain mail or put in Trash since, or resolved again later (its delay starts over).
+    const [locked] = await tx
+      .select()
+      .from(conversation)
+      .where(eq(conversation.id, candidate.conversation.id))
+      .for('no key update')
+    if (!locked || !helpdeskAppliesTo(locked)) return false
+    if (locked.status !== triggerStatus(candidate.survey.sendTrigger)) return false
+    if (surveyDueAt(candidate.survey, locked) > now) return false
+    if (!(await hasAgentReply(locked.id, tx))) return false
+
     const [response] = await tx
       .insert(csatResponse)
       .values({
@@ -302,7 +331,7 @@ async function dispatchCandidate(candidate: CsatCandidate, now: Date): Promise<b
         surveyId: candidate.survey.id,
         conversationId: candidate.conversation.id,
         contactId: candidate.contact.id,
-        agentUserId: candidate.conversation.assigneeUserId,
+        agentUserId: locked.assigneeUserId,
         scale: candidate.survey.scale,
         token,
         sentAt: now,
@@ -373,7 +402,7 @@ export async function runCsatDispatchSweep(input: { now?: Date; limit?: number }
   let skipped = 0
   for (const survey of surveys) {
     if (scanned >= limit) break
-    const status = survey.sendTrigger === 'on_resolve' ? 'resolved' : 'closed'
+    const status = triggerStatus(survey.sendTrigger)
     const candidates = await db
       .select({ conversation, contact, inbox: supportInbox })
       .from(conversation)
@@ -393,13 +422,7 @@ export async function runCsatDispatchSweep(input: { now?: Date; limit?: number }
 
     for (const candidate of candidates) {
       scanned += 1
-      const eventAt = surveyEventAt({
-        sendTrigger: survey.sendTrigger,
-        resolvedAt: candidate.conversation.resolvedAt,
-        updatedAt: candidate.conversation.updatedAt,
-      })
-      const dueAt = new Date(eventAt.getTime() + survey.delayMinutes * 60_000)
-      if (dueAt > now) {
+      if (surveyDueAt(survey, candidate.conversation) > now) {
         skipped += 1
         continue
       }

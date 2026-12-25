@@ -864,6 +864,8 @@ export interface SupportReplyHold {
    */
   incomingCount?: number
   startStatus?: string
+  /** Its type when the reply was accepted, captured the same way: a later switch the sender did not ask for (#243). */
+  startBehaviour?: string
   /** "Send as plain mail / support case": the type switch the reply asked for, applied at release. */
   behaviour?: 'mail' | 'helpdesk'
   /** Set at release when that switch changed the type: its `conversation_updated` rules are a follow-up. */
