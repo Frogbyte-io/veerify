@@ -72,7 +72,11 @@ test.describe('dashboard overview', () => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await ensureProjectContext(page.request)
     const original = await getActiveProjectViaApi(page.request)
-    const extra = await createProjectViaApi(page.request, { name: `Overview ${Date.now()}` })
+    // The Inbox columns show only while a project in view has the Inbox on.
+    const extra = await createProjectViaApi(page.request, {
+      name: `Overview ${Date.now()}`,
+      tools: ['feedbackEnabled', 'supportEnabled'],
+    })
 
     try {
       const switched = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
