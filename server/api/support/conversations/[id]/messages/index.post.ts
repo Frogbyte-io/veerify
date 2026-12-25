@@ -60,7 +60,7 @@
  *               behaviour: { type: string, enum: [mail, helpdesk], description: "Turn the conversation into plain mail or a support case with this reply; outgoing only" }
  *               resolve: { type: boolean, description: "Resolve the conversation after sending; outgoing only" }
  *     responses:
- *       200: { description: "Message created: `{ message, resolved, undoUntil?, undoMs? }`" }
+ *       200: { description: "Message created: `{ message, resolved, previous?, undoUntil?, undoMs? }`; `previous` is the status and snoozedUntil the resolve replaced" }
  *       400: { description: "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note" }
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }

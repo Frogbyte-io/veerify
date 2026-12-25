@@ -777,6 +777,7 @@ export default {
         this.attachments = []
         this.$emit('posted', {
           resolved: resolve,
+          previous: response?.data?.previous || null,
           behaviour: changesType ? this.sendAs : null,
           heldMessageId: heldMessageId || null,
         })

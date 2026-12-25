@@ -54,27 +54,21 @@ describe('snooze input checks (#39)', () => {
 })
 
 describe('undoing a status change (#39)', () => {
-  const now = new Date('2026-12-10T12:00:00Z')
-
-  it('brings a snooze back with its wake time', () => {
-    expect(undoStatusPatch({ status: 'snoozed', snoozedUntil: '2026-12-11T09:00:00.000Z' }, now)).toEqual({
+  it('brings a snooze back with its wake time, and leaves it to the server whether that has passed (#241)', () => {
+    // Long past by this clock: still sent as it was.
+    expect(undoStatusPatch({ status: 'snoozed', snoozedUntil: '2020-01-01T09:00:00.000Z' })).toEqual({
       status: 'snoozed',
-      snoozedUntil: '2026-12-11T09:00:00.000Z',
+      snoozedUntil: '2020-01-01T09:00:00.000Z',
+      openIfPast: true,
     })
-    expect(undoStatusPatch({ status: 'snoozed', snoozedUntil: null }, now)).toEqual({
+    expect(undoStatusPatch({ status: 'snoozed', snoozedUntil: null })).toEqual({
       status: 'snoozed',
       snoozedUntil: null,
     })
   })
 
-  it('brings it back open when its wake time has passed meanwhile', () => {
-    expect(undoStatusPatch({ status: 'snoozed', snoozedUntil: '2026-12-10T11:59:00.000Z' }, now)).toEqual({
-      status: 'open',
-    })
-  })
-
   it('restores any other status as it was', () => {
-    expect(undoStatusPatch({ status: 'pending', snoozedUntil: null }, now)).toEqual({ status: 'pending' })
+    expect(undoStatusPatch({ status: 'pending', snoozedUntil: null })).toEqual({ status: 'pending' })
   })
 })
 

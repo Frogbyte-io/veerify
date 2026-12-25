@@ -872,6 +872,8 @@ export interface SupportReplyHold {
   switched?: boolean
   /** Set at release: the conversation's behaviour once released, so a later "send and resolve" can tell a switch. */
   releasedBehaviour?: string
+  /** How many times a worker has started this released reply's follow-ups (#242). */
+  followUpAttempts?: number
 }
 
 // Durable outbound-delivery outbox (Stage 04, delta D-21). Message insertion
@@ -1165,6 +1167,15 @@ export const automationRule = pgTable(
   })
 )
 
+/**
+ * How far a rule's run for one event has come (#242), so a run cut short by a crash goes on where it stopped: the
+ * actions as they were when the event was planned, and each one's result by index (null: not done yet).
+ */
+export interface AutomationRunProgress {
+  actions: AutomationRuleAction[]
+  results: ({ status: 'applied' } | { status: 'failed'; error: string } | null)[]
+}
+
 export const automationRuleRun = pgTable(
   'automation_rule_run',
   {
@@ -1175,13 +1186,15 @@ export const automationRuleRun = pgTable(
     conversationId: text('conversation_id')
       .notNull()
       .references(() => conversation.id, { onDelete: 'cascade' }),
-    // 'applied' | 'skipped' | 'failed'
+    // 'running' (once-per-event runs only, until every action has a result) | 'applied' | 'skipped' | 'failed'
     status: text('status').notNull(),
     matchedConditions: jsonb('matched_conditions').$type<AutomationConditionGroup>().notNull(),
     appliedActions: jsonb('applied_actions').$type<AutomationRuleAction[]>().notNull(),
     error: text('error'),
     /** The event a rule ran for, when it must run once per event (a released reply: `message_created:<id>`). */
     eventKey: text('event_key'),
+    /** Only on once-per-event runs. */
+    progress: jsonb('progress').$type<AutomationRunProgress>(),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
@@ -1195,7 +1208,10 @@ export const automationRuleRun = pgTable(
       table.conversationId,
       table.createdAt
     ),
-    validStatus: check('automation_rule_run_status_check', sql`${table.status} in ('applied','skipped','failed')`),
+    validStatus: check(
+      'automation_rule_run_status_check',
+      sql`${table.status} in ('running','applied','skipped','failed')`
+    ),
   })
 )
 

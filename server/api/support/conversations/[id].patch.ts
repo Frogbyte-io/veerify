@@ -40,6 +40,7 @@
  *             properties:
  *               status: { type: string, enum: [open, pending, resolved, snoozed, closed] }
  *               snoozedUntil: { type: string, format: date-time, nullable: true, description: "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Sent without status, it changes only the wake time of a conversation that is still snoozed (409 otherwise). Any other status clears it. A customer reply always reopens it." }
+ *               openIfPast: { type: boolean, description: "With status snoozed and a snoozedUntil: when that time has already passed (by the server's clock), open the conversation instead of answering 400. For undoing a change to a snoozed conversation." }
  *               priority: { type: string, enum: [low, normal, high, urgent], nullable: true }
  *               assigneeUserId: { type: string, nullable: true }
  *               subject: { type: string, maxLength: 500, nullable: true }
@@ -47,7 +48,7 @@
  *               spam: { type: boolean, description: Move to Spam (true) or back out of it (false) }
  *               deleted: { type: boolean, description: Move to Trash (true) or restore (false) }
  *     responses:
- *       200: { description: Conversation updated }
+ *       200: { description: "Conversation updated: `{ conversation, changed, previous }`; `previous` is the status and snoozedUntil this change replaced" }
  *       400: { description: "assigneeUserId does not belong to this project; snoozedUntil with a status other than snoozed, or not within the next 365 days" }
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }
@@ -66,6 +67,7 @@ const bodySchema = z.object({
   status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),
   // When a snoozed conversation comes back by itself (#39); null: when the customer replies.
   snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
+  openIfPast: z.boolean().optional(),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).nullable().optional(),
   assigneeUserId: z.string().nullable().optional(),
   subject: z.string().trim().max(500).nullable().optional(),
@@ -94,7 +96,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const { snoozedUntil, ...rest } = body
+  const { snoozedUntil, openIfPast, ...rest } = body
   const patch: Parameters<typeof updateConversation>[0]['patch'] = { ...rest }
   if (snoozedUntil !== undefined) {
     // A new wake time alone, on a conversation a reply or the wake job has reopened: the snooze is over (409).
@@ -107,14 +109,20 @@ export default defineEventHandler(async (event) => {
       })
     }
     const until = snoozedUntil === null ? null : new Date(snoozedUntil)
-    if (until && (until.getTime() <= Date.now() || until.getTime() > Date.now() + SNOOZE_MAX_MS)) {
+    const now = Date.now()
+    const past = until !== null && until.getTime() <= now
+    if (past && openIfPast && body.status === 'snoozed') {
+      // Undo of a change to a snooze that ended meanwhile: open, as the wake would have left it (#241).
+      patch.status = 'open'
+    } else if (until && (past || until.getTime() > now + SNOOZE_MAX_MS)) {
       throw createError({
         statusCode: 400,
         statusMessage: 'Bad Request',
         data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Snooze until a time in the next 365 days'),
       })
+    } else {
+      patch.snoozedUntil = until
     }
-    patch.snoozedUntil = until
   }
 
   const result = await updateConversation({ existing, patch, actor: session.user })

@@ -8,7 +8,7 @@
  * lock (the same lock Undo takes first), and marks the row released so the outbox worker may send it. Its follow-ups
  * (the type switch's `conversation_updated` rules, its `message_created` rules and "send and resolve") are recorded as
  * due on the same row in that transaction and run by `runHeldReplyFollowUps` in their own pass, leased so a crashed
- * worker's follow-ups run again later; each rule runs at most once per reply (`eventKey`).
+ * worker's follow-ups run again later and go on where they stopped; each rule runs at most once per reply (`eventKey`).
  */
 import { and, asc, desc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import { isError } from 'h3'
@@ -27,7 +27,7 @@ import { recordConversationActivity } from '~/server/utils/conversation-activity
 import { countIncoming } from '~/server/utils/support-attachment-finalization'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
 import { applyBehaviourSwitch, planBehaviourSwitch, updateConversation } from '~/server/utils/conversation-update'
-import { triggerAutomationEvent } from '~/server/utils/automation-engine'
+import { runAutomationRules } from '~/server/utils/automation-engine'
 import { resolveSlaAssignment } from '~/server/utils/sla-assignment'
 import { ACTIVE_STATUSES } from '~/server/utils/support-conversation-list'
 import { requireInboxAccess } from '~/server/utils/support-access'
@@ -41,6 +41,11 @@ const logger = createLogger('support-reply-hold')
 /** How long a worker owns a released reply's follow-ups before another may run them again. */
 export const HOLD_FOLLOW_UP_LEASE_SECONDS = 5 * 60
 const RELEASE_BATCH = 50
+/**
+ * How often a released reply's follow-ups are started before they are given up (#242): enough for a restart or a short
+ * database problem, never forever. The last attempt records what still fails and goes on with the rest.
+ */
+export const HOLD_FOLLOW_UP_MAX_ATTEMPTS = 5
 
 /** The `message_created` event key of a released reply: each rule runs once for it. */
 export const releasedReplyEventKey = (messageId: string) => `message_created:${messageId}`
@@ -265,7 +270,8 @@ export async function releaseHeldReplies(): Promise<number> {
 async function claimFollowUp() {
   const result = await db.execute<{ id: string; message_id: string; hold: SupportReplyHold | null; lease: string }>(sql`
     UPDATE support_outbound_delivery
-    SET follow_up_due_at = clock_timestamp() + make_interval(secs => ${HOLD_FOLLOW_UP_LEASE_SECONDS})
+    SET follow_up_due_at = clock_timestamp() + make_interval(secs => ${HOLD_FOLLOW_UP_LEASE_SECONDS}),
+      hold = jsonb_set(hold, '{followUpAttempts}', to_jsonb(coalesce((hold->>'followUpAttempts')::int, 0) + 1))
     WHERE id = (
       SELECT id FROM support_outbound_delivery
       WHERE follow_up_due_at IS NOT NULL AND follow_up_due_at <= clock_timestamp()
@@ -375,7 +381,8 @@ async function resolveAfterRelease(
 /**
  * Run released replies' follow-ups, in their own pass (they never hold up sending): the type switch's
  * `conversation_updated` rules, the reply's `message_created` rules (for that message, once per rule), then "send and
- * resolve" when it still applies. Never throws.
+ * resolve" when it still applies. A step that fails unexpectedly keeps the rest for a later attempt, up to
+ * `HOLD_FOLLOW_UP_MAX_ATTEMPTS`; the last one runs every step it can and ends. Never throws.
  */
 export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {}): Promise<number> {
   let ran = 0
@@ -400,32 +407,57 @@ export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {})
         .from(conversationMessage)
         .where(eq(conversationMessage.id, row.message_id))
       const hold = row.hold
-      if (message && hold) {
-        if (hold.switched) {
-          await triggerAutomationEvent({
-            conversationId: message.conversationId,
-            trigger: 'conversation_updated',
-            actorUserId: message.senderUserId,
-            eventKey: releasedSwitchEventKey(message.id),
+      const attempt = hold?.followUpAttempts ?? 1
+      const finalAttempt = attempt >= HOLD_FOLLOW_UP_MAX_ATTEMPTS
+      const step = async (name: string, run: () => Promise<unknown>) => {
+        try {
+          await run()
+        } catch (error) {
+          if (!finalAttempt) throw error
+          logger.error('Giving up on a held reply follow-up', {
+            deliveryId: row.id,
+            step: name,
+            attempt,
+            error: error instanceof Error ? error.message : error,
           })
+        }
+      }
+      // More starts than attempts allowed: the last one never came back either, so nothing is started again.
+      if (attempt > HOLD_FOLLOW_UP_MAX_ATTEMPTS) {
+        logger.error('Giving up on a held reply follow-up', { deliveryId: row.id, attempt })
+      } else if (message && hold) {
+        if (hold.switched) {
+          await step('switch rules', () =>
+            runAutomationRules({
+              conversationId: message.conversationId,
+              trigger: 'conversation_updated',
+              actorUserId: message.senderUserId,
+              eventKey: releasedSwitchEventKey(message.id),
+              finalAttempt,
+            })
+          )
         }
         if (hold.automation) {
-          await triggerAutomationEvent({
-            conversationId: message.conversationId,
-            trigger: 'message_created',
-            actorUserId: message.senderUserId,
-            messageId: message.id,
-            eventKey: releasedReplyEventKey(message.id),
-          })
+          await step('reply rules', () =>
+            runAutomationRules({
+              conversationId: message.conversationId,
+              trigger: 'message_created',
+              actorUserId: message.senderUserId,
+              messageId: message.id,
+              eventKey: releasedReplyEventKey(message.id),
+              finalAttempt,
+            })
+          )
         }
-        if (hold.resolve && message.senderUserId && (await lease.stillOwned())) {
-          await resolveAfterRelease({ ...message, senderUserId: message.senderUserId }, hold)
+        const { senderUserId } = message
+        if (hold.resolve && senderUserId && (await lease.stillOwned())) {
+          await step('resolve', () => resolveAfterRelease({ ...message, senderUserId }, hold))
         }
       }
       if (await lease.finish()) ran++
       else logger.warn('A held reply follow-up outlived its lease', { deliveryId: row.id })
     } catch (error) {
-      // The lease runs out and a later pass tries again; rules already recorded for this reply do not run twice.
+      // The lease runs out and a later pass tries again; what its rules already did is stored and not done twice.
       logger.error('A held reply follow-up failed', {
         deliveryId: row.id,
         error: error instanceof Error ? error.message : error,
