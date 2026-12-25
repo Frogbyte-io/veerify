@@ -46,6 +46,7 @@ beforeEach(async () => {
       removeItem: (key: string) => void storage.delete(key),
     },
     history: { back: vi.fn() },
+    location: { origin: 'https://app.veerify.io', assign: vi.fn() },
     dispatchEvent: vi.fn(),
   })
   api.mockImplementation(async (url: string) =>
@@ -170,15 +171,26 @@ describe('createDashboardPushSync', () => {
 describe('listenToNativeApp', () => {
   it('listens once, follows only app-relative links and handles the back button', async () => {
     const navigate = vi.fn()
-    await native.listenToNativeApp(navigate)
-    await native.listenToNativeApp(navigate)
-    expect(fake.push.addListener).toHaveBeenCalledTimes(3)
+    const finishSignIn = vi.fn()
+    await native.listenToNativeApp(navigate, finishSignIn)
+    await native.listenToNativeApp(navigate, finishSignIn)
+    expect(fake.push.addListener).toHaveBeenCalledTimes(4)
 
     const tap = (link: unknown) =>
       fake.listeners.get('pushNotificationActionPerformed')!({ notification: { data: { link } } })
     tap('//evil.example')
     tap('/tasks')
     expect(navigate.mock.calls).toEqual([['/tasks']])
+
+    navigate.mockClear()
+    const open = (url: string) => fake.listeners.get('appUrlOpen')!({ url })
+    open('https://evil.example/tasks')
+    open('https://app.veerify.io/tasks?task=A-1')
+    open('https://app.veerify.io/api/auth/verify-email?token=t')
+    open('io.veerify.app://signed-in?code=c')
+    expect(navigate.mock.calls).toEqual([['/tasks?task=A-1']])
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/api/auth/verify-email?token=t')
+    expect(finishSignIn).toHaveBeenCalledExactlyOnceWith('io.veerify.app://signed-in?code=c')
 
     fake.listeners.get('backButton')!({ canGoBack: true })
     expect(window.history.back).toHaveBeenCalled()

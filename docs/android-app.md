@@ -2,7 +2,7 @@
 
 The Android app is a small [Capacitor](https://capacitorjs.com) shell in `mobile/`. Its screen is the live Veerify
 dashboard, so a web deploy reaches the app without a new app build. The native side adds push notifications, the
-notification channel, the back button, an offline page and the app icon. The design and the contract with the web app are
+notification channel, the back button, the sign-in tab, the links that open the app, an offline page and the app icon. The design and the contract with the web app are
 in [`plans/2026-12-25-android-app.md`](plans/2026-12-25-android-app.md).
 
 `mobile/` has its own `package.json` and lockfile and uses npm, not the Yarn setup of the web app.
@@ -69,6 +69,59 @@ Without Firebase the app builds and runs; push is just not offered.
 
 CI has no `google-services.json`, so the APK it uploads has no push.
 
+## Sign-in through the browser
+
+GitHub sign-in does not run in the WebView. The web app calls `VeerifyShell.openSignInTab({ url })`, which opens the
+server's `/app-sign-in` page (and nothing else) in a Chrome Custom Tab on top of the app, or in the browser if none has
+Custom Tabs. The page ends by going to `<app id>://signed-in?code=...`. Android hands that URL to the running app, which
+closes the tab, keeps the page it had and gets the URL as Capacitor's `appUrlOpen` event. The scheme is the app id
+(`io.veerify.app` or `io.veerify.app.debug`), so debug and release builds do not take each other's sign-ins. If Android
+killed the app while the tab was open, the app starts again and the event still arrives.
+
+A link is delivered once: when Android recreates the activity or reopens it from recents, the old link is dropped.
+
+## Links that open the app
+
+The manifest claims these paths of the server the build was made for (`VEERIFY_APP_URL`): `/tasks/...`, `/inbox`,
+`/feedback`, `/feedback/...`, `/orders`, `/dashboard/status`, `/dashboard/status/...`, `/marketing/mentions`, `/accept-invitation`, `/reset-password`,
+`/api/auth/magic-link/verify`, `/api/auth/verify-email` and `/api/auth/reset-password/...`. A path without `...` matches
+exactly, so `/inbox` does not cover `/inbox/contacts` or `/inboxes`. Everything else stays in the browser. The list is in
+`mobile/android/app/src/main/AndroidManifest.xml`; a change needs a new app build.
+
+Android opens `https` links in the app once it has verified the server: it fetches
+`https://<server>/.well-known/assetlinks.json` when the app is installed, and that file must name the app id and the
+certificate the installed APK is signed with. `VeerifyShell.getInfo().opensLinks` says whether it worked.
+
+Set `ANDROID_APP_LINKS` on the server to `<app id>=<SHA-256>`, comma separated. To read the SHA-256:
+
+```bash
+$ANDROID_HOME/build-tools/<version>/apksigner verify --print-certs app-release.apk   # of an APK
+keytool -list -v -keystore <release keystore> -alias <alias>                         # of a keystore
+cd mobile/android && ./gradlew signingReport                                         # of the local builds
+```
+
+`apksigner` prints it without colons; the file needs the colon form (`D7:5E:...`), as `keytool` prints it. With Play App
+Signing, use the app signing certificate from Play Console, not the upload key.
+
+**Never put a shared or public debug key in `ANDROID_APP_LINKS` on a production server.** Any app signed with that key
+could claim the server's links, magic sign-in links included.
+
+### Allow links by hand (debug builds)
+
+A debug build is normally not verified, and a `localhost` server never is. For an `https` server, either:
+
+- on the phone: Settings -> Apps -> Veerify Debug -> Open by default -> Add link, and tick the server's host; or
+- with adb:
+
+```bash
+adb shell pm set-app-links --package io.veerify.app.debug 1 app.veerify.io   # approve
+adb shell pm get-app-links io.veerify.app.debug                              # shows "verified"
+adb shell pm set-app-links --package io.veerify.app.debug 0 all              # undo
+```
+
+The `pm` commands need Android 12 or newer. For a `localhost` server, open a link in the app with
+`adb shell am start -n io.veerify.app.debug/io.veerify.app.MainActivity -a android.intent.action.VIEW -d '<url>'`.
+
 ## Icons and splash screen
 
 They are vector drawables in `mobile/android/app/src/main/res/drawable/`, made from the paths in `public/veerify.svg`:
@@ -84,8 +137,10 @@ They are vector drawables in `mobile/android/app/src/main/res/drawable/`, made f
 - **A config change has no effect**: run `npm run sync` and build again.
 - **Release build says it needs an https URL**: the last sync used a local URL. Run `npm run sync` without
   `VEERIFY_APP_URL`.
-- **A link opens in the browser**: intended. Only the server's own host stays in the app, so workspace subdomains and
-  custom domains open outside it.
+- **A link tapped in the app opens in the browser**: intended. Only the server's own host stays in the app, so workspace
+  subdomains and custom domains open outside it.
+- **A link in an email opens in the browser**: its path is not in the list above, or Android has not verified the server
+  (see Links that open the app).
 
 ## Releases
 

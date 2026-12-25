@@ -72,11 +72,11 @@ sign-in is ignored, so nobody can sign the app in to their own account with a li
 
 ### Links
 
-| Piece                              | Shape                                                                                                                                                                                                                      |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /.well-known/assetlinks.json` | From `ANDROID_APP_LINKS` (`<app id>=<SHA-256 of the signing certificate>`, comma separated); 404 when unset                                                                                                                |
-| Paths that open the app            | `/tasks/…`, `/inbox`, `/feedback`, `/orders`, `/dashboard/status/…`, `/marketing/mentions`, `/accept-invitation`, `/reset-password`, `/api/auth/magic-link/verify`, `/api/auth/verify-email`, `/api/auth/reset-password/…` |
-| `VeerifyShell.getInfo()`           | Adds `signInScheme` (the app id) and `opensLinks` (Android opens this server's links in the app)                                                                                                                           |
+| Piece                              | Shape                                                                                                                                                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /.well-known/assetlinks.json` | From `ANDROID_APP_LINKS` (`<app id>=<SHA-256 of the signing certificate>`, comma separated); 404 when unset                                                                                                                                                    |
+| Paths that open the app            | `/tasks/…`, `/inbox`, `/feedback`, `/feedback/…`, `/orders`, `/dashboard/status`, `/dashboard/status/…`, `/marketing/mentions`, `/accept-invitation`, `/reset-password`, `/api/auth/magic-link/verify`, `/api/auth/verify-email`, `/api/auth/reset-password/…` |
+| `VeerifyShell.getInfo()`           | Adds `signInScheme` (the app id) and `opensLinks` (Android opens this server's links in the app)                                                                                                                                                               |
 
 - Only what emails and notifications link to opens the app. `/dashboard`, `/settings`, `/workspace`, `/app-sign-in`, `/oauth`,
   `/device` and the GitHub callbacks stay in the browser: they are steps of flows whose cookies are there.

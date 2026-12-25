@@ -22,6 +22,7 @@ export const PUBLIC_HOST_APP_ROUTES = [
   '/marketing',
   '/newsletter',
   '/device',
+  '/app-sign-in',
   '/oauth',
   '/tasks',
   '/orders',

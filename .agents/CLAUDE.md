@@ -217,8 +217,8 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
 - Active workspace and project are stored per credential on the `user_api_key` row. `X-Veerify-Organization` and
   `X-Veerify-Project` override them per request, are access-checked (403, never a silent fallback) and persist nothing.
 - `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only for key principals and OAuth access tokens
-  (connection tools only, below), 4 MiB body limit, 600 requests per 60 s per key or per OAuth grant. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
-  and `/api/test`.
+  (connection tools only, below), 4 MiB body limit, 600 requests per 60 s per key or per OAuth grant. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`,
+  `/api/user/app-sign-in` and `/api/test`.
 - Device login (RFC 8628, `server/services/device-login.ts`): `/api/device/code` and `/api/device/token` are public; the
   `/device` page and `/api/device/requests/*` need a browser session. An approved request mints a `createdVia: 'device'`
   key (90 days, full access, counts toward the 25-key cap). `/mcp` 401s carry `error.details.hint` pointing at it.
@@ -296,7 +296,14 @@ between server, web and shell: `docs/plans/2026-12-25-android-app.md`.
 - Push: `sendPushToUser` delivers to `push_subscription` (Web Push) and `push_device` (FCM, `server/services/fcm.ts`,
   env `FCM_*`, see `docs/pwa-push.md`). Only FCM's `UNREGISTERED` deletes a device.
 - A new notification type also needs a channel in `lib/push-channels.ts`.
-- GitHub sign-in and magic links are off in the app. Decide shell-only UI after mount (the server cannot know).
+- GitHub sign-in runs in a browser tab, never in the WebView (`lib/native-sign-in.ts`): `/app-sign-in` there hands the
+  app a one-use, 2-minute code (`POST /api/user/app-sign-in`, `server/services/auth/native-app-sign-in.ts`, hash only in
+  `verification`), bound to a PKCE challenge and the browser session; the app trades it at
+  `POST /api/auth/native-app/sign-in` (`native-app-plugin.ts`) for its own session with the browser session's
+  `createdAt`. A shell without `signInScheme` keeps the button disabled; magic links are offered only with `opensLinks`.
+- Links that open the app are hostile input (any app can send them): only `decideAppUrl` (`lib/native-links.ts`) decides
+  what they do. App ids are in `lib/android-app.ts`; `/.well-known/assetlinks.json` comes from `ANDROID_APP_LINKS`.
+- Decide shell-only UI after mount (the server cannot know).
 
 ### Tasks page (Stage 11)
 
@@ -840,6 +847,9 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/orgs/[slug]/connected-apps-policy`                                                                            | Required | Owners/admins, keys too: whether connected apps may send Inbox replies (workspace and per project)                                                                                                                     |
 | `POST`/`DELETE /api/push/devices`                                                                                   | Required | Browser session only; the Android app registers its FCM token (409 when FCM is off) or removes it                                                                                                                      |
 | `GET /api/push/config`, `POST /api/push/test`                                                                       | Required | Config works with keys; the test push is browser session only (`endpoint` or `deviceToken`)                                                                                                                            |
+| `POST /api/user/app-sign-in`                                                                                        | Required | Browser session only, same origin: a one-use code that hands this sign-in to the Android app                                                                                                                           |
+| `POST /api/auth/native-app/sign-in`                                                                                 | Code     | The app trades the code and its PKCE verifier for its own session; 10 per minute per IP                                                                                                                                |
+| `GET /.well-known/assetlinks.json`                                                                                  | Public   | Android App Links from `ANDROID_APP_LINKS`; 404 when unset                                                                                                                                                             |
 | `POST /mcp`                                                                                                         | User key | Personal key principals (full tools) or OAuth access tokens (connection tools only); cookie-only gets 401                                                                                                              |
 | Endpoint                                                                                                            | Auth     | Access Rule                                                                                                                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

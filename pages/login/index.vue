@@ -14,8 +14,8 @@
           <span class="bg-card text-muted-foreground relative z-10 px-2"> Or continue with email </span>
         </div>
 
-        <!-- Login Method Toggle. Not in the native app: a magic link would open in the browser. -->
-        <div v-if="!inApp" class="flex rounded-md bg-muted p-0.5">
+        <!-- Login Method Toggle. In the native app only when Android opens this server's links there. -->
+        <div v-if="!inApp || opensLinks" class="flex rounded-md bg-muted p-0.5">
           <button
             type="button"
             class="flex-1 rounded-[5px] px-3 py-1 text-[13px] font-medium transition-colors"
@@ -155,7 +155,8 @@ import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import { authClient } from '~/lib/auth-client'
-import { isNativeApp } from '~/lib/native-app'
+import { getShellInfo, isNativeApp } from '~/lib/native-app'
+import { startNativeSignIn } from '~/lib/native-sign-in'
 import { resolvePostAuthRedirectTarget, resolveSafeRedirectTarget } from '~/lib/auth-redirect'
 
 export default {
@@ -170,6 +171,7 @@ export default {
       magicLinkSent: false,
       // Set after mount: the server render cannot know it runs in the native app.
       inApp: false,
+      opensLinks: false,
       // False until Vue has hydrated. The submit buttons are `type="submit"`
       // inside a `@submit.prevent` form, so a click landing before hydration
       // performs a NATIVE form submission: the page reloads to `/login?`, the
@@ -193,6 +195,16 @@ export default {
   mounted() {
     this.isHydrated = true
     this.inApp = isNativeApp()
+    if (this.inApp) {
+      getShellInfo()
+        .then((info) => {
+          this.opensLinks = Boolean(info.opensLinks)
+        })
+        .catch(() => {})
+    }
+    if (this.$route.query.appSignIn === 'failed') {
+      this.error = 'Could not finish signing in with GitHub. Try again.'
+    }
     const redirect = this.$route.query.redirect
     if (typeof redirect === 'string' && redirect) {
       this.requestedRedirect = redirect
@@ -285,6 +297,16 @@ export default {
     },
 
     async handleGitHubSignIn() {
+      // In the app the browser signs in (lib/native-sign-in.ts). The page stays usable while its tab is open.
+      if (isNativeApp()) {
+        this.error = ''
+        startNativeSignIn(this.requestedRedirect || '/dashboard').catch((err) => {
+          this.error = 'GitHub sign in failed'
+          console.error('GitHub sign in error:', err)
+        })
+        return
+      }
+
       this.isLoading = true
       this.error = ''
 

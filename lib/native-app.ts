@@ -1,6 +1,7 @@
 /**
  * The web side of the native app (a Capacitor shell that loads this dashboard,
- * `docs/plans/2026-12-25-android-app.md`): push registration, notification taps and the Android back button.
+ * `docs/plans/2026-12-25-android-app.md`): push registration, notification taps, links that open the app and the
+ * Android back button.
  * The shell injects `window.Capacitor`; `@capacitor/core` is only loaded inside it. The native plugins are installed
  * in `mobile/`, so their types are declared here.
  *
@@ -9,6 +10,7 @@
  */
 
 import { isAppRelativePath } from '~/lib/app-path'
+import { decideAppUrl } from '~/lib/native-links'
 import { PUSH_CHANNELS, type PushChannel } from '~/lib/push-channels'
 import { PUSH_RECEIVED_EVENT } from '~/lib/pwa-events'
 
@@ -25,7 +27,8 @@ interface PushNotificationsPlugin {
 }
 
 interface AppPlugin {
-  addListener: (event: 'backButton', listener: (data: { canGoBack: boolean }) => void) => Promise<ListenerHandle>
+  addListener: ((event: 'backButton', listener: (data: { canGoBack: boolean }) => void) => Promise<ListenerHandle>) &
+    ((event: 'appUrlOpen', listener: (data: { url: string }) => void) => Promise<ListenerHandle>)
   minimizeApp: () => Promise<void>
 }
 
@@ -34,10 +37,15 @@ export interface ShellInfo {
   appVersion: string
   build: string
   deviceName: string
+  /** The app id, which is also its URL scheme. Absent in shells that cannot sign in through the browser. */
+  signInScheme?: string
+  /** Android opens this server's links in the app. */
+  opensLinks?: boolean
 }
 
 interface ShellPlugin {
   getInfo: () => Promise<ShellInfo>
+  openSignInTab: (options: { url: string }) => Promise<void>
 }
 
 /** Per device, not per account: `on` or `off`; unset until the user (or the first prompt) decides. */
@@ -98,6 +106,12 @@ export function nativePushToken(): string | null {
 export async function getShellInfo(): Promise<ShellInfo> {
   const { shell } = await plugins()
   return shell.getInfo()
+}
+
+/** Opens `url` in a browser tab over the app. */
+export async function openSignInTab(url: string): Promise<void> {
+  const { shell } = await plugins()
+  await shell.openSignInTab({ url })
 }
 
 export async function nativePushPermission(): Promise<NativePermission> {
@@ -289,10 +303,13 @@ export async function openTappedPath(
 let listening: Promise<void> | null = null
 
 /**
- * Listens for notification taps, arriving pushes and the back button, once. Call early: a tap that started the app is
- * held by the plugin until its listener is added.
+ * Listens for notification taps, links that open the app, arriving pushes and the back button, once. Call early: a tap
+ * or link that started the app is held by the plugin until its listener is added.
  */
-export function listenToNativeApp(navigate: (path: string) => unknown): Promise<void> {
+export function listenToNativeApp(
+  navigate: (path: string) => unknown,
+  finishSignIn: (url: string) => unknown
+): Promise<void> {
   listening ??= plugins().then(async ({ push, app }) => {
     await Promise.allSettled([
       push.addListener('pushNotificationActionPerformed', (action) => {
@@ -301,6 +318,12 @@ export function listenToNativeApp(navigate: (path: string) => unknown): Promise<
       }),
       push.addListener('pushNotificationReceived', () => {
         window.dispatchEvent(new CustomEvent(PUSH_RECEIVED_EVENT))
+      }),
+      app.addListener('appUrlOpen', (data) => {
+        const link = decideAppUrl(data?.url, window.location.origin)
+        if (link.kind === 'sign-in') void finishSignIn(data.url)
+        else if (link.kind === 'page') void navigate(link.path)
+        else if (link.kind === 'load') window.location.assign(link.path)
       }),
       app.addListener('backButton', ({ canGoBack }) => {
         if (canGoBack) window.history.back()

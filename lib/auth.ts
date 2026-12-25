@@ -22,6 +22,7 @@ import {
   onVerifiedGithubProfile,
   runInGithubCallbackScope,
 } from '../server/services/auth/github-move'
+import { nativeAppSignIn } from '../server/services/auth/native-app-plugin'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -360,6 +361,8 @@ export const auth = betterAuth({
       issuer: 'Veerify',
     }),
     multiSession(),
+    // The Android app's half of signing in through the browser (POST /native-app/sign-in).
+    nativeAppSignIn(),
     // Test utilities: exposes `ctx.test` helpers for programmatic user/session creation.
     // Only active outside production to avoid exposing an unauthenticated test surface.
     ...(process.env.NODE_ENV !== 'production' ? [testUtils()] : []),

@@ -4,6 +4,13 @@ apply plugin: 'com.android.application'
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 def (major, minor, patch) = appVersion.tokenize('.').collect { it as int }
 
+// The server the app loads, as `cap sync` wrote it (from VEERIFY_APP_URL). The manifest claims links of this host.
+def capacitorConfigFile = file('src/main/assets/capacitor.config.json')
+if (!capacitorConfigFile.exists()) {
+    throw new GradleException('capacitor.config.json is missing: run `npx cap sync android` in mobile/ first.')
+}
+def serverUrl = new URI(new groovy.json.JsonSlurper().parse(capacitorConfigFile).server.url)
+
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
@@ -17,6 +24,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode major * 10000 + minor * 100 + patch
         versionName appVersion
+        // Intent filters match scheme and host case-sensitively.
+        manifestPlaceholders = [serverScheme: serverUrl.scheme.toLowerCase(), serverHost: serverUrl.host.toLowerCase()]
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -40,6 +49,7 @@ android {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.browser:browser:$androidxBrowserVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
@@ -58,9 +68,8 @@ if (file('google-services.json').exists()) {
 tasks.configureEach { task ->
     if (task.name == 'preReleaseBuild') {
         task.doFirst {
-            def config = file('src/main/assets/capacitor.config.json')
-            def url = config.exists() ? new groovy.json.JsonSlurper().parse(config).server?.url : null
-            if (!url?.startsWith('https://')) {
+            def url = serverUrl.toString()
+            if (!url.startsWith('https://')) {
                 throw new GradleException("Release builds need an https server URL, got: ${url}. " +
                     "Run `npx cap sync android` without an http VEERIFY_APP_URL.")
             }
