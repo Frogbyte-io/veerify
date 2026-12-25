@@ -1007,17 +1007,34 @@ async function transferLink(
  */
 function baseWithPushInFlight(link: TaskGithubIssueRow, remote: IssueFields): IssueFields {
   const base = snapshotFields(link)
-  const inFlight = link.pushInFlight ?? {}
-  for (const [field, value] of Object.entries(inFlight) as [keyof IssueFields, unknown][]) {
-    const remoteValue = remote[field]
-    const same =
-      field === 'description'
-        ? normalizeGithubText(String(value ?? '')) === normalizeGithubText(String(remoteValue ?? ''))
-        : JSON.stringify(field === 'assignees' ? sortedIds((value as number[]) ?? []) : value) ===
-          JSON.stringify(remoteValue)
-    if (same) (base as unknown as Record<string, unknown>)[field] = remoteValue
+  for (const [field, value] of pushMarkers(link)) {
+    if (showsMarker(field, value, remote)) (base as unknown as Record<string, unknown>)[field] = remote[field]
   }
   return base
+}
+
+function pushMarkers(link: TaskGithubIssueRow) {
+  return Object.entries(link.pushInFlight ?? {}) as [keyof IssueFields, unknown][]
+}
+
+/** Whether the issue shows the value a push marker says is being written. */
+function showsMarker(field: keyof IssueFields, value: unknown, remote: IssueFields): boolean {
+  const remoteValue = remote[field]
+  if (field === 'description') {
+    return normalizeGithubText(String(value ?? '')) === normalizeGithubText(String(remoteValue ?? ''))
+  }
+  return (
+    JSON.stringify(field === 'assignees' ? sortedIds((value as number[]) ?? []) : value) === JSON.stringify(remoteValue)
+  )
+}
+
+/**
+ * What is left of a push's marker once GitHub shows `remote`: the merge records the values visible there in the
+ * snapshot, so their markers are used up. Kept, one would take a later GitHub edit back to that value for our echo.
+ */
+function unsettledPushMarker(link: TaskGithubIssueRow, remote: IssueFields): Record<string, unknown> | null {
+  const left = pushMarkers(link).filter(([field, value]) => !showsMarker(field, value, remote))
+  return left.length ? Object.fromEntries(left) : null
 }
 
 /**
@@ -1272,6 +1289,7 @@ async function applyIssueState(
     .set({
       snapLabels: labelSnapshot,
       labelsInFlight: labelMarker,
+      pushInFlight: unsettledPushMarker(link, remote),
       snapTitle: result.snapshot.title,
       snapBody: result.snapshot.description,
       snapOpen: result.snapshot.open,
