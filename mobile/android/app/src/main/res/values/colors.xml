@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The dashboard's background and primary colours (assets/css/main.css). -->
+    <color name="app_background">#F8FAFD</color>
+    <color name="accent">#2A6CFF</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>
