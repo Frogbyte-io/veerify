@@ -6,7 +6,14 @@ import { changeIssueLabels, labelNodes, LabelNodeNotFoundError, type LabelMutati
 import { GithubApiError } from './http'
 import { lockGithubIssues } from './issue-lock'
 import { getIssue, type CallContext } from './issues-api'
-import { confirmPushLabels, connectionLabelMap, dropMissingMapping, type LabelMap } from './labels'
+import {
+  confirmLabels,
+  confirmMissingLabels,
+  connectionLabelMap,
+  dropMissingMapping,
+  reservedNodeIds,
+  type LabelMap,
+} from './labels'
 import { sortedIds, type GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, type SyncOpRow } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
@@ -234,6 +241,7 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   const confirmed = await verifyRepository(config, sync)
   if ('outcome' in confirmed) return confirmed.outcome
 
+  if (!(await confirmMissingLabels(config, sync, issue))) return deferFor(10_000, 'Checking the labels on GitHub')
   // GitHub's side first, through the inbound merge (its label changes reach the task); what is left is ours to send.
   let labelMerge: LabelMergeResult | null = null
   const applied = await applyAsInstallation(
@@ -264,19 +272,14 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   const wantRemove = merge.remote.filter((id) => !merge.merged.includes(id))
   // Asked of GitHub by node id first: a mapped label renamed into a type, priority or routing label (its delivery
   // missed), or deleted, loses its mapping and is never sent.
-  const safe =
-    wantAdd.length || wantRemove.length
-      ? await confirmPushLabels(
-          config,
-          {
-            organizationId: sync.organizationId,
-            connectionId,
-            installationRowId: link.installationRowId!,
-            repoId: link.repoId,
-          },
-          [...wantAdd, ...wantRemove]
-        )
-      : new Set<number>()
+  const checked = {
+    organizationId: sync.organizationId,
+    connectionId,
+    installationRowId: link.installationRowId!,
+    repoId: link.repoId,
+  }
+  const { safe, changed } = await confirmLabels(config, checked, [...wantAdd, ...wantRemove])
+  if (changed) return deferFor(10_000, 'Checking the labels on GitHub')
   const add = wantAdd.filter((id) => safe.has(id))
   const remove = wantRemove.filter((id) => safe.has(id))
   if (!add.length && !remove.length) {
@@ -287,6 +290,8 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   const answered: ConfirmedChange[] = []
   /** What was handed to GitHub (an answer may be missing). */
   const attempted = { add: [] as number[], remove: [] as number[] }
+  /** Added, but GitHub renamed the label into a reserved name just before: taken off again. */
+  const renamed = new Set<number>()
   /** One mutation, for the labels still mapped as the merge saw them, read right before it is sent. */
   const send = async (ctx: CallContext, change: 'add' | 'remove', ids: number[]) => {
     // A retry with the installation token (`withWriteAuth`) never sends again what GitHub already answered.
@@ -317,7 +322,16 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     attempted[change].push(...sending.still)
     // `changeIssueLabels` checks lease and direction right before the request goes out.
     const answer = await changeIssueLabels(ctx, change, link.issueNodeId!, sending.nodeIds)
-    answered.push({ change, ids: sending.still, answer })
+    // Renamed into a type, priority or routing label after the last check (#219): the add put a type or priority on
+    // the issue that nobody chose, so it is undone right away. A removal stays: the label was to go from this issue.
+    const added = change === 'add' ? answer.labels.filter((label) => sending.nodeIds.includes(label.id)) : []
+    const undo = added.length ? await reservedNodeIds(checked, added) : new Set<string>()
+    const kept = sending.still.filter((_, index) => !undo.has(sending.nodeIds[index]!))
+    if (kept.length) answered.push({ change, ids: kept, answer })
+    if (undo.size) {
+      for (const id of sending.still) if (!kept.includes(id)) renamed.add(id)
+      await changeIssueLabels(ctx, 'remove', link.issueNodeId!, [...undo])
+    }
   }
   try {
     await withWriteAuth(config, op, link, op.actorUserId, async (ctx) => {
@@ -347,5 +361,10 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     return { kind: 'refused', message: 'GitHub could not find a mapped label' }
   }
   await writeBack(op, sync, issue, answered, connectionId, { ...attempted, uncertain: false, failed: false })
+  if (renamed.size) {
+    // GitHub confirms the new name and the mapping goes; renamed back meanwhile, the next run adds the label again.
+    await confirmLabels(config, checked, [...renamed])
+    return deferFor(1_000, 'A mapped label was renamed')
+  }
   return DONE
 }

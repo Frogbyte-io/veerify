@@ -139,6 +139,7 @@ async function readLabels(config: GithubAppConfig, connection: GithubRepoConnect
       }
     }
     await shareable()
+    const readAt = new Date()
     const listing = await listRepositoryLabels(ctx, connection.repoId)
     // Mapped labels missing from the listing: a deletion between pages can shift a live label out of view, and past
     // the listing cap labels are not listed at all. GitHub is asked about each by node id: only those it cannot
@@ -161,7 +162,7 @@ async function readLabels(config: GithubAppConfig, connection: GithubRepoConnect
       }
     }
     await shareable()
-    return { ...listing, gone, renamed }
+    return { ...listing, gone, renamed, readAt }
   })
 }
 
@@ -270,6 +271,8 @@ async function refreshFromListing(
   const stored = await mappingsOf(tx, connection.id)
   const gone: number[] = []
   for (const mapping of stored.values()) {
+    // Changed since the listing was read (a `label` delivery, another check): what is stored is the newer answer.
+    if (mapping.updatedAt >= listing.readAt) continue
     const label = byId.get(mapping.githubLabelId) ?? listing.renamed.get(mapping.githubLabelId)
     if (!label) {
       // Only what GitHub confirmed gone (node id unresolvable); a mapping made after the listing is left alone.
@@ -544,14 +547,15 @@ async function assertNotInFlight(tx: Tx, connection: { projectId: string; repoId
  * Right after mappings were written: GitHub is asked for those labels' current names, and one renamed into a type,
  * priority or routing label meanwhile (its `label` delivery may have been handled before the write, against the old
  * name) is unmapped again. Returns the GitHub label ids that were. A GitHub that cannot answer leaves them (the next
- * listing or delivery checks again).
+ * listing or delivery checks again). A mapping that changed while GitHub was asked is asked about again: the answer may
+ * be older than the name stored meanwhile.
  */
-
 async function verifyMappings(
   config: GithubAppConfig,
   proj: { id: string; organizationId: string },
   connection: GithubRepoConnectionRow,
-  ids?: number[]
+  ids?: number[],
+  triesLeft = 3
 ): Promise<{ dropped: Set<number>; deleted: Set<number>; checked: boolean }> {
   const dropped = new Set<number>()
   /** Of `dropped`, those GitHub no longer has (the others were renamed into a reserved name). */
@@ -573,6 +577,7 @@ async function verifyMappings(
     // GitHub could not confirm: the mappings stay inert (not deleted) until a later check confirms them.
     return { dropped, deleted, checked: false }
   }
+  const changed: number[] = []
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, proj.organizationId, [connection.repoId])
     await lockTaskSpaces(tx, [projectSpace(connection.projectId)])
@@ -580,31 +585,29 @@ async function verifyMappings(
     const verified: number[] = []
     /** Suspended mappings confirmed again: they keep their snapshot (no union), only the issues are read. */
     const resumed: number[] = []
+    const current = await lockMappings(tx, rows)
     for (const [index, row] of rows.entries()) {
       const node = nodes[index]
-      // Only the mapping as it was checked: one changed since waits for its own check.
-      const same = and(
-        eq(githubLabelMapping.id, row.id),
-        eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId),
-        eq(githubLabelMapping.taskLabelId, row.taskLabelId),
-        isNull(githubLabelMapping.verifiedAt),
-        // Suspended again (or first) since it was read: that newer state waits for its own check.
-        row.suspendedAt ? eq(githubLabelMapping.suspendedAt, row.suspendedAt) : isNull(githubLabelMapping.suspendedAt)
-      )
+      const now = current.get(row.id)
+      // Unmapped, or confirmed by another check meanwhile: nothing left to do.
+      if (!now || now.verifiedAt) continue
+      // Only the mapping as it was checked.
+      if (!sameMapping(now, row)) {
+        changed.push(row.githubLabelId)
+        continue
+      }
+      const same = eq(githubLabelMapping.id, row.id)
       if (!node || reservedReason(node.name, routing)) {
         // Deleted on GitHub, or renamed into a type, priority or routing label meanwhile: not mapped.
-        const removed = await tx.delete(githubLabelMapping).where(same).returning({ id: githubLabelMapping.id })
-        if (removed.length) {
-          dropped.add(row.githubLabelId)
-          if (!node) deleted.add(row.githubLabelId)
-        }
+        await tx.delete(githubLabelMapping).where(same)
+        dropped.add(row.githubLabelId)
+        if (!node) deleted.add(row.githubLabelId)
       } else {
-        const updated = await tx
+        await tx
           .update(githubLabelMapping)
           .set({ verifiedAt: new Date(), suspendedAt: null, githubLabelName: node.name, updatedAt: new Date() })
           .where(same)
-          .returning({ id: githubLabelMapping.id })
-        if (updated.length) (row.suspendedAt ? resumed : verified).push(row.githubLabelId)
+        ;(row.suspendedAt ? resumed : verified).push(row.githubLabelId)
       }
     }
     if (dropped.size) await afterMappingChange(tx, connection, [...dropped], { read: false })
@@ -613,6 +616,13 @@ async function verifyMappings(
     if (verified.length) await afterMappingChange(tx, connection, verified)
     if (resumed.length) await afterMappingChange(tx, connection, resumed, { keepSnapshot: true })
   })
+  if (changed.length) {
+    if (triesLeft <= 1) return { dropped, deleted, checked: false }
+    const again = await verifyMappings(config, proj, connection, changed, triesLeft - 1)
+    for (const id of again.dropped) dropped.add(id)
+    for (const id of again.deleted) deleted.add(id)
+    return { dropped, deleted, checked: again.checked }
+  }
   return { dropped, deleted, checked: true }
 }
 
@@ -772,19 +782,58 @@ export async function queueLabelPush(
   return true
 }
 
+/** Whether a mapping is still exactly the row that was read: every writer sets `updated_at`. */
+function sameMapping(a: GithubLabelMappingRow, b: GithubLabelMappingRow): boolean {
+  return (
+    a.id === b.id &&
+    a.taskLabelId === b.taskLabelId &&
+    a.githubLabelNodeId === b.githubLabelNodeId &&
+    a.githubLabelName === b.githubLabelName &&
+    a.updatedAt.getTime() === b.updatedAt.getTime() &&
+    a.verifiedAt?.getTime() === b.verifiedAt?.getTime() &&
+    a.suspendedAt?.getTime() === b.suspendedAt?.getTime()
+  )
+}
+
+/** The mapping rows as they are now, locked, by row id. The caller holds the repository lock. */
+async function lockMappings(tx: Tx, rows: GithubLabelMappingRow[]): Promise<Map<string, GithubLabelMappingRow>> {
+  const current = await tx
+    .select()
+    .from(githubLabelMapping)
+    .where(
+      inArray(
+        githubLabelMapping.id,
+        rows.map((row) => row.id)
+      )
+    )
+    .orderBy(githubLabelMapping.id)
+    .for('update')
+  return new Map(current.map((row) => [row.id, row]))
+}
+
+interface LabelCheckInput {
+  organizationId: string
+  connectionId: string
+  installationRowId: string
+  repoId: number
+}
+
 /**
- * Right before a label push (08B): the mapped labels it would add or remove, asked of GitHub by node id. One GitHub no
- * longer has, or now named as a type, priority or routing label (renamed, its delivery missed), loses its mapping and
- * is left alone. Returns the ids still safe to send.
+ * Mapped labels asked of GitHub by node id (08B), before a push adds or removes them and before a read takes one that
+ * is missing from its issue for a removal. One GitHub no longer has, or now named as a type, priority or routing label
+ * (its `label` delivery missed), loses its mapping and is left alone. Returns the ids whose label still means what it
+ * was mapped for, and whether a mapping changed while GitHub was asked: that answer may be older than what a delivery
+ * stored meanwhile, so nothing is concluded from it and the caller looks again.
  */
-export async function confirmPushLabels(
+export async function confirmLabels(
   config: GithubAppConfig,
-  input: { organizationId: string; connectionId: string; installationRowId: string; repoId: number },
+  input: LabelCheckInput,
   ids: number[]
-): Promise<Set<number>> {
+): Promise<{ safe: Set<number>; changed: boolean }> {
   const map = await connectionLabelMap(db, input.connectionId)
   const rows = ids.map((id) => map.byGithubId.get(id)).filter((row): row is GithubLabelMappingRow => Boolean(row))
-  if (!rows.length) return new Set()
+  const safe = new Set<number>()
+  if (!rows.length) return { safe, changed: false }
   const auth = await installationAuth(config, input.installationRowId, input.repoId)
   const nodes = await labelNodes(
     config,
@@ -792,7 +841,7 @@ export async function confirmPushLabels(
     input.installationRowId,
     rows.map((row) => row.githubLabelNodeId)
   )
-  const safe = new Set<number>()
+  let changed = false
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, input.organizationId, [input.repoId])
     const [connection] = await tx
@@ -801,7 +850,15 @@ export async function confirmPushLabels(
       .where(eq(githubRepoConnection.id, input.connectionId))
     if (!connection) return
     const routing = await routingLabels(tx, connection, input.organizationId)
+    const current = await lockMappings(tx, rows)
     for (const [index, row] of rows.entries()) {
+      const now = current.get(row.id)
+      // Unmapped meanwhile: nothing left to check.
+      if (!now) continue
+      if (!sameMapping(now, row)) {
+        changed = true
+        continue
+      }
       const node = nodes[index]
       if (node && !reservedReason(node.name, routing)) {
         safe.add(row.githubLabelId)
@@ -809,22 +866,73 @@ export async function confirmPushLabels(
           await tx
             .update(githubLabelMapping)
             .set({ githubLabelName: node.name, updatedAt: new Date() })
-            .where(
-              and(eq(githubLabelMapping.id, row.id), eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId))
-            )
+            .where(eq(githubLabelMapping.id, row.id))
         }
         continue
       }
-      const deleted = await tx
-        .delete(githubLabelMapping)
-        .where(and(eq(githubLabelMapping.id, row.id), eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId)))
-        .returning({ id: githubLabelMapping.id })
-      if (deleted.length) {
-        await afterMappingChange(tx, connection, [row.githubLabelId], { read: false })
-      }
+      await tx.delete(githubLabelMapping).where(eq(githubLabelMapping.id, row.id))
+      await afterMappingChange(tx, connection, [row.githubLabelId], { read: false })
     }
   })
-  return safe
+  return { safe, changed }
+}
+
+/**
+ * Before an issue the worker read is applied (#219): mapped labels both sides had that the issue no longer shows. That
+ * reads as a removal, but the label may have been deleted, or renamed into a reserved name, with its `label` delivery
+ * missed: GitHub is asked first (`confirmLabels`), so only a label that still exists is taken off the task. Returns
+ * false when a mapping changed meanwhile and the read has to run again.
+ */
+export async function confirmMissingLabels(
+  config: GithubAppConfig,
+  sync: {
+    organizationId: string
+    task: { projectId: string | null }
+    link: { repoId: number; installationRowId: string | null; snapLabels: number[] }
+  },
+  issue: Pick<GithubIssuePayload, 'labels'>
+): Promise<boolean> {
+  const { link } = sync
+  if (!link.snapLabels.length || !link.installationRowId || !sync.task.projectId) return true
+  const [connection] = await db
+    .select({ id: githubRepoConnection.id })
+    .from(githubRepoConnection)
+    .where(
+      and(
+        eq(githubRepoConnection.projectId, sync.task.projectId),
+        eq(githubRepoConnection.repoId, link.repoId),
+        eq(githubRepoConnection.installationRowId, link.installationRowId)
+      )
+    )
+  if (!connection) return true
+  const map = await connectionLabelMap(db, connection.id)
+  const shown = new Set(mappedIssueLabelIds(issue, map))
+  const missing = mappedSnapshot(link.snapLabels, map).filter((id) => !shown.has(id))
+  if (!missing.length) return true
+  const { changed } = await confirmLabels(
+    config,
+    {
+      organizationId: sync.organizationId,
+      connectionId: connection.id,
+      installationRowId: link.installationRowId,
+      repoId: link.repoId,
+    },
+    missing
+  )
+  return !changed
+}
+
+/** Of labels GitHub just named, the node ids of those with a reserved name (type, priority or a routing label). */
+export async function reservedNodeIds(
+  input: LabelCheckInput,
+  labels: { id: string; name: string }[]
+): Promise<Set<string>> {
+  const [connection] = await db
+    .select()
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, input.connectionId))
+  const routing = connection ? await routingLabels(db, connection, input.organizationId) : { own: null, elsewhere: [] }
+  return new Set(labels.filter((label) => reservedReason(label.name, routing)).map((label) => label.id))
 }
 
 /**
@@ -896,7 +1004,8 @@ export async function suspendedLabelIds(executor: Tx | typeof db, connectionId: 
  * The connection's verified mappings for a delivered or read issue (08B). A mapped label the issue shows under a type
  * or priority name (renamed on GitHub, perhaps its `label` delivery missed) is suspended for the whole connection
  * (`suspendMappings`) and left out here, so the task keeps its label and no other issue applies the stale mapping.
- * Call in the delivery's transaction (repository lock held).
+ * The issue's project need not map the label itself: the repository's other connections that do are suspended all the
+ * same (#219). Call in the delivery's transaction (repository lock held).
  */
 export async function mapForIssue(
   tx: Tx,
@@ -906,7 +1015,6 @@ export async function mapForIssue(
   eventLabel?: unknown
 ): Promise<LabelMap> {
   const map = await connectionLabelMap(tx, input.connectionId)
-  if (!map.rows.length) return map
   const [connection] = await tx
     .select()
     .from(githubRepoConnection)
@@ -917,13 +1025,25 @@ export async function mapForIssue(
   if (extra && typeof extra.id === 'number' && typeof extra.name === 'string') {
     refs.push({ id: extra.id, name: extra.name })
   }
-  const renamed = [
+  const reserved = [
     ...new Set(
       refs
-        .filter((label) => label.id !== null && map.byGithubId.has(label.id) && reservedReason(label.name, routing))
+        .filter((label) => label.id !== null && reservedReason(label.name, routing))
         .map((label) => label.id as number)
     ),
   ]
+  if (!reserved.length) return map
+  const mapped = await tx
+    .select({ id: githubLabelMapping.githubLabelId })
+    .from(githubLabelMapping)
+    .where(
+      and(
+        eq(githubLabelMapping.repoId, input.repoId),
+        inArray(githubLabelMapping.githubLabelId, reserved),
+        isNotNull(githubLabelMapping.verifiedAt)
+      )
+    )
+  const renamed = [...new Set(mapped.map((row) => row.id))]
   if (!renamed.length) return map
   await suspendMappings(tx, { repoId: input.repoId, organizationId: input.organizationId }, renamed)
   return labelMapOf(map.rows.filter((row) => !renamed.includes(row.githubLabelId)))
