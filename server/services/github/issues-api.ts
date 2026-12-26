@@ -200,6 +200,11 @@ export async function listComments(ctx: CallContext, repoId: number, number: num
   return { comments, complete: false }
 }
 
+/** A pull request, as its `pull_request` deliveries carry it (needs Pull requests: Read-only). */
+export function getPullRequest(ctx: CallContext, repoId: number, number: number) {
+  return cachedGet<Record<string, unknown>>(ctx, `${repoPath(repoId)}/pulls/${number}`)
+}
+
 export function getComment(ctx: CallContext, repoId: number, commentId: number) {
   return cachedGet<GithubCommentPayload>(ctx, `${repoPath(repoId)}/issues/comments/${commentId}`)
 }

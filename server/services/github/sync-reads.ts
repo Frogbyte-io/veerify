@@ -33,6 +33,7 @@ import {
   type SyncLink,
   type VerifiedRepository,
 } from './sync-outbound'
+import { readPendingPullRequests } from './pull-requests'
 import { connectionSharesContent, visibilityOf } from './sharing'
 import { confirmMissingLabels, verifyPendingMappings } from './labels'
 
@@ -209,6 +210,7 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
       installationRowId: githubRepoConnection.installationRowId,
       visibilityRevision: githubRepoConnection.visibilityRevision,
       suspendedAt: githubInstallation.suspendedAt,
+      organizationId: githubInstallation.organizationId,
     })
     .from(githubRepoConnection)
     .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
@@ -282,6 +284,11 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
   // while the repository may share its content with the project (as GitHub just said).
   const [after] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
   // A GitHub that cannot answer fails the op: it retries with the worker's backoff (the visibility is already stored).
-  if (after && !after.accessLostAt && connectionSharesContent(after)) await verifyPendingMappings(config, connection.id)
+  if (after && !after.accessLostAt && connectionSharesContent(after)) {
+    await verifyPendingMappings(config, connection.id)
+    // And pull requests whose deliveries could not be ordered (#238).
+    const read = { config, auth: auth.auth, quotaKey: connection.installationRowId }
+    await readPendingPullRequests(config, read, connection)
+  }
   return DONE
 }

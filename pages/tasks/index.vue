@@ -1058,6 +1058,8 @@ const NO_EDGES = Object.freeze([])
 /** The per-project choice lists of the filter chips (`lib/task-scoped-lists.ts`). */
 const SCOPED_LISTS = ['people', 'labels', 'epics', 'areas']
 const COUNTS_DEBOUNCE_MS = 800
+/** The longest time between the presses of a double-click that lands on the sheet its first click opened. */
+const SLOW_DOUBLE_CLICK_MS = 700
 
 /**
  * The one Tasks page (Stage 11). A view (built-in My tasks or All tasks, or a saved view) decides which tasks show;
@@ -1165,6 +1167,9 @@ export default {
       paneReload: 0,
       /** A row click waiting to open the sheet, so a double-click can open the modal instead. */
       rowClickTimer: null,
+      /** The last press (`{ type, x, y, at }`), and the row press that opened the sheet, for slow double-clicks. */
+      lastPress: null,
+      sheetPress: null,
       panePrefs: { width: PANE_DEFAULT_WIDTH, hidden: false, off: [] },
       paneRoom: 0,
       paneHeight: 0,
@@ -1689,6 +1694,7 @@ export default {
     this.hydrated = true
     rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
+    window.addEventListener('pointerdown', this.onPointerDown, true)
     this.setupPane()
     setPageCommands(this, {
       handlers: {
@@ -1729,6 +1735,7 @@ export default {
     clearTimeout(this.searchTimer)
     clearTimeout(this.rowClickTimer)
     document.removeEventListener('keydown', this.onKeydown)
+    window.removeEventListener('pointerdown', this.onPointerDown, true)
     this.teardownPane()
     clearPageCommands(this)
     window.removeEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
@@ -2353,10 +2360,39 @@ export default {
     /** A click anywhere on a row: the docked pane shows it, or (no pane) the sheet opens it. */
     openTaskFromRow(task) {
       if (this.paneDocked) return this.selectTask(task)
-      // With a mouse the sheet waits out a double-click, which would otherwise land on the sheet's overlay.
+      // With a mouse (also on a touch-first device) the sheet waits out a double-click, which would otherwise land on
+      // the sheet's overlay; `onPointerDown` catches a slower one.
       clearTimeout(this.rowClickTimer)
-      const wait = window.matchMedia?.('(pointer: fine)').matches ? 250 : 0
-      this.rowClickTimer = setTimeout(() => this.$router.push(this.taskLink(task)), wait)
+      const press = this.lastPress
+      const wait = press && press.type !== 'touch' ? 250 : 0
+      this.rowClickTimer = setTimeout(() => {
+        this.sheetPress = wait ? { ...press, task } : null
+        this.$router.push(this.taskLink(task))
+      }, wait)
+    },
+    /**
+     * Remembers what was pressed with. A second press at the spot of the row click that just opened the sheet is a slow
+     * double-click: it opens the task large instead of closing the sheet it lands on.
+     */
+    onPointerDown(event) {
+      const first = this.sheetPress
+      this.sheetPress = null
+      if (
+        first &&
+        event.button === 0 &&
+        event.pointerType === first.type &&
+        event.timeStamp - first.at <= SLOW_DOUBLE_CLICK_MS &&
+        Math.abs(event.clientX - first.x) <= 4 &&
+        Math.abs(event.clientY - first.y) <= 4 &&
+        this.$route.query.task === first.task.key &&
+        !this.$route.query.full
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.openTaskFull(first.task)
+        return
+      }
+      this.lastPress = { type: event.pointerType, x: event.clientX, y: event.clientY, at: event.timeStamp }
     },
     /** Double-click, Enter or ⤢: the whole task in the large modal, over the list (Back closes it). */
     openTaskFull(task) {

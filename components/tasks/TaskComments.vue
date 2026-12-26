@@ -92,9 +92,9 @@
     <Teleport defer :to="composerTo || 'body'" :disabled="!composerTo">
       <form class="space-y-2" data-testid="task-comment-form" @submit.prevent="submit">
         <TaskMentionTextarea
-          v-model="draft"
+          v-model="form.draft"
           :members="members"
-          :disabled="posting"
+          :disabled="form.posting"
           :mention-note="mentionNote"
           :placeholder="personalOwnerId ? 'Write a note.' : 'Write a comment. Type @ to mention someone.'"
           :picker-above="Boolean(composerTo)"
@@ -104,10 +104,15 @@
         <div class="flex items-center justify-between gap-3">
           <span v-if="personalOwnerId || !internalToggle" />
           <label v-else class="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
+            <Switch v-model="form.internal" :disabled="form.posting" data-testid="task-comment-internal" />
             Internal (never leaves Veerify)
           </label>
-          <Button type="submit" size="sm" :disabled="posting || !draft.trim()" data-testid="task-comment-submit">
+          <Button
+            type="submit"
+            size="sm"
+            :disabled="form.posting || !form.draft.trim()"
+            data-testid="task-comment-submit"
+          >
             Comment
           </Button>
         </div>
@@ -140,6 +145,11 @@ export default {
     internalToggle: { type: Boolean, default: true },
     /** Changes when the host hears about a change elsewhere: the thread reads again (new comments, recaps). */
     reloadToken: { type: Number, default: 0 },
+    /**
+     * The new comment being written (`{ draft, internal, posting }`), kept by a host that unmounts the thread while the
+     * task stays (the pane's Choose fields… and compact width), so an unsent comment survives. Absent: kept here.
+     */
+    composer: { type: Object, default: null },
   },
   data() {
     return {
@@ -148,15 +158,18 @@ export default {
       error: null,
       request: 0,
       currentUserId: '',
-      draft: '',
-      internal: false,
-      posting: false,
+      ownComposer: { draft: '', internal: false, posting: false },
       editing: null,
       // A public comment of a task with a GitHub issue is being made internal: the next Save confirms it.
       confirmInternal: false,
       saving: false,
       deleting: [],
     }
+  },
+  computed: {
+    form() {
+      return this.composer || this.ownComposer
+    },
   },
   watch: {
     reloadToken() {
@@ -209,20 +222,22 @@ export default {
       return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     },
     async submit() {
-      if (this.posting || !this.draft.trim()) return
-      this.posting = true
-      const sent = this.internalToggle ? { body: this.draft, internal: this.internal } : { body: this.draft }
+      // The same composer throughout, also when the thread is unmounted before the answer.
+      const form = this.form
+      if (form.posting || !form.draft.trim()) return
+      form.posting = true
+      const sent = this.internalToggle ? { body: form.draft, internal: form.internal } : { body: form.draft }
       try {
         await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
         // The composer is locked while sending, so what it holds is what was sent.
-        this.draft = ''
-        this.internal = false
+        form.draft = ''
+        form.internal = false
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the comment'))
         return
       } finally {
         // Unlock once the comment is saved; the refresh below runs on its own.
-        this.posting = false
+        form.posting = false
       }
       await this.load()
     },

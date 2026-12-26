@@ -148,6 +148,15 @@ test('the pane narrows to compact from its edge, and hidden it gives rows Done a
   // Closed, the task stays selected: without the pane, in the sheet.
   await page.getByTestId('task-detail-close').click()
   await expect(page.getByTestId('task-detail-panel')).toBeHidden()
+  // A slow double-click: the sheet is already open when the second click lands on it.
+  const spot = (await row.getByText(task.key, { exact: true }).boundingBox())!
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}`))
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await expect(page.getByTestId('task-modal')).toBeVisible()
+  await page.getByTestId('task-modal-close').click()
+  await page.getByTestId('task-detail-close').click()
+  await expect(page.getByTestId('task-detail-panel')).toBeHidden()
   await row.getByTestId(`task-row-link-${task.key}`).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('task-modal')).toBeVisible()
@@ -155,6 +164,69 @@ test('the pane narrows to compact from its edge, and hidden it gives rows Done a
   await page.getByTestId('task-detail-close').click()
   await page.getByTestId('tasks-pane-toggle').click()
   await expect(pane).toBeVisible()
+})
+
+test('an unsent comment survives Choose fields… and the compact width', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, { title: `Draft ${RUN}` })
+  await openList(page)
+  const pane = page.getByTestId('tasks-pane')
+  await page.getByTestId(`task-row-${task.key}`).getByText(task.key, { exact: true }).click()
+  const input = pane.getByTestId('task-comment-input')
+  await input.fill('Half a thought')
+
+  await pane.getByTestId('task-detail-menu').click()
+  await page.getByTestId('task-detail-choose-fields').click()
+  await pane.getByTestId('task-detail-customize-done').click()
+  await expect(input).toHaveValue('Half a thought')
+
+  const edge = page.getByTestId('tasks-pane-resize')
+  await edge.focus()
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowRight')
+  await expect(pane.getByTestId('task-detail-compact')).toBeVisible()
+  await expect(input).toHaveCount(0)
+  await edge.dblclick()
+  await expect(input).toHaveValue('Half a thought')
+  // It can still be sent.
+  await pane.getByTestId('task-comment-submit').click()
+  await expect(pane.getByTestId('task-comments')).toContainText('Half a thought', { timeout: PAGE_LOAD })
+  await expect(input).toHaveValue('')
+})
+
+test('a task restored while Retry is on its way shows again', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, { title: `Restored ${RUN}` })
+  await openList(page)
+  const pane = page.getByTestId('tasks-pane')
+  await page.getByTestId(`task-row-${task.key}`).getByText(task.key, { exact: true }).click()
+  await expect(pane.getByTestId('task-detail-title')).toContainText(`Restored ${RUN}`, { timeout: PAGE_LOAD })
+  const api = `/api/tasks/projects/${projectId}/${task.id}`
+  expect((await page.request.delete(api)).ok()).toBeTruthy()
+  const error = pane.getByTestId('task-detail-error')
+  await expect(error).toBeVisible({ timeout: PAGE_LOAD })
+
+  // Retry's answer (404) is held back until the task is restored and the pane has read it again.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let first = true
+  const isTask = (url: URL) => url.pathname === api || url.pathname === `/api/tasks/projects/${projectId}/${task.key}`
+  await page.route(isTask, async (route) => {
+    if (route.request().method() !== 'GET' || !first) return route.continue()
+    first = false
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  })
+  const retried = page.waitForRequest((request) => isTask(new URL(request.url())))
+  await error.getByRole('button').click()
+  const retry = await retried
+  expect((await page.request.post(`${api}/restore`)).ok()).toBeTruthy()
+  await expect(pane.getByTestId('task-detail-title')).toContainText(`Restored ${RUN}`, { timeout: PAGE_LOAD })
+  release()
+  expect((await retry.response())?.status()).toBe(404)
+  await retry.response().then((response) => response?.finished())
+  await expect(pane.getByTestId('task-detail-title')).toContainText(`Restored ${RUN}`)
+  await expect(error).toBeHidden()
 })
 
 test('double-click opens the whole task in the large modal; arrow keys step and closing keeps the selection', async ({

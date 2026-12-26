@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { createHash, randomUUID } from 'node:crypto'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  githubPullRequestState,
   githubRepoConnection,
   taskGithubIssue,
   taskGithubPullRequest,
@@ -13,8 +14,13 @@ import { isModuleEnabled } from '~/lib/modules'
 import { TASK_KEY_PATTERN } from '~/lib/tasks'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { projectSpace } from '~/server/services/tasks/space'
-import { readGithubAppConfig } from './config'
+import { readGithubAppConfig, type GithubAppConfig } from './config'
+import { GithubApiError } from './http'
+import { getPullRequest, type CallContext } from './issues-api'
+import { enqueueSyncOp } from './outbox'
 import { connectionSharesContent, deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
+import { applyAsInstallation } from './sync-apply'
+import { kickSyncOps } from './sync-kick'
 import {
   applyDeliveredVisibility,
   lockRepositoryConnections,
@@ -156,10 +162,19 @@ export function sortPullRequests<T extends { state: PullRequestState; number: nu
   return [...items].sort((a, b) => rank[a.state] - rank[b.state] || b.number - a.number)
 }
 
+/** What of a pull request decides its matches and what tasks show of it. */
+function contentHashOf(pr: ParsedPullRequest): string {
+  return createHash('sha256')
+    .update(JSON.stringify([pr.title, pr.body, pr.state, pr.draft, pr.headRef]))
+    .digest('hex')
+}
+
 /**
  * Applies a `pull_request` delivery inside its transaction (the webhook holds the workspace repository locks and the
- * installation share locks). Projects whose tasks gained, changed or lost a pull request are told to refetch after
- * the commit.
+ * installation share locks), or the pull request the worker read (action `read`). Older than what was applied: nothing.
+ * With the same `updated_at` (GitHub's have one-second resolution) but other content, a delivery's order is unknown: the
+ * pull request is queued to be read instead. Projects whose tasks gained, changed or lost a pull request are told to
+ * refetch after the commit.
  */
 export async function applyPullRequestEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
   const repo = parseRepository(ctx.payload.repository)
@@ -167,10 +182,14 @@ export async function applyPullRequestEvent(tx: Tx, ctx: DeliveryContext): Promi
   // Any delivery saying the repository is private now marks its connections so, like issue deliveries.
   const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
   publishProjectsAfter(ctx, await applyDeliveredVisibility(tx, locked, repo.visibility))
-  if (!PULL_REQUEST_ACTIONS.has(ctx.action ?? '')) return
+  const isRead = ctx.action === 'read'
+  if (!isRead && !PULL_REQUEST_ACTIONS.has(ctx.action ?? '')) return
   const pr = parsePullRequest(ctx.payload.pull_request)
   if (!pr) return
 
+  // Only links of this workspace's tasks (and of tasks that became personal, whose links go): the repository may have
+  // moved to another workspace, whose links a late delivery of the old installation must not touch.
+  const { organizationId } = ctx.installation
   const existing = await tx
     .select({
       id: taskGithubPullRequest.id,
@@ -180,15 +199,30 @@ export async function applyPullRequestEvent(tx: Tx, ctx: DeliveryContext): Promi
     })
     .from(taskGithubPullRequest)
     .innerJoin(task, eq(task.id, taskGithubPullRequest.taskId))
-    .where(and(eq(taskGithubPullRequest.repoId, repo.id), eq(taskGithubPullRequest.prNumber, pr.number)))
+    .leftJoin(project, eq(project.id, task.projectId))
+    .where(
+      and(
+        eq(taskGithubPullRequest.repoId, repo.id),
+        eq(taskGithubPullRequest.prNumber, pr.number),
+        or(eq(project.organizationId, organizationId), isNull(task.projectId))
+      )
+    )
   // An older delivery arriving late changes nothing.
   if (existing.some((row) => row.remoteUpdatedAt.getTime() > pr.updatedAt.getTime())) return
+  const stateKey = and(
+    eq(githubPullRequestState.organizationId, organizationId),
+    eq(githubPullRequestState.repoId, repo.id),
+    eq(githubPullRequestState.prNumber, pr.number)
+  )
+  const [applied] = await tx.select().from(githubPullRequestState).where(stateKey)
+  if (applied && applied.remoteUpdatedAt.getTime() > pr.updatedAt.getTime()) return
 
   // Projects this repository may share content with: connected in this workspace, reachable and shared.
   const connections = ctx.installation.suspendedAt
     ? []
     : await tx
         .select({
+          id: githubRepoConnection.id,
           projectId: githubRepoConnection.projectId,
           accessLostAt: githubRepoConnection.accessLostAt,
           repoVisibility: githubRepoConnection.repoVisibility,
@@ -197,19 +231,27 @@ export async function applyPullRequestEvent(tx: Tx, ctx: DeliveryContext): Promi
         })
         .from(githubRepoConnection)
         .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
-        .where(
-          and(
-            eq(githubRepoConnection.repoId, repo.id),
-            eq(githubInstallation.organizationId, ctx.installation.organizationId)
-          )
-        )
-  const projectIds = [
-    ...new Set(
-      connections
-        .filter((item) => !item.accessLostAt && !item.suspendedAt && deliverySharesContent(item, repo.visibility))
-        .map((item) => item.projectId)
-    ),
-  ]
+        .where(and(eq(githubRepoConnection.repoId, repo.id), eq(githubInstallation.organizationId, organizationId)))
+  const shared = connections.filter(
+    (item) => !item.accessLostAt && !item.suspendedAt && deliverySharesContent(item, repo.visibility)
+  )
+  const projectIds = [...new Set(shared.map((item) => item.projectId))]
+
+  const contentHash = contentHashOf(pr)
+  if (
+    !isRead &&
+    shared.length &&
+    applied?.remoteUpdatedAt.getTime() === pr.updatedAt.getTime() &&
+    applied.contentHash !== contentHash
+  ) {
+    await tx
+      .update(githubPullRequestState)
+      .set({ readNeeded: true, readToken: randomUUID(), updatedAt: new Date() })
+      .where(stateKey)
+    await enqueueSyncOp(tx, { kind: 'repo_read', connectionId: shared[0]!.id })
+    ctx.after.push(async () => kickSyncOps())
+    return
+  }
 
   const matches = new Map<string, { projectId: string; by: 'issue' | 'key' }>()
   if (projectIds.length) {
@@ -293,7 +335,78 @@ export async function applyPullRequestEvent(tx: Tx, ctx: DeliveryContext): Promi
       })
     changed.add(match.projectId)
   }
+  if (applied || projectIds.length || existing.length) {
+    const state = {
+      remoteUpdatedAt: pr.updatedAt,
+      contentHash,
+      readNeeded: false,
+      readToken: null,
+      updatedAt: now,
+    }
+    await tx
+      .insert(githubPullRequestState)
+      .values({ organizationId, repoId: repo.id, prNumber: pr.number, ...state })
+      .onConflictDoUpdate({
+        target: [githubPullRequestState.organizationId, githubPullRequestState.repoId, githubPullRequestState.prNumber],
+        set: state,
+      })
+  }
   for (const projectId of changed) ctx.after.push(() => publishTasksChanged(projectSpace(projectId)))
+}
+
+/**
+ * Reads the repository's pull requests whose last deliveries could not be ordered (`readNeeded`) and applies them like
+ * a delivery (run by the connection's `repo_read`). The answer names its repository's visibility, so content of one that
+ * turned private is not applied. Errors other than "not there" fail the op, which retries with its backoff.
+ */
+export async function readPendingPullRequests(
+  config: GithubAppConfig,
+  read: CallContext,
+  connection: { installationRowId: string; organizationId: string; repoId: number }
+): Promise<void> {
+  const pending = await db
+    .select()
+    .from(githubPullRequestState)
+    .where(
+      and(
+        eq(githubPullRequestState.organizationId, connection.organizationId),
+        eq(githubPullRequestState.repoId, connection.repoId),
+        eq(githubPullRequestState.readNeeded, true)
+      )
+    )
+  for (const row of pending) {
+    const key = and(
+      eq(githubPullRequestState.organizationId, row.organizationId),
+      eq(githubPullRequestState.repoId, row.repoId),
+      eq(githubPullRequestState.prNumber, row.prNumber)
+    )
+    let pullRequest: Record<string, unknown> | null = null
+    try {
+      pullRequest = await getPullRequest(read, row.repoId, row.prNumber)
+    } catch (error) {
+      if (!(error instanceof GithubApiError) || error.rateLimited || ![403, 404, 410].includes(error.status))
+        throw error
+    }
+    const repository = parseRepository((pullRequest?.base as { repo?: unknown } | undefined)?.repo)
+    if (!pullRequest || repository?.id !== row.repoId) {
+      // Not readable: what was applied stays until the next delivery.
+      await db
+        .update(githubPullRequestState)
+        .set({ readNeeded: false, readToken: null })
+        .where(and(key, eq(githubPullRequestState.readToken, row.readToken!)))
+      continue
+    }
+    const payload = {
+      repository: { id: repository.id, full_name: repository.fullName, visibility: repository.visibility },
+      pull_request: pullRequest,
+    }
+    await applyAsInstallation(connection.installationRowId, payload, async (tx, ctx) => {
+      const [current] = await tx.select().from(githubPullRequestState).where(key).for('update')
+      // Applied or asked for again since GitHub was asked: that delivery, or the read it queued, decides.
+      if (!current?.readNeeded || current.readToken !== row.readToken) return
+      await applyPullRequestEvent(tx, ctx)
+    })
+  }
 }
 
 /**
