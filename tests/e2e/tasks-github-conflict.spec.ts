@@ -195,8 +195,14 @@ test('a conflict shows on the card and the dialog resolves it on both sides', as
   await expect(card.getByTestId('task-github-badge-conflict')).toBeVisible({ timeout: 90_000 })
 
   await page.goto(`/tasks/${key}`, { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('task-github-resolve').click({ timeout: 90_000 })
+  const resolve = page.getByTestId('task-github-resolve')
+  await expect(resolve).toBeVisible({ timeout: 90_000 })
   const dialog = page.getByTestId('task-conflict-dialog')
+  // The side column's sections still load and can move the button from under the mouse: click again if it missed.
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await resolve.click({ timeout: 2_000 })
+    await expect(dialog).toBeVisible({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   await expect(dialog.getByTestId('task-conflict-field-title')).toContainText('Ship the importer (GitHub)')
   await dialog.getByTestId('task-conflict-title-github').check()
   await dialog.getByTestId('task-conflict-priority-veerify').check()

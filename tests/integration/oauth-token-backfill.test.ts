@@ -22,6 +22,8 @@ type AuthContext = Parameters<typeof setTokenUtil>[1]
 
 describe('encrypting stored plaintext OAuth tokens (real Postgres)', () => {
   const userId = `oauth_backfill_${randomUUID()}`
+  // One GitHub account per user, so the already encrypted one belongs to someone else.
+  const otherId = `oauth_backfill_${randomUUID()}`
   const ids = { plain: randomUUID(), idOnly: randomUUID(), already: randomUUID(), none: randomUUID() }
   let context: AuthContext
   let alreadyEncrypted = ''
@@ -41,18 +43,18 @@ describe('encrypting stored plaintext OAuth tokens (real Postgres)', () => {
   beforeAll(async () => {
     context = (await auth.$context) as unknown as AuthContext
     alreadyEncrypted = String(await setTokenUtil('ghu_already', context))
-    await db.insert(user).values({ id: userId, name: 'Backfill', email: `${userId}@example.com` })
+    await db.insert(user).values([userId, otherId].map((id) => ({ id, name: 'Backfill', email: `${id}@example.com` })))
     const base = { userId, providerId: 'github', createdAt: new Date(), updatedAt: new Date() }
     await db.insert(account).values([
       { ...base, id: ids.plain, accountId: '1', accessToken: 'gho_plain_access', refreshToken: 'ghr_plain_refresh' },
       { ...base, id: ids.idOnly, accountId: '2', providerId: 'google', idToken: 'eyJhbGciOiJSUzI1NiJ9.plain.id' },
-      { ...base, id: ids.already, accountId: '3', accessToken: alreadyEncrypted },
+      { ...base, userId: otherId, id: ids.already, accountId: '3', accessToken: alreadyEncrypted },
       { ...base, id: ids.none, accountId: '4', providerId: 'credential', password: 'hash' },
     ])
   })
 
   afterAll(async () => {
-    await db.delete(user).where(eq(user.id, userId))
+    await db.delete(user).where(inArray(user.id, [userId, otherId]))
   })
 
   it('tells better-auth’s encrypted formats from plaintext tokens', () => {

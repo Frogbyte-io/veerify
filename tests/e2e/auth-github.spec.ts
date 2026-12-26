@@ -95,6 +95,8 @@ test('Settings → Integrations connects and disconnects GitHub', async ({ page 
   await card.getByTestId('settings-github-connect').click()
   await expect.poll(() => github.length, { timeout: 30_000 }).toBeGreaterThan(0)
   expect(github[0].searchParams.get('client_id')).toBe(E2E_GITHUB.clientId)
+  // Arrived there: leaving while that navigation is still under way would interrupt the next one.
+  await page.waitForURL('https://github.com/**', { waitUntil: 'domcontentloaded' })
 
   // As if GitHub came back: the account is linked (the OAuth callback itself is covered by integration tests).
   await db.insert(account).values({

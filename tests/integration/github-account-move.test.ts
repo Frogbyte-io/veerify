@@ -1,10 +1,12 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { and, eq, inArray, like } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
+import { and, eq, inArray, like, sql } from 'drizzle-orm'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { account, session, user, verification } from '../../server/database/schema/auth'
 import { mockGithubFetch, stubGithubEnv } from '../helpers/github-mock'
+import { settleBlockedBehind } from './task-fixtures'
 
 /**
  * #227: a Veerify user created with GitHub sign-in could neither disconnect GitHub (better-auth keeps the last sign-in
@@ -513,5 +515,112 @@ describe('GitHub-only users and moving GitHub between Veerify users (#227)', () 
         .from(account)
         .where(and(eq(account.userId, solo.user.id), eq(account.providerId, 'credential')))
     ).toHaveLength(0)
+  })
+
+  describe('requests at the same moment (#234)', () => {
+    const row = (userId: string, providerId: string, accountId: string, password?: string) => ({
+      id: randomUUID(),
+      userId,
+      providerId,
+      accountId,
+      password,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const accountsOf = (userId: string, providerId: string) =>
+      db
+        .select({ accountId: account.accountId })
+        .from(account)
+        .where(and(eq(account.userId, userId), eq(account.providerId, providerId)))
+
+    it('a second GitHub account that got past the look-up is refused as usual', async () => {
+      const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+      const [first, second] = [newGithub('race-one'), newGithub('race-two')]
+      // The other browser's link is not committed yet, so this one's look-up finds nothing.
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.insert(account).values(row(work.user.id, 'github', String(first.id)))
+        },
+        () => connectGithub(work.cookie, second)
+      )
+      expect(settled).toMatchObject({ status: 'fulfilled' })
+      const location = (settled as PromiseFulfilledResult<URL>).value
+      expect(location.searchParams.get('github')).toBe('link-failed')
+      expect(location.searchParams.get('error')).toBe('target_has_github')
+      expect(await accountsOf(work.user.id, 'github')).toEqual([{ accountId: String(first.id) }])
+      expect((await userRow(work.user.id))!.githubId).not.toBe(String(second.id))
+    })
+
+    it('a move waits for a link of the target that is finishing, and is refused', async () => {
+      const wanted = newGithub('race-wanted')
+      const personal = await signUpWithGithub(wanted)
+      const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+      const started = await startMove(work.user, work.cookie)
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.insert(account).values(row(work.user.id, 'github', String(newGithub('race-first').id)))
+        },
+        () => returnFromGithub(started, wanted)
+      )
+      expect((settled as PromiseFulfilledResult<URL>).value.searchParams.get('error')).toBe('target_has_github')
+      expect(await githubOwner(wanted.id)).toEqual([personal.user.id])
+    })
+
+    it('a second first password answers 409, and a password reset too', async () => {
+      const github = newGithub('race-password')
+      const solo = await signUpWithGithub(github)
+      const sessionId = await sessionIdOf(solo.cookie)
+      const held = row(solo.user.id, 'credential', solo.user.id, 'held-hash')
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.insert(account).values(held)
+        },
+        () =>
+          passwordRoute({
+            session: { user: { id: solo.user.id, email: github.email, name: 'Solo' }, session: { id: sessionId } },
+            headers: new Headers({ cookie: solo.cookie, origin: baseURL, 'sec-fetch-site': 'same-origin' }),
+            body: { password: 'a-racing-password-1' },
+          })
+      )
+      expect(settled).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+      expect(await accountsOf(solo.user.id, 'credential')).toHaveLength(1)
+
+      await db.delete(account).where(eq(account.id, held.id))
+      const token = randomUUID()
+      await db.insert(verification).values({
+        id: randomUUID(),
+        identifier: `reset-password:${token}`,
+        value: solo.user.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+      const reset = () => post('/reset-password', { token, newPassword: 'a-reset-password-1' })
+      const refused = await settleBlockedBehind(async (tx) => {
+        await tx.insert(account).values({ ...held, id: randomUUID() })
+      }, reset)
+      expect((refused as PromiseFulfilledResult<Response>).value.status).toBe(409)
+      // The link was not used up: trying again replaces the password.
+      expect((await reset()).status).toBe(200)
+      expect(await accountsOf(solo.user.id, 'credential')).toHaveLength(1)
+      expect((await post('/sign-in/email', { email: github.email, password: 'a-reset-password-1' })).status).toBe(200)
+    })
+
+    it('the migration before the indexes stops with an explanation when a user has duplicates', async () => {
+      const check = readFileSync(
+        new URL('../../server/database/migrations/0136_account_per_user_check.sql', import.meta.url),
+        'utf8'
+      )
+      const work = await signUpWithPassword(`gh-move-work-${randomUUID()}@example.com`)
+      const run = (duplicate: boolean) =>
+        db
+          .transaction(async (tx) => {
+            await tx.execute(sql.raw('DROP INDEX "account_user_credential_idx"'))
+            if (duplicate) await tx.insert(account).values(row(work.user.id, 'credential', work.user.id))
+            await tx.execute(sql.raw(check))
+            throw new Error('passed')
+          })
+          .catch((error: unknown) => String((error as { cause?: { message?: string } }).cause?.message ?? error))
+      expect(await run(false)).toContain('passed')
+      expect(await run(true)).toContain('several passwords')
+    })
   })
 })

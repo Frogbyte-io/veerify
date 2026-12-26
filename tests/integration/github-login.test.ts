@@ -275,6 +275,7 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     const outcome = await db
       .transaction(async (tx) => {
         await tx.execute(sql.raw('DROP INDEX "account_github_account_idx"'))
+        await tx.execute(sql.raw('DROP INDEX "account_user_github_idx"'))
         await tx.insert(account).values({
           id: randomUUID(),
           accountId: String(githubId),
