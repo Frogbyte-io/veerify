@@ -67,7 +67,8 @@ Without Firebase the app builds and runs; push is just not offered.
 4. Set the `FCM_*` variables on the server (see `.env.example`).
 5. Build again.
 
-CI has no `google-services.json`, so the APK it uploads has no push.
+CI writes the file from the repository secret `GOOGLE_SERVICES_JSON` (the file's content). Without the secret, as in pull
+requests from forks, the APK it uploads has no push.
 
 ## Sign-in through the browser
 

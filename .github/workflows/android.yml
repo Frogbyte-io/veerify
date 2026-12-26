@@ -44,6 +44,17 @@ jobs:
 
       - run: npx cap sync android
 
+      # Turns push on in the APK (docs/android-app.md). Pull requests from forks have no secrets and build without it.
+      - name: Add the Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          else
+            echo "::notice::No GOOGLE_SERVICES_JSON secret: this APK has no push."
+          fi
+
       # The Android SDK comes with the runner; Gradle downloads any missing platform or build tools.
       - run: ./gradlew assembleDebug lintDebug
         working-directory: mobile/android
