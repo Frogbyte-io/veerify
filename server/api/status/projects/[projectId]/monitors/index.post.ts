@@ -45,6 +45,8 @@
  *               failureThreshold: { type: integer, minimum: 1, maximum: 10 }
  *               emailAlerts: { type: boolean, description: "Send alert emails to subscribers (default true)" }
  *               paused: { type: boolean }
+ *               publicVisible: { type: boolean, description: "List the monitor on the project's public status page (default false); needs publicName" }
+ *               publicName: { type: string, maxLength: 80, nullable: true, description: "What visitors see it called; the internal name is never public" }
  *     responses:
  *       201: { description: Monitor created }
  *       400: { description: Validation failed }
@@ -58,6 +60,7 @@ import { db } from '~/server/database/drizzle'
 import { project as projectTable } from '~/server/database/schema/feedback'
 import { statusMonitor } from '~/server/database/schema/status'
 import { MAX_MONITORS_PER_PROJECT } from '~/server/services/status/config'
+import { clearPublicStatusCache } from '~/server/services/status/public-page'
 import { serializeMonitor } from '~/server/services/status/queries'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireStatusAccess } from '~/server/utils/status-access'
@@ -66,6 +69,7 @@ import {
   newHeartbeatToken,
   resolveInterval,
   resolveMonitorConfig,
+  resolvePublicFields,
   resolveThreshold,
 } from '~/server/utils/status-monitor-input'
 import { validateBody } from '~/server/utils/validation'
@@ -75,6 +79,7 @@ export default defineEventHandler(async (event) => {
   const body = await validateBody(event, createMonitorSchema)
   const config = resolveMonitorConfig(body.type, body.config)
   const intervalSeconds = resolveInterval(body.type, body.intervalSeconds)
+  const publicFields = resolvePublicFields(body)
 
   const now = new Date()
   const paused = body.paused ?? false
@@ -106,6 +111,7 @@ export default defineEventHandler(async (event) => {
         intervalSeconds,
         failureThreshold: resolveThreshold(body.type, body.failureThreshold),
         emailAlerts: body.emailAlerts ?? true,
+        ...publicFields,
         paused,
         status: paused ? 'paused' : 'pending',
         nextCheckAt: now,
@@ -118,6 +124,7 @@ export default defineEventHandler(async (event) => {
     return row
   })
 
+  clearPublicStatusCache(project.id)
   setResponseStatus(event, 201)
   return createSuccessResponse(serializeMonitor(created, { canManage: true }))
 })

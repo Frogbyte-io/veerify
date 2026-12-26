@@ -1,6 +1,6 @@
 <template>
   <PageContainer data-testid="status-settings-page">
-    <PageHeader title="Status settings" description="Who hears about it when a monitor goes down">
+    <PageHeader title="Status settings" description="Who hears about outages, and what visitors see">
       <template #actions>
         <Button variant="outline" size="sm" as-child>
           <NuxtLink to="/dashboard/status" data-testid="status-settings-back">
@@ -113,6 +113,9 @@
             </p>
           </SettingsSection>
         </div>
+        <div v-if="active === 'page' && ready" data-testid="status-settings-page-tab">
+          <StatusPageSettings :key="project.id" :project="project" :organization="organization" />
+        </div>
       </template>
     </SettingsTabs>
 
@@ -146,9 +149,12 @@ import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 
 const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
-const TABS = [{ id: 'alerts', label: 'Alerts', icon: 'lucide:bell' }]
+const TABS = [
+  { id: 'alerts', label: 'Alerts', icon: 'lucide:bell' },
+  { id: 'page', label: 'Status page', icon: 'lucide:globe' },
+]
 
-/** `/dashboard/status/settings`: alert settings of the Status tool for the active project. */
+/** `/dashboard/status/settings`: alerts and the public status page of the active project. */
 export default {
   name: 'StatusSettingsPage',
 
@@ -156,6 +162,7 @@ export default {
     return {
       tabs: TABS,
       project: null,
+      organization: null,
       isAll: false,
       noProject: false,
       statusOff: false,
@@ -225,6 +232,7 @@ export default {
           return
         }
         this.project = context.project
+        this.organization = context.organization || null
         this.isAll = context.scope === 'all'
         if (this.isAll) return
         if (context.modules?.statusEnabled === false) {

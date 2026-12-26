@@ -1,4 +1,5 @@
 import { FEEDBACK_POST_SEGMENT, feedbackPostRef, publicPagePath, type PublicPage } from '~/lib/public-site-path'
+import { COMPONENT_LABELS, OVERALL_LABELS, type PublicStatusPage } from '~/lib/public-status'
 import type { PublicChangelogItem, PublicFeedbackItem, PublicFeedbackPost, PublicProjectSnapshot } from './snapshot'
 
 /**
@@ -67,6 +68,7 @@ export function projectSummary(s: PublicProjectSnapshot) {
     s.modules.feedbackEnabled && 'feedback board',
     s.modules.roadmapEnabled && 'roadmap',
     s.modules.changelogEnabled && 'changelog',
+    s.status && 'status page',
   ].filter(Boolean) as string[]
   const list = tools.length > 1 ? `${tools.slice(0, -1).join(', ')} and ${tools.at(-1)}` : tools[0] || 'public site'
   return `Public ${list} for ${s.project.name}.`
@@ -198,6 +200,7 @@ function pagesSection(s: PublicProjectSnapshot, urls: ProjectUrls) {
     lines.push(`- [Changelog](${urls.base}/changelog): release notes and product updates`)
     if (urls.rss) lines.push(`- [Changelog RSS feed](${urls.rss})`)
   }
+  if (s.status) lines.push(`- [Status](${urls.base}/status): current state, uptime and recent outages`)
   return lines
 }
 
@@ -260,6 +263,37 @@ export function renderProjectLlmsFullTxt(s: PublicProjectSnapshot, urls: Project
     out.push('## Changelog', '')
     for (const entry of s.changelog) out.push(changelogBlock(s, urls, entry), '')
   }
+  return out.join('\n')
+}
+
+/** Current state, uptime and recent outages. Times are UTC. */
+function renderStatus(s: PublicProjectSnapshot, urls: ProjectUrls, status: PublicStatusPage) {
+  const minute = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`
+  const out = [
+    `# ${oneLine(s.project.name)} status`,
+    '',
+    `> ${OVERALL_LABELS[status.overall]} (as of ${minute(status.updatedAt)})`,
+    '',
+    `Live status: ${urls.base}/status`,
+    '',
+    '## Components',
+    '',
+  ]
+  for (const c of status.components) {
+    const uptime = c.uptime90d === null ? '' : ` · ${c.uptime90d}% uptime over 90 days`
+    out.push(`- **${oneLine(c.name)}**: ${COMPONENT_LABELS[c.state]}${uptime}`)
+  }
+  out.push('', '## Outages in the last 90 days', '')
+  if (!status.incidents.length) out.push('None.')
+  for (const i of status.incidents) {
+    const end = {
+      ongoing: 'ongoing',
+      resolved: `resolved after ${plural(i.durationMinutes, 'minute')}`,
+      monitoring_paused: 'monitoring was paused during the outage',
+    }[i.state]
+    out.push(`- ${minute(i.startedAt)}: ${oneLine(i.componentName)} was down, ${end}`)
+  }
+  out.push('')
   return out.join('\n')
 }
 
@@ -329,6 +363,8 @@ export function renderPageMarkdown(
       out.push('')
       return out.join('\n')
     }
+    case 'status':
+      return s.status ? renderStatus(s, urls, s.status) : null
     case 'testimonials':
       return renderProjectLlmsTxt(s, urls)
   }
@@ -398,6 +434,7 @@ export function projectSitemapEntries(s: PublicProjectSnapshot, urls: ProjectUrl
       entries.push({ loc: `${urls.base}/changelog/${entry.slug}`, lastmod: entry.publishedAt, priority: 0.6 })
     }
   }
+  if (s.status) entries.push({ loc: `${urls.base}/status`, changefreq: 'daily', priority: 0.6 })
   if (!entries.length) entries.push({ loc: urls.base, priority: 1 })
   entries.push({ loc: `${urls.base}/llms.txt`, priority: 0.3 })
   return entries
@@ -452,7 +489,7 @@ export function renderAppLlmsTxt(origin: string) {
       '`X-Veerify-Organization` / `X-Veerify-Project` to pick the workspace and project per request.',
     '- In-app feedback: `POST /api/v1/feedback` with a project app key (Feedback settings → App keys) as a Bearer ' +
       "token creates feedback on that key's product.",
-    '- Public data needs no key: `GET /api/public/o/{workspace}/{project}`, `.../roadmap`, `.../changelog` and ' +
+    '- Public data needs no key: `GET /api/public/o/{workspace}/{project}`, `.../roadmap`, `.../changelog`, `.../status` and ' +
       '`.../products/{product}/feedback`.',
     '',
     '## Docs',
@@ -661,6 +698,12 @@ export function buildPublicHeadTags(
       }
       break
     }
+    case 'status':
+      if (!s.status) return null
+      title = `Status · ${name}`
+      description = `Current status, uptime and recent outages of ${name}.`
+      jsonLd = { '@type': 'WebPage', name: title, description, url: pageUrl, isPartOf: website }
+      break
     case 'testimonials':
       title = `Testimonials · ${name}`
       description = `What customers say about ${name}.`

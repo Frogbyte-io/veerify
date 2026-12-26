@@ -48,7 +48,12 @@ export type ScopeProject = ProjectSummary & {
 }
 
 export type ActiveProjectContext = {
-  project: ProjectSummary & { settings: Record<string, unknown>; identity: ProjectIdentity }
+  project: ProjectSummary & {
+    /** Serves the public site only while `settings.domainStatus` is `active` (see `buildPublicBoardUrl`) */
+    customDomain: string | null
+    settings: Record<string, unknown>
+    identity: ProjectIdentity
+  }
   organization: { id: string; name: string; slug: string; logo: string | null; role: OrganizationRole }
   products: ProductSummary[]
   modules: ModuleSettings
@@ -152,7 +157,7 @@ export async function buildActiveProjectContext(
     scope: storedScope === 'all' && allProjectsAvailable ? 'all' : 'project',
     projects,
     allProjectsAvailable,
-    project: { ...toProjectSummary(activeProject), settings, identity },
+    project: { ...toProjectSummary(activeProject), customDomain: activeProject.customDomain, settings, identity },
     organization: {
       id: activeProject.organizationId,
       name: org?.name ?? '',

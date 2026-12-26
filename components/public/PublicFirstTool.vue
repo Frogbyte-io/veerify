@@ -18,7 +18,7 @@ import { firstPublicTab } from '~/lib/public-shell'
 
 /**
  * The public site's root while Feedback is off: replaces the address with the first tool that is on
- * (Roadmap, Changelog, Testimonials), or says the project has nothing public.
+ * (Roadmap, Changelog, Status, Testimonials), or says the project has nothing public.
  */
 export default {
   name: 'PublicFirstTool',
@@ -28,7 +28,7 @@ export default {
   },
   computed: {
     target() {
-      const tab = firstPublicTab(this.projectData.modules, this.projectData.hasTestimonials)
+      const tab = firstPublicTab(this.projectData.modules, this.projectData)
       return tab && tab !== 'feedback' ? this.paths[tab] : null
     },
   },

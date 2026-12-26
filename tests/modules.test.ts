@@ -5,6 +5,7 @@ import {
   MODULE_KEYS,
   MODULES,
   PUBLIC_SITE_MODULE_KEYS,
+  canHavePublicSite,
   hasPublicSiteTool,
   TOOL_PRESETS,
   isModuleEnabled,
@@ -78,6 +79,16 @@ describe('module registry', () => {
     expect(hasPublicSiteTool(projectModulesFromTools(['tasksEnabled', 'supportEnabled']))).toBe(false)
     expect(hasPublicSiteTool(projectModulesFromTools(['changelogEnabled']))).toBe(true)
     expect(hasPublicSiteTool(null)).toBe(false)
+  })
+
+  it('lets a Status-only project be made public without counting Status as a public tool', () => {
+    const statusOnly = projectModulesFromTools(['statusEnabled'])
+    // The visibility question (default: public) must not appear for an internal project that only watches servers
+    expect(hasPublicSiteTool(statusOnly)).toBe(false)
+    expect(canHavePublicSite(statusOnly)).toBe(true)
+    expect(canHavePublicSite(projectModulesFromTools(['tasksEnabled']))).toBe(false)
+    expect(publicSiteLabel({ isPublic: true, modules: statusOnly })).toBe('Public')
+    expect(publicSiteLabel({ isPublic: false, modules: statusOnly })).toBe('No public site')
   })
 
   it('labels the public site in project lists', () => {

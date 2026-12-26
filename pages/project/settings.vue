@@ -87,7 +87,7 @@
 <script>
 import { buildPublicBoardUrl } from '~/lib/public-board-url'
 import { loadActiveProject } from '~/lib/active-project'
-import { hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
+import { canHavePublicSite, resolveProjectModules } from '~/lib/modules'
 import ProjectSettingsGeneral from '~/components/project/ProjectSettingsGeneral.vue'
 import ProjectSettingsProducts from '~/components/project/ProjectSettingsProducts.vue'
 import ProjectSettingsAccess from '~/components/project/ProjectSettingsAccess.vue'
@@ -164,7 +164,7 @@ export default {
     },
     // Public/Private only means something once a tool has public pages
     hasPublicTools() {
-      return hasPublicSiteTool(this.modules)
+      return canHavePublicSite(this.modules)
     },
     canDelete() {
       return ['owner', 'admin'].includes(this.organization?.role)

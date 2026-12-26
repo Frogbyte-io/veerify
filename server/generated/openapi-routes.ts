@@ -13999,7 +13999,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Switch project tools on or off",
-      "description": "Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog and the status page. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateProjectTools",
       "security": [
         {
@@ -14064,7 +14064,7 @@ export const openapiPaths = {
                 },
                 "isPublic": {
                   "type": "boolean",
-                  "description": "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog"
+                  "description": "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog and the status page"
                 }
               }
             }
@@ -14576,7 +14576,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ project, organization, products, modules, categories, stats, hasTestimonials }`"
+          "description": "`{ project, organization, products, modules, categories, stats, hasTestimonials, hasStatusPage }`"
         },
         "403": {
           "description": "Project is not public"
@@ -15105,6 +15105,99 @@ export const openapiPaths = {
           "description": "Not found",
           "product private": null,
           "or Roadmap disabled": null
+        }
+      }
+    }
+  },
+  "/api/public/o/{orgSlug}/{projectSlug}/status": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Public status page of a project",
+      "description": "The status monitors the project publishes, under their public names: current state, one uptime value per UTC day for the last 90 days, and the outages of those days (newest first, at most 50). Monitor targets, internal names and failure messages are never included. `overall` is operational, partial_outage, major_outage, unknown or paused; a component's `state` is operational, down, unknown or paused; an incident's `state` is ongoing, resolved or monitoring_paused. Answers may be up to 30 seconds old. No authentication; can be read from any website (CORS).\n",
+      "operationId": "getPublicStatus",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "orgSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ overall, components: [{ id, name, state, uptime90d, days }], incidents, updatedAt }`"
+        },
+        "403": {
+          "description": "Project is not public"
+        },
+        "404": {
+          "description": "Workspace or project not found, Status is off, or no monitor is published"
+        }
+      }
+    }
+  },
+  "/api/public/o/{orgSlug}/{projectSlug}/status/badge.svg": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Status badge (SVG) for a website or README",
+      "description": "The overall state of the project's public status page, or of one published monitor with `component`. No authentication.\n",
+      "operationId": "getPublicStatusBadge",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "orgSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "component",
+          "description": "Component id from the status page",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Badge",
+          "content": {
+            "image/svg+xml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "Project is not public"
+        },
+        "404": {
+          "description": "No public status page, or the component is not on it"
         }
       }
     }
@@ -15828,6 +15921,16 @@ export const openapiPaths = {
                 },
                 "paused": {
                   "type": "boolean"
+                },
+                "publicVisible": {
+                  "type": "boolean",
+                  "description": "List the monitor on the project's public status page (default false); needs publicName"
+                },
+                "publicName": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "nullable": true,
+                  "description": "What visitors see it called; the internal name is never public"
                 }
               }
             }
@@ -15961,7 +16064,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Update, pause or resume a status monitor",
-      "description": "Changes the name, `config` (same shape as on create; the type cannot change), interval, failure threshold or email alerts. Changing what is checked restarts the failure count and checks again within a minute. `paused: true` stops checks and closes an open incident without a recovery alert; `paused: false` resumes. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Changes the name, `config` (same shape as on create; the type cannot change), interval, failure threshold or email alerts. Changing what is checked restarts the failure count and checks again within a minute. `paused: true` stops checks and closes an open incident without a recovery alert; `paused: false` resumes. `publicVisible` and `publicName` put it on the project's public status page (public projects only), with its uptime and outages of the last 90 days but never its name, target or failure messages. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateStatusMonitor",
       "security": [
         {
@@ -16017,6 +16120,16 @@ export const openapiPaths = {
                 },
                 "paused": {
                   "type": "boolean"
+                },
+                "publicVisible": {
+                  "type": "boolean",
+                  "description": "List the monitor on the project's public status page; needs publicName"
+                },
+                "publicName": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "nullable": true,
+                  "description": "What visitors see it called; the internal name is never public"
                 }
               }
             }

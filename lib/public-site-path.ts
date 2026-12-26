@@ -1,6 +1,6 @@
 // Project-wide sub-pages of the public site. Product slugs can never be one of
 // these (reserved when a product is created). Mirrors pages/[...slug].vue.
-export const PUBLIC_SUB_PAGES = ['roadmap', 'changelog', 'testimonials'] as const
+export const PUBLIC_SUB_PAGES = ['roadmap', 'changelog', 'status', 'testimonials'] as const
 
 /** Path segment of a feedback item's own page: `/<project>/p/<title-slug>-<id>` */
 export const FEEDBACK_POST_SEGMENT = 'p'
@@ -9,6 +9,7 @@ export type PublicPage =
   | { kind: 'board'; productSlug: string | null }
   | { kind: 'roadmap' }
   | { kind: 'changelog'; entrySlug: string | null }
+  | { kind: 'status' }
   | { kind: 'testimonials' }
   /** One feedback item; `ref` is the URL segment (`<title-slug>-<id>`, or a bare id) */
   | { kind: 'post'; ref: string }
@@ -18,8 +19,8 @@ export type ParsedPublicPath = { projectSlug: string | null; page: PublicPage } 
 /**
  * Maps a public-site pathname to the page it renders, or null for a 404.
  *
- *   org subdomain:  /<project>[/<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /testimonials]
- *   custom domain:  /[<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /testimonials]
+ *   org subdomain:  /<project>[/<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
+ *   custom domain:  /[<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
  *
  * `/<project>/p` alone is still a product board (a product may be called `p`).
  * `/` on an org subdomain lists the workspace's projects: `{ projectSlug: null }`.
@@ -55,6 +56,7 @@ export function parsePublicPath(pathname: string, onCustomDomain: boolean): Pars
   }
   if (rest.length > 1) return null
   if (first === 'roadmap') return { projectSlug, page: { kind: 'roadmap' } }
+  if (first === 'status') return { projectSlug, page: { kind: 'status' } }
   if (first === 'testimonials') return { projectSlug, page: { kind: 'testimonials' } }
   return { projectSlug, page: { kind: 'board', productSlug: first } }
 }
@@ -68,6 +70,8 @@ export function publicPagePath(page: PublicPage): string {
       return '/roadmap'
     case 'changelog':
       return page.entrySlug ? `/changelog/${page.entrySlug}` : '/changelog'
+    case 'status':
+      return '/status'
     case 'testimonials':
       return '/testimonials'
     case 'post':

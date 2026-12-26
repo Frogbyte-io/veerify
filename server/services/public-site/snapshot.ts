@@ -6,6 +6,8 @@ import { listPublicProducts, resolvePublicProject } from '~/server/utils/project
 import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
 import { listPublicStatuses } from '~/server/utils/project-statuses'
 import { listPublishedEntries } from '~/server/services/changelog/public'
+import type { PublicStatusPage } from '~/lib/public-status'
+import { loadPublicStatusPage } from '~/server/services/status/public-page'
 import { resolveProjectModules, type ModuleSettings } from '~/lib/modules'
 
 /** Bounds on what one snapshot carries; the full board stays one click away. */
@@ -65,6 +67,8 @@ export type PublicProjectSnapshot = {
   feedback: PublicFeedbackItem[]
   /** Newest first */
   changelog: PublicChangelogItem[]
+  /** The public status page, or null when no monitor is published */
+  status: PublicStatusPage | null
 }
 
 function toPublicItem(row: {
@@ -151,6 +155,7 @@ export async function loadPublicProjectSnapshot(orgSlug: string, projectSlug: st
     statuses,
     feedback: feedbackRows.filter((row) => row.feedback.metadata?.source !== 'support_conversation').map(toPublicItem),
     changelog,
+    status: await loadPublicStatusPage(proj),
   }
 
   if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!)

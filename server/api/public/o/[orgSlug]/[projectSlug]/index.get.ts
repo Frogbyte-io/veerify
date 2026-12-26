@@ -12,7 +12,7 @@
  *       - { in: path, name: orgSlug, required: true, schema: { type: string } }
  *       - { in: path, name: projectSlug, required: true, schema: { type: string } }
  *     responses:
- *       200: { description: "`{ project, organization, products, modules, categories, stats, hasTestimonials }`" }
+ *       200: { description: "`{ project, organization, products, modules, categories, stats, hasTestimonials, hasStatusPage }`" }
  *       403: { description: Project is not public }
  *       404: { description: Workspace or project not found }
  */
@@ -22,6 +22,7 @@ import { listPublicProducts, resolvePublicProject } from '~/server/utils/project
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory } from '~/server/database/schema/feedback'
 import { testimonial } from '~/server/database/schema/marketing'
+import { hasPublicStatusPage } from '~/server/services/status/public-page'
 import { isModuleEnabledForProject } from '~/server/utils/public-modules'
 import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
 import { listPublicStatuses } from '~/server/utils/project-statuses'
@@ -79,6 +80,8 @@ export default defineEventHandler(async (event) => {
 
   return createSuccessResponse({
     hasTestimonials,
+    // Drives the "Status" tab: Status on and at least one monitor published
+    hasStatusPage: await hasPublicStatusPage(proj),
     project: {
       id: proj.id,
       name: proj.name,

@@ -9,6 +9,7 @@ describe('projectPaths', () => {
       feedback: '/',
       roadmap: '/roadmap',
       changelog: '/changelog',
+      status: '/status',
       testimonials: '/testimonials',
     })
     expect(paths.product('decker')).toBe('/decker')
@@ -23,6 +24,7 @@ describe('projectPaths', () => {
       feedback: '/acme',
       roadmap: '/acme/roadmap',
       changelog: '/acme/changelog',
+      status: '/acme/status',
       testimonials: '/acme/testimonials',
     })
     expect(paths.product('decker')).toBe('/acme/decker')
@@ -51,10 +53,11 @@ describe('firstPublicTab', () => {
     expect(firstPublicTab({ feedbackEnabled: true, roadmapEnabled: true })).toBe('feedback')
   })
 
-  it('falls back to the first other tool that is on, then testimonials', () => {
+  it('falls back to the first other tool that is on, then the status page, then testimonials', () => {
     expect(firstPublicTab({ feedbackEnabled: false, roadmapEnabled: true, changelogEnabled: true })).toBe('roadmap')
     expect(firstPublicTab({ changelogEnabled: true })).toBe('changelog')
-    expect(firstPublicTab({}, true)).toBe('testimonials')
+    expect(firstPublicTab({}, { hasStatusPage: true, hasTestimonials: true })).toBe('status')
+    expect(firstPublicTab({}, { hasTestimonials: true })).toBe('testimonials')
   })
 
   it('has nothing to open when no public tool is on', () => {

@@ -8,6 +8,8 @@
  *       Changes the name, `config` (same shape as on create; the type cannot change), interval, failure threshold
  *       or email alerts. Changing what is checked restarts the failure count and checks again within a minute.
  *       `paused: true` stops checks and closes an open incident without a recovery alert; `paused: false` resumes.
+ *       `publicVisible` and `publicName` put it on the project's public status page (public projects only), with its
+ *       uptime and outages of the last 90 days but never its name, target or failure messages.
  *       Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateStatusMonitor
  *     security:
@@ -35,6 +37,8 @@
  *               failureThreshold: { type: integer, minimum: 1, maximum: 10 }
  *               emailAlerts: { type: boolean }
  *               paused: { type: boolean }
+ *               publicVisible: { type: boolean, description: "List the monitor on the project's public status page; needs publicName" }
+ *               publicName: { type: string, maxLength: 80, nullable: true, description: "What visitors see it called; the internal name is never public" }
  *     responses:
  *       200: { description: Updated monitor }
  *       400: { description: Validation failed }
@@ -46,6 +50,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { statusIncident, statusMonitor } from '~/server/database/schema/status'
 import { isMonitorType } from '~/server/services/status/config'
+import { clearPublicStatusCache } from '~/server/services/status/public-page'
 import { serializeMonitor } from '~/server/services/status/queries'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireStatusAccess, requireStatusMonitor } from '~/server/utils/status-access'
@@ -53,6 +58,7 @@ import {
   invalidMonitor,
   resolveInterval,
   resolveMonitorConfig,
+  resolvePublicFields,
   updateMonitorSchema,
 } from '~/server/utils/status-monitor-input'
 import { validateBody } from '~/server/utils/validation'
@@ -87,6 +93,9 @@ export default defineEventHandler(async (event) => {
     let restart = false
     if (body.name !== undefined) changes.name = body.name
     if (body.emailAlerts !== undefined) changes.emailAlerts = body.emailAlerts
+    if (body.publicVisible !== undefined || body.publicName !== undefined) {
+      Object.assign(changes, resolvePublicFields(body, current))
+    }
     // The edit dialog sends every field: only a real change to what is checked restarts the failure count.
     if (body.config !== undefined) {
       changes.config = resolveMonitorConfig(type, { ...current.config, ...body.config })
@@ -145,5 +154,6 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  clearPublicStatusCache(project.id)
   return createSuccessResponse(serializeMonitor(updated, { canManage: true }))
 })

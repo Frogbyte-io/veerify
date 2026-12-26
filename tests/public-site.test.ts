@@ -90,6 +90,7 @@ function snapshot(overrides: Partial<PublicProjectSnapshot> = {}): PublicProject
         productIds: ['a'],
       },
     ],
+    status: null,
     ...overrides,
   }
 }
@@ -322,5 +323,56 @@ describe('feedback post page', () => {
     expect(html).toContain('"@type":"DiscussionForumPosting"')
     expect(html).toContain('"userInteractionCount":42')
     expect(html).toContain('<meta property="og:type" content="article">')
+  })
+})
+
+describe('status page', () => {
+  const status = {
+    overall: 'partial_outage' as const,
+    updatedAt: '2026-12-26T12:00:00.000Z',
+    components: [
+      { id: 'm1', name: 'API', state: 'down' as const, uptime90d: 99.95, days: [] },
+      { id: 'm2', name: 'Website', state: 'operational' as const, uptime90d: null, days: [] },
+    ],
+    incidents: [
+      {
+        id: 'i1',
+        componentId: 'm1',
+        componentName: 'API',
+        state: 'ongoing' as const,
+        startedAt: '2026-12-26T11:30:00.000Z',
+        endedAt: null,
+        durationMinutes: 30,
+      },
+    ],
+  }
+  const urls = { base: 'https://acme.veerify.io/rocket', rss: null }
+
+  it('has its own path, on both kinds of host', () => {
+    expect(parsePublicPath('/rocket/status', false)).toEqual({ projectSlug: 'rocket', page: { kind: 'status' } })
+    expect(parsePublicPath('/status', true)).toEqual({ projectSlug: null, page: { kind: 'status' } })
+    expect(parsePublicPath('/rocket/status/x', false)).toBeNull()
+  })
+
+  it('renders state, uptime and outages as markdown', () => {
+    const md = renderPageMarkdown(snapshot({ status }), urls, { kind: 'status' })!
+    expect(md).toContain('# Rocket status')
+    expect(md).toContain('Partial outage (as of 2026-12-26 12:00 UTC)')
+    expect(md).toContain('- **API**: Down · 99.95% uptime over 90 days')
+    expect(md).toContain('- **Website**: Operational\n')
+    expect(md).toContain('2026-12-26 11:30 UTC: API was down, ongoing')
+  })
+
+  it('is listed only when monitors are published', () => {
+    const page = { kind: 'status' } as const
+    const locs = (s: PublicProjectSnapshot) => projectSitemapEntries(s, urls).map((e) => e.loc)
+    expect(locs(snapshot({ status }))).toContain(`${urls.base}/status`)
+    expect(renderProjectLlmsTxt(snapshot({ status }), urls)).toContain(`[Status](${urls.base}/status)`)
+    expect(buildPublicHeadTags(snapshot({ status }), urls, page)?.title).toBe('Status · Rocket')
+
+    expect(locs(snapshot())).not.toContain(`${urls.base}/status`)
+    expect(renderProjectLlmsTxt(snapshot(), urls)).not.toContain('/status')
+    expect(renderPageMarkdown(snapshot(), urls, page)).toBeNull()
+    expect(buildPublicHeadTags(snapshot(), urls, page)).toBeNull()
   })
 })

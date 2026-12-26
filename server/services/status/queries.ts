@@ -53,6 +53,8 @@ export function serializeMonitor(row: StatusMonitorRow, options: { canManage: bo
     failureThreshold: effectiveFailureThreshold(type, row.failureThreshold),
     paused: row.paused,
     emailAlerts: row.emailAlerts,
+    publicVisible: row.publicVisible,
+    publicName: row.publicName,
     status: row.paused ? 'paused' : row.status,
     consecutiveFailures: row.consecutiveFailures,
     lastCheckedAt: row.lastCheckedAt,
@@ -93,7 +95,7 @@ async function sumsSince(monitorIds: string[], cutoff: Date) {
 }
 
 /** Per monitor and UTC day, the last `days` days, oldest first with gaps filled. */
-async function dailyBars(monitorIds: string[], days: number, now: Date) {
+export async function dailyBars(monitorIds: string[], days: number, now: Date) {
   const start = new Date(now)
   start.setUTCHours(0, 0, 0, 0)
   start.setTime(start.getTime() - (days - 1) * DAY_MS)

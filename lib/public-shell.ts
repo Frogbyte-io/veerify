@@ -6,6 +6,7 @@ export interface ProjectPaths {
   feedback: string
   roadmap: string
   changelog: string
+  status: string
   testimonials: string
   /** `/<project>/<product>` (custom domain: `/<product>`) */
   // eslint-disable-next-line no-unused-vars
@@ -26,6 +27,7 @@ export function projectPaths(projectSlug: string, onCustomDomain: boolean): Proj
     feedback: base || '/',
     roadmap: `${base}/roadmap`,
     changelog: `${base}/changelog`,
+    status: `${base}/status`,
     testimonials: `${base}/testimonials`,
     product: (productSlug: string) => `${base}/${productSlug}`,
     post: (item) => `${base}/${FEEDBACK_POST_SEGMENT}/${feedbackPostRef(item)}`,
@@ -36,6 +38,7 @@ const TAB_LABELS: Record<string, string> = {
   feedback: 'Feedback',
   roadmap: 'Roadmap',
   changelog: 'Changelog',
+  status: 'Status',
   testimonials: 'Testimonials',
 }
 
@@ -50,11 +53,12 @@ export function shellTitle(active: string, projectName?: string | null, pageTitl
  */
 export function firstPublicTab(
   modules: Partial<Record<'feedbackEnabled' | 'roadmapEnabled' | 'changelogEnabled', boolean>> | null | undefined,
-  hasTestimonials = false
-): 'feedback' | 'roadmap' | 'changelog' | 'testimonials' | null {
+  { hasStatusPage = false, hasTestimonials = false }: { hasStatusPage?: boolean; hasTestimonials?: boolean } = {}
+): 'feedback' | 'roadmap' | 'changelog' | 'status' | 'testimonials' | null {
   if (modules?.feedbackEnabled) return 'feedback'
   if (modules?.roadmapEnabled) return 'roadmap'
   if (modules?.changelogEnabled) return 'changelog'
+  if (hasStatusPage) return 'status'
   if (hasTestimonials) return 'testimonials'
   return null
 }

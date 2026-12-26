@@ -37,7 +37,7 @@
         v-if="!hasPublicTools"
         icon="lucide:eye-off"
         label="No public site"
-        description="Feedback, Roadmap and Changelog have public pages. Switch one on in Tools to decide who can see them."
+        description="Feedback, Roadmap, Changelog and Status have public pages. Switch one on in Tools to decide who can see them."
         muted
         data-testid="project-visibility-no-public-tools"
       >
@@ -87,7 +87,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { buildPublicBoardUrl } from '~/lib/public-board-url'
-import { MODULES, hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
+import { MODULES, canHavePublicSite, resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsGeneral',
@@ -122,10 +122,11 @@ export default {
       return resolveProjectModules(this.project.settings)
     },
     hasPublicTools() {
-      return hasPublicSiteTool(this.modules)
+      return canHavePublicSite(this.modules)
     },
     publicToolNames() {
       const names = MODULES.filter((m) => m.publicSite && this.modules[m.key]).map((m) => m.label.toLowerCase())
+      if (this.modules.statusEnabled) names.push('the status page')
       return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || ''
     },
     hasChanges() {

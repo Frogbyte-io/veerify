@@ -61,6 +61,28 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
   more than an hour late. A failed email is retried twice for that recipient.
 - Alert links carry `?project=<id>`, so they open while the reader has another project active.
 
+## Public status page
+
+A project can show chosen monitors to its customers at `/<project>/status` on the workspace subdomain, or `/status` on
+its custom domain. Set it up in Status settings → Status page (project admins): give a monitor a public name and
+switch it on. The page is a tab of the public site and uses the project's branding.
+
+- It exists while Status is on, the project is public and at least one monitor is published. A private project can
+  prepare the page; visitors get nothing until the project is made public (Project settings → General).
+- Visitors see the public name, the current state, one uptime bar per UTC day for 90 days and the outages of those
+  days, including days before the monitor was published. They never see the internal name, type, address, config,
+  failure messages or who acknowledged an outage (`server/services/status/public-page.ts` selects only safe columns).
+- Overall state: `operational`, `partial_outage` (some down), `major_outage` (all down), `unknown` (a monitor has no
+  verdict, or was up but its next check is over 15 minutes late) or `paused`. Paused monitors do not count while others are active.
+- An outage that ended because checks were paused reads "monitoring paused", not "resolved".
+- Uptime counts checks, so a single failed check below the threshold lowers it without an outage in the list.
+  It is rounded down.
+- `GET /api/public/o/{workspace}/{project}/status` is the same data as JSON (CORS open), `…/status/badge.svg` a badge
+  for the whole page or, with `?component=<id>`, one monitor. Markdown is at `/<project>/status.md`.
+- Answers are reused for up to 30 seconds; a change to a monitor through the app or API shows at once on that server.
+  The markdown version can be up to 90 seconds behind.
+- The page is served by Veerify itself, so it is down when Veerify is.
+
 ## Running
 
 - `status:checks` runs every minute (Nitro's in-process scheduler, or `GET /api/cron/status-checks` with
@@ -81,7 +103,7 @@ below). All work with personal API keys, so agents can use them through MCP `sea
 | `GET`    | `monitors`                             | List with status, uptime (24 h, 30 d), daily bars, open incident                            |
 | `POST`   | `monitors`                             | Create `{ name, type, config, intervalSeconds?, failureThreshold?, emailAlerts?, paused? }` |
 | `GET`    | `monitors/[monitorId]`                 | Detail: 90 days, hourly response times, checks, incidents                                   |
-| `PATCH`  | `monitors/[monitorId]`                 | Update, `paused: true/false`                                                                |
+| `PATCH`  | `monitors/[monitorId]`                 | Update, `paused: true/false`, `publicVisible` + `publicName` (status page)                  |
 | `DELETE` | `monitors/[monitorId]`                 | Delete, with its checks and incidents                                                       |
 | `POST`   | `monitors/[monitorId]/check`           | Check now (6/min per monitor)                                                               |
 | `POST`   | `monitors/[monitorId]/heartbeat-token` | New ping URL                                                                                |

@@ -103,7 +103,7 @@ export function publicApiBase(orgSlug: string, projectSlug: string): string {
   return `/api/public/o/${encodeURIComponent(orgSlug)}/${encodeURIComponent(projectSlug)}`
 }
 
-export type PublicTab = 'feedback' | 'roadmap' | 'changelog' | 'testimonials'
+export type PublicTab = 'feedback' | 'roadmap' | 'changelog' | 'status' | 'testimonials'
 
 /** Query string of a feedback board page (also the filter part of its cache key). */
 export function feedbackBoardQuery(params: {
@@ -150,6 +150,9 @@ export function publicTabRequest(
       key: publicCacheKey(scope, 'changelog', product),
       fetcher: () => $fetch(`${base}/changelog`, { query: product ? { product } : {} }),
     }
+  }
+  if (tab === 'status') {
+    return { key: publicCacheKey(scope, 'status'), fetcher: () => $fetch(`${base}/status`) }
   }
   if (tab === 'testimonials') {
     return { key: publicCacheKey(scope, 'testimonials'), fetcher: () => $fetch(`${base}/testimonials`) }

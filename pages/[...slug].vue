@@ -41,8 +41,8 @@ import { authClient } from '~/lib/auth-client'
 // site's root and its tabs are one mounted page and switching between them never remounts it.
 // Project-wide sub-pages of the public site. Product slugs can never be one of
 // these (reserved when a product is created).
-//   org subdomain:  /<project>[/<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /testimonials]
-//   custom domain:  /[<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /testimonials]
+//   org subdomain:  /<project>[/<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
+//   custom domain:  /[<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
 // `/p/<post>` is one feedback item (lib/public-site-path.ts); it opens over the feedback tab.
 import { FEEDBACK_POST_SEGMENT, PUBLIC_SUB_PAGES as SUB_PAGES } from '~/lib/public-site-path'
 
