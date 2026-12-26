@@ -18,6 +18,7 @@
         :paths="paths"
         @title="pageTitle = $event"
       />
+      <PublicStatus v-else-if="activeTab === 'status'" :org-slug="orgSlug" :project-slug="projectSlug" />
       <PublicTestimonials v-else-if="activeTab === 'testimonials'" :org-slug="orgSlug" :project-slug="projectSlug" />
       <!-- `/` with Feedback off: open the first tool that is on, or say there is nothing to see -->
       <PublicFirstTool
@@ -54,7 +55,7 @@ export default {
   props: {
     orgSlug: { type: String, required: true },
     projectSlug: { type: String, required: true },
-    // 'feedback' | 'roadmap' | 'changelog' | 'testimonials'
+    // 'feedback' | 'roadmap' | 'changelog' | 'status' | 'testimonials'
     activeTab: { type: String, default: 'feedback' },
     productSlug: { type: String, default: null },
     entrySlug: { type: String, default: null },

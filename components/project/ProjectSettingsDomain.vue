@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <SettingsSection
       title="Custom Domain"
-      description="Serve your public site (feedback board, roadmap and changelog) on your own domain instead of the default Veerify URL."
+      description="Serve your public site (feedback board, roadmap, changelog and status page) on your own domain instead of the default Veerify URL."
     >
       <p
         v-if="siteNote"
@@ -143,7 +143,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { hasPublicSiteTool, resolveProjectModules } from '~/lib/modules'
+import { canHavePublicSite, resolveProjectModules } from '~/lib/modules'
 
 export default {
   name: 'ProjectSettingsDomain',
@@ -170,8 +170,8 @@ export default {
   computed: {
     // The domain serves the public site, which needs a public tool and a public project
     siteNote() {
-      if (!hasPublicSiteTool(resolveProjectModules(this.project?.settings))) {
-        return 'This project has no public pages yet, so the domain has nothing to show. Switch on Feedback, Roadmap or Changelog in Tools.'
+      if (!canHavePublicSite(resolveProjectModules(this.project?.settings))) {
+        return 'This project has no public pages yet, so the domain has nothing to show. Switch on Feedback, Roadmap, Changelog or Status in Tools.'
       }
       if (!this.project?.isPublic) {
         return 'This project is private, so the domain shows nothing to visitors until you make it public in General → Visibility.'

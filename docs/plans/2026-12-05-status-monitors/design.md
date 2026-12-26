@@ -3,7 +3,7 @@
 Date: 2026-12-05. Stacked on PR #122 (Discord webhooks).
 
 A project tool that checks services on a schedule and alerts by email and Discord when one goes down, again while
-it stays down, and when it recovers. Internal only: no public status page yet, but the data model allows one later.
+it stays down, and when it recovers. Internal only in v1; the public status page (#225) came later, see `docs/status-monitors.md`.
 
 ## Decisions (from the exploration)
 

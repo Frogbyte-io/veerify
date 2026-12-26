@@ -12,6 +12,14 @@ import {
 } from '~/server/services/status/config'
 import { createErrorResponse, ErrorCode } from './response'
 
+/** What the public status page calls the monitor; empty clears it. */
+const publicNameSchema = z
+  .string()
+  .trim()
+  .max(80, 'Public name is too long')
+  .nullable()
+  .transform((value) => value || null)
+
 /** Request bodies for the monitor routes. Type-specific `config` is validated by `parseMonitorConfig`. */
 
 export const createMonitorSchema = z.object({
@@ -22,6 +30,8 @@ export const createMonitorSchema = z.object({
   failureThreshold: z.number().int().min(1).max(10).optional(),
   emailAlerts: z.boolean().optional(),
   paused: z.boolean().optional(),
+  publicVisible: z.boolean().optional(),
+  publicName: publicNameSchema.optional(),
 })
 
 /** The type is fixed once created; create a new monitor to watch something else. */
@@ -32,6 +42,8 @@ export const updateMonitorSchema = z.object({
   failureThreshold: z.number().int().min(1).max(10).optional(),
   emailAlerts: z.boolean().optional(),
   paused: z.boolean().optional(),
+  publicVisible: z.boolean().optional(),
+  publicName: publicNameSchema.optional(),
 })
 
 export function invalidMonitor(message: string): never {
@@ -40,6 +52,19 @@ export function invalidMonitor(message: string): never {
     statusMessage: 'Bad Request',
     data: createErrorResponse(ErrorCode.VALIDATION_ERROR, message),
   })
+}
+
+/** The public status page fields after a change. A published monitor needs a public name (400 otherwise). */
+export function resolvePublicFields(
+  body: { publicVisible?: boolean; publicName?: string | null },
+  current: { publicVisible: boolean; publicName: string | null } = { publicVisible: false, publicName: null }
+) {
+  const publicVisible = body.publicVisible ?? current.publicVisible
+  const publicName = body.publicName === undefined ? current.publicName : body.publicName
+  if (publicVisible && !publicName) {
+    invalidMonitor('A monitor on the public status page needs a public name (`publicName`)')
+  }
+  return { publicVisible, publicName }
 }
 
 export function resolveMonitorConfig(type: MonitorType, input: unknown): Record<string, unknown> {

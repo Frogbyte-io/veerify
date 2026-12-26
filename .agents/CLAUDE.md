@@ -498,6 +498,10 @@ certificates, domains, heartbeats and the project's own outgoing Inbox mail. Det
   private addresses unless `STATUS_MONITOR_ALLOW_PRIVATE=true` and pins the socket to the checked address.
 - Alerts: Discord `monitor_down` (with a reminder every 30 min until acknowledged) and `monitor_up`; email once on
   down and once on recovery to `status_alert_subscriber` members who can still open the project.
+- Public status page (`/<project>/status`, #225): monitors with `public_visible` under their `public_name`, set in Status
+  settings → Status page. Only `public-page.ts` reads monitors for visitors; never select a name, target, config or
+  cause there. Call `clearPublicStatusCache(projectId)` after changing a monitor. Status is not a `publicSite` module (it
+  publishes nothing by itself); use `canHavePublicSite` where a project's visibility is offered.
 - New monitor type: add it to `MONITOR_TYPES` and `monitorConfigSchemas` (`config.ts`), a case in `checks.ts`, the
   option and defaults in `lib/status-monitors.ts`, fields in `components/status/StatusMonitorDialog.vue` and the
   OpenAPI enum on the create route.

@@ -5,7 +5,7 @@
  *     tags: [Projects]
  *     summary: Switch project tools on or off
  *     description: >
- *       Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Switches the listed tools on (true) or off (false) and keeps every other tool and setting as it is (unlike `PUT /api/projects/{slug}`, whose `settings` replaces the whole object). Switching a tool off hides it and its data until it is switched back on; nothing is deleted. Optionally sets `isPublic`, which decides who can see the public pages of Feedback, Roadmap and Changelog and the status page. Returns the tools as `GET /api/projects/{slug}/tools` does. Project admins only (organization owners and admins count as project admins). Works with personal API keys. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateProjectTools
  *     security:
  *       - cookieAuth: []
@@ -37,7 +37,7 @@
  *                   tasksEnabled: { type: boolean }
  *                   ordersEnabled: { type: boolean }
  *                 additionalProperties: false
- *               isPublic: { type: boolean, description: "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog" }
+ *               isPublic: { type: boolean, description: "Whether anyone can visit the public pages of Feedback, Roadmap and Changelog and the status page" }
  *     responses:
  *       200: { description: "The project's tools after the change (see listProjectTools)" }
  *       400: { description: "Validation failed: unknown tool key, or nothing to change" }

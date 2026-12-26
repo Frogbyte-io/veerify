@@ -224,7 +224,12 @@ import { publicApiBase, publicCache, publicCacheKey, publicCacheScope, publicTab
 import { projectPaths, shellTitle } from '~/lib/public-shell'
 
 function normalizeProject(data) {
-  return { ...data, products: data.products || [], hasTestimonials: data.hasTestimonials === true }
+  return {
+    ...data,
+    products: data.products || [],
+    hasStatusPage: data.hasStatusPage === true,
+    hasTestimonials: data.hasTestimonials === true,
+  }
 }
 
 const TAB_BASE = 'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors'
@@ -241,7 +246,7 @@ export default {
   props: {
     orgSlug: { type: String, required: true },
     projectSlug: { type: String, required: true },
-    // Current tab: 'feedback' | 'roadmap' | 'changelog' | 'testimonials'
+    // Current tab: 'feedback' | 'roadmap' | 'changelog' | 'status' | 'testimonials'
     active: { type: String, required: true },
     // Optional page-specific title part (e.g. a changelog entry title)
     pageTitle: { type: String, default: '' },
@@ -317,6 +322,9 @@ export default {
       }
       if (this.changelogEnabled || this.active === 'changelog') {
         tabs.push({ id: 'changelog', label: 'Changelog', icon: 'lucide:newspaper', to: this.paths.changelog })
+      }
+      if (this.projectData?.hasStatusPage || this.active === 'status') {
+        tabs.push({ id: 'status', label: 'Status', icon: 'lucide:activity', to: this.paths.status })
       }
       if (this.projectData?.hasTestimonials || this.active === 'testimonials') {
         tabs.push({

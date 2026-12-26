@@ -60,6 +60,10 @@ export const statusMonitor = pgTable(
     heartbeatResumedAt: timestamp('heartbeat_resumed_at'),
     // Lease taken by a runner tick so two ticks never check the same monitor at once.
     claimedUntil: timestamp('claimed_until'),
+    // The public status page (`server/services/status/public-page.ts`) lists the monitor under `publicName`. The
+    // internal name is never shown there, so a published monitor always has a public one.
+    publicVisible: boolean('public_visible').notNull().default(false),
+    publicName: text('public_name'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -81,6 +85,10 @@ export const statusMonitor = pgTable(
     statusCheck: check('status_monitor_status_check', sql`${table.status} in ('pending','up','down','paused')`),
     intervalCheck: check('status_monitor_interval_check', sql`${table.intervalSeconds} between 60 and 604800`),
     thresholdCheck: check('status_monitor_threshold_check', sql`${table.failureThreshold} between 1 and 10`),
+    publicNameCheck: check(
+      'status_monitor_public_name_check',
+      sql`not ${table.publicVisible} or ${table.publicName} is not null`
+    ),
     failuresCheck: check('status_monitor_failures_check', sql`${table.consecutiveFailures} >= 0`),
   })
 )

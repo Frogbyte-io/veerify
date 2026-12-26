@@ -29,6 +29,7 @@
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { statusMonitor } from '~/server/database/schema/status'
+import { clearPublicStatusCache } from '~/server/services/status/public-page'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireStatusAccess, requireStatusMonitor } from '~/server/utils/status-access'
 
@@ -36,5 +37,6 @@ export default defineEventHandler(async (event) => {
   const { project } = await requireStatusAccess(event, { admin: true })
   const monitor = await requireStatusMonitor(event, project.id)
   await db.delete(statusMonitor).where(eq(statusMonitor.id, monitor.id))
+  clearPublicStatusCache(project.id)
   return createSuccessResponse({ id: monitor.id, deleted: true })
 })

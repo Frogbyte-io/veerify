@@ -9,6 +9,7 @@ export const RESERVED_PRODUCT_SLUGS = new Set([
   'roadmap',
   'changelog',
   'testimonials',
+  'status',
   'support',
   'products',
   'settings',

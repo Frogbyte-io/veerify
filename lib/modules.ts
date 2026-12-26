@@ -164,6 +164,15 @@ export function hasPublicSiteTool(modules: Partial<Record<ModuleKey, boolean>> |
   return PUBLIC_SITE_MODULE_KEYS.some((key) => modules?.[key] === true)
 }
 
+/**
+ * Whether the project can show anything to the public, so its visibility can be set. Status counts here but not in
+ * `hasPublicSiteTool`: it publishes nothing until an admin picks monitors for its status page, so switching it on
+ * must neither ask who can see the site nor stop a later public tool from asking.
+ */
+export function canHavePublicSite(modules: Partial<Record<ModuleKey, boolean>> | null | undefined): boolean {
+  return hasPublicSiteTool(modules) || modules?.statusEnabled === true
+}
+
 /** The settings page of a tool, or `null` for tools without settings (Roadmap, Changelog). */
 export function moduleSettingsUrl(key: ModuleKey): string | null {
   return MODULES.find((module) => module.key === key)?.settingsUrl ?? null
@@ -182,7 +191,10 @@ export function publicSiteLabel(project: {
   isPublic?: boolean | null
   modules?: Partial<Record<ModuleKey, boolean>> | null
 }): 'Public' | 'Private' | 'No public site' {
-  if (project.modules && !hasPublicSiteTool(project.modules)) return 'No public site'
+  if (project.modules && !hasPublicSiteTool(project.modules)) {
+    // A public project with Status can have a status page; a private one has nothing to hide yet
+    return project.isPublic && canHavePublicSite(project.modules) ? 'Public' : 'No public site'
+  }
   return project.isPublic ? 'Public' : 'Private'
 }
 

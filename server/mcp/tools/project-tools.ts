@@ -50,7 +50,7 @@ export const projectToolTools: VeerifyTool[] = [
     name: 'set_project_tools',
     title: 'Switch project tools on or off',
     description:
-      'Switches tools on or off for a project (project admin); tools you do not list keep their state, and no other setting changes. Turning a tool on is safe: suggest the tools it `requires` too (Roadmap shows Feedback items) and tell the user its first setup step. Turning a tool off hides it and its data from everyone (sidebar, public site, API) until it is switched back on; nothing is deleted, but ask the user before switching anything off. `isPublic` decides whether anyone can visit the public pages of Feedback, Roadmap and Changelog (false: only the team); ask the user before making a project public. Returns the tools after the change.',
+      'Switches tools on or off for a project (project admin); tools you do not list keep their state, and no other setting changes. Turning a tool on is safe: suggest the tools it `requires` too (Roadmap shows Feedback items) and tell the user its first setup step. Turning a tool off hides it and its data from everyone (sidebar, public site, API) until it is switched back on; nothing is deleted, but ask the user before switching anything off. `isPublic` decides whether anyone can visit the public pages of Feedback, Roadmap and Changelog and the status page (false: only the team); ask the user before making a project public. Returns the tools after the change.',
     inputSchema: {
       project: projectField,
       enable: z.array(toolKey).max(MODULE_KEYS.length).optional().describe('Tools to switch on'),
@@ -58,7 +58,7 @@ export const projectToolTools: VeerifyTool[] = [
       isPublic: z
         .boolean()
         .optional()
-        .describe('Whether anyone can see the public pages (Feedback, Roadmap, Changelog)'),
+        .describe('Whether anyone can see the public pages (Feedback, Roadmap, Changelog, status page)'),
     },
     handler: async (ctx, input) => {
       const enable = input.enable ?? []
