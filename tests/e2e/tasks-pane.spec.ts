@@ -219,11 +219,12 @@ test('a task restored while Retry is on its way shows again', async ({ page }) =
   })
   const retried = page.waitForRequest((request) => isTask(new URL(request.url())))
   await error.getByRole('button').click()
-  await retried
+  const retry = await retried
   expect((await page.request.post(`${api}/restore`)).ok()).toBeTruthy()
   await expect(pane.getByTestId('task-detail-title')).toContainText(`Restored ${RUN}`, { timeout: PAGE_LOAD })
   release()
-  await page.unroute(isTask)
+  expect((await retry.response())?.status()).toBe(404)
+  await retry.response().then((response) => response?.finished())
   await expect(pane.getByTestId('task-detail-title')).toContainText(`Restored ${RUN}`)
   await expect(error).toBeHidden()
 })
