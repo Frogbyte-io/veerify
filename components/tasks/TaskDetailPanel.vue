@@ -323,6 +323,7 @@
             :github-issue="githubRef"
             :github-one-way="Boolean(task.github && task.github.oneWay)"
             :composer-to="composerTarget"
+            :composer="commentComposer"
           />
         </div>
       </div>
@@ -431,6 +432,9 @@ export default {
       /** Choose fields… is on: every part shows with its switch. */
       customize: false,
       composerId: `task-detail-composer-${panelCount}`,
+      /** The new comment being written, kept while Choose fields… or the compact width hides the comments. */
+      commentComposer: { draft: '', internal: false, posting: false },
+      composerTaskId: '',
       task: null,
       space: '',
       members: [],
@@ -532,6 +536,12 @@ export default {
     },
     compact(value) {
       if (value) this.customize = false
+    },
+    'task.id'(id) {
+      // Another task starts with an empty comment.
+      if (!id || id === this.composerTaskId) return
+      this.composerTaskId = id
+      this.commentComposer = { draft: '', internal: false, posting: false }
     },
     reloadToken() {
       // Whatever the panel shows (a task, an error, a first read still on its way): the task may have changed.

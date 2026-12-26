@@ -44,6 +44,8 @@ export interface FakeRepo {
   labels: Set<string>
   issues: Map<number, FakeIssue>
   comments: Map<number, FakeComment>
+  /** Pull requests as GitHub returns them, by number (set by a test). */
+  pulls: Map<number, Record<string, unknown>>
   nextNumber: number
 }
 
@@ -174,6 +176,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       labels: new Set(),
       issues: new Map(),
       comments: new Map(),
+      pulls: new Map(),
       nextNumber: 1,
     }
     repos.set(input.full_name.toLowerCase(), repo)
@@ -555,6 +558,11 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         repo.comments.delete(comment.id)
         return json(204, null)
       }
+    }
+    const pullPath = /^\/pulls\/(\d+)$/.exec(rest)
+    if (pullPath && method === 'GET') {
+      const pull = repo.pulls.get(Number(pullPath[1]))
+      return pull ? get(pull) : json(404, { message: 'Not Found' })
     }
     const issuePath = /^\/issues\/(\d+)(\/.*)?$/.exec(rest)
     if (!issuePath) return json(404, { message: 'Not Found' })

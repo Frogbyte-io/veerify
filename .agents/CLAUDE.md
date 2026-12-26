@@ -479,6 +479,8 @@ feedback reaches GitHub only through the App.
   title / body, or the task key in the title or branch), under the workspace repository lock, the installation share
   locks and the repository's connection rows (no issue or task-space locks: only link rows change); the task DTO's
   `pullRequests`. Read-only: never written to GitHub. Needs the App's Pull requests: Read-only permission.
+  `github_pull_request_state` keeps the last state applied per workspace, repository and PR (pruned with the
+  deliveries): older deliveries are skipped, and one of the same second with other content is read by `repo_read`.
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 - Feedback on GitHub (App filing, its settings, connection edits and disconnects) takes

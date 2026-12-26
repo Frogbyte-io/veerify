@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -703,3 +704,33 @@ export const taskGithubPullRequest = pgTable(
 )
 
 export type TaskGithubPullRequestRow = typeof taskGithubPullRequest.$inferSelect
+
+/**
+ * The last state applied of a pull request of a connected repository, per workspace (#238), whether or not it matches a
+ * task: deliveries arrive out of order, and the task rows go with the last match. Only a hash of the content is kept.
+ * `readNeeded`: a delivery with the same `updated_at` said something else, so its order is unknown; the repository's
+ * `repo_read` reads the pull request. Kept as long as deliveries are (`tasks:github-deliveries-prune`).
+ */
+export const githubPullRequestState = pgTable(
+  'github_pull_request_state',
+  {
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    prNumber: integer('pr_number').notNull(),
+    /** The newest `pull_request.updated_at` applied; older deliveries are skipped. */
+    remoteUpdatedAt: timestamp('remote_updated_at').notNull(),
+    contentHash: text('content_hash').notNull(),
+    readNeeded: boolean('read_needed').notNull().default(false),
+    /** Changes whenever a read is asked for: a read that started before is not the last word. */
+    readToken: text('read_token'),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.organizationId, table.repoId, table.prNumber] }),
+    updatedIdx: index('github_pull_request_state_updated_idx').on(table.updatedAt),
+  })
+)
