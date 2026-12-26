@@ -55,6 +55,18 @@ jobs:
             echo "::notice::No GOOGLE_SERVICES_JSON secret: this APK has no push."
           fi
 
+      # One fixed key for every CI build, so a new APK installs over the last one. Without it Gradle makes a key per run.
+      - name: Add the debug signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::notice::No ANDROID_DEBUG_KEYSTORE secret: this APK is signed with a one-off key."
+          fi
+
       # The Android SDK comes with the runner; Gradle downloads any missing platform or build tools.
       - run: ./gradlew assembleDebug lintDebug
         working-directory: mobile/android

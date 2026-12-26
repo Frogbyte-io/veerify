@@ -70,6 +70,11 @@ Without Firebase the app builds and runs; push is just not offered.
 CI writes the file from the repository secret `GOOGLE_SERVICES_JSON` (the file's content). Without the secret, as in pull
 requests from forks, the APK it uploads has no push.
 
+CI signs its APKs with one fixed debug key, from the secret `ANDROID_DEBUG_KEYSTORE` (base64 of a PKCS12 keystore with
+Gradle's default debug alias and passwords), so a new APK installs over the last one. Without the secret each APK gets a
+one-off key, and the old app has to be uninstalled first. Local builds use your own `~/.android/debug.keystore`, so they
+do not install over a CI build either. This key is for test builds only: never use it for a release.
+
 ## Sign-in through the browser
 
 GitHub sign-in does not run in the WebView. The web app calls `VeerifyShell.openSignInTab({ url })`, which opens the
