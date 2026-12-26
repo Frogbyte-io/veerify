@@ -142,9 +142,12 @@ test('a down monitor shows an open incident that members can acknowledge', async
     .update(statusMonitor)
     .set({ createdAt: new Date(stored!.createdAt.getTime() - 61_000) })
     .where(eq(statusMonitor.id, monitorId))
-  const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
-  expect(check.ok(), await check.text()).toBeTruthy()
-  expect((await check.json()).data.monitor.status).toBe('down')
+  // The server's own tick may be checking the overdue monitor at this moment (409): ask again shortly.
+  await expect(async () => {
+    const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
+    expect(check.ok(), await check.text()).toBeTruthy()
+    expect((await check.json()).data.monitor.status).toBe('down')
+  }).toPass({ timeout: 30_000 })
 
   await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('status-open-incidents')).toBeVisible({ timeout: 30_000 })
