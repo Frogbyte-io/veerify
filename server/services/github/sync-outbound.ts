@@ -68,6 +68,7 @@ import {
   writtenByAttempt,
 } from './attempts'
 import { announceAfter, feedbackInProgressForTask, type FeedbackChange } from './feedback-issue-sync'
+import { confirmMissingLabels } from './labels'
 import { applyAsInstallation } from './sync-apply'
 import {
   applyCommentEvent,
@@ -656,6 +657,7 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     return DONE
   }
 
+  if (!(await confirmMissingLabels(config, sync, issue))) return deferFor(10_000, 'Checking the labels on GitHub')
   const applied = await applyAsInstallation(
     link.installationRowId!,
     { issue, repository: confirmed.repository },

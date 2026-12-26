@@ -34,7 +34,7 @@ import {
   type VerifiedRepository,
 } from './sync-outbound'
 import { connectionSharesContent, visibilityOf } from './sharing'
-import { verifyPendingMappings } from './labels'
+import { confirmMissingLabels, verifyPendingMappings } from './labels'
 
 /**
  * Reads from GitHub the worker runs in the background (Stage 07B): an issue whose order of deliveries was unclear
@@ -74,23 +74,28 @@ async function readIssue(
   quietAssigneeIds: string[] = []
 ): Promise<{ issue: GithubIssuePayload; repository: VerifiedRepository } | { outcome: OpOutcome }> {
   const { link } = sync
+  let issue: GithubIssuePayload
+  let repository: VerifiedRepository
   try {
-    const issue = await getIssue(read, link.repoId, link.issueNumber!)
+    issue = await getIssue(read, link.repoId, link.issueNumber!)
     const confirmed = await verifyRepository(config, sync)
     if ('outcome' in confirmed) return confirmed
-    const { repository } = confirmed
-    await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => {
-      ctx.readBasedOn = { remoteUpdatedAt: link.remoteUpdatedAt, remoteState: link.remoteState }
-      ctx.quietAssigneeIds = quietAssigneeIds
-      return applyIssueRead(tx, ctx)
-    })
-    return { issue, repository }
+    repository = confirmed.repository
   } catch (error) {
     if (error instanceof GithubApiError && [301, 404, 410].includes(error.status)) {
       return { outcome: await issueGone(sync, error) }
     }
     throw error
   }
+  if (!(await confirmMissingLabels(config, sync, issue))) {
+    return { outcome: deferFor(10_000, 'Checking the labels on GitHub') }
+  }
+  await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => {
+    ctx.readBasedOn = { remoteUpdatedAt: link.remoteUpdatedAt, remoteState: link.remoteState }
+    ctx.quietAssigneeIds = quietAssigneeIds
+    return applyIssueRead(tx, ctx)
+  })
+  return { issue, repository }
 }
 
 async function readableLink(config: GithubAppConfig, op: SyncOpRow): Promise<{ sync: SyncLink } | OpOutcome> {

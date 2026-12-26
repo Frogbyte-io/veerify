@@ -755,6 +755,166 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
     })
   })
 
+  describe('missed or late label webhooks (#219)', () => {
+    const isLookup = (call: { path: string; body?: any }) =>
+      call.path === '/graphql' && String(call.body?.query).includes('VeerifyLabelNodes')
+    const isAdd = (call: { path: string; body?: any }) =>
+      call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable')
+    const mappingOf = async (name: 'bug' | 'frontend') => {
+      const [row] = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.taskLabelId, labels[name])))
+      return row
+    }
+    const queueRead = (taskId: string) =>
+      db.insert(githubSyncOp).values({ id: randomUUID(), kind: 'issue_read', taskId, notBefore: new Date(0) })
+
+    async function syncedTask(title: string) {
+      const linked = await linkedTask(title, ['frontend'])
+      await updateTask(fx.proj.id, linked.taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      await db.delete(githubSyncOp)
+      github.reset()
+      return linked
+    }
+
+    it('a label deleted on GitHub (delivery missed) stays on the task when the issue is read', async () => {
+      const { taskId, issue } = await syncedTask('Deleted, then read')
+      github.deleteLabel(repo, 'frontend')
+      issue.updated_at = github.tick()
+      await queueRead(taskId)
+      await runWorker()
+      expect(await labelNamesOf(taskId)).toEqual(['frontend'])
+      expect(await mappingOf('frontend')).toBeUndefined()
+    })
+
+    it('a label that still exists is taken off the task when a read no longer shows it', async () => {
+      const { taskId, issue } = await syncedTask('Removed, then read')
+      issue.labels = []
+      issue.updated_at = github.tick()
+      await queueRead(taskId)
+      await runWorker()
+      expect(await labelNamesOf(taskId)).toEqual([])
+      expect(await mappingOf('frontend')).toBeDefined()
+    })
+
+    it('a read waits when GitHub cannot say whether a missing label still exists', async () => {
+      const { taskId, issue } = await syncedTask('Lookup fails')
+      issue.labels = []
+      issue.updated_at = github.tick()
+      github.failNext(isLookup, 502)
+      await queueRead(taskId)
+      await runWorker()
+      expect(await labelNamesOf(taskId)).toEqual(['frontend'])
+      expect(await opsOf(taskId)).toContain('issue_read')
+    })
+
+    it('a renamed label removed in the same second as the last change keeps the Tasks label', async () => {
+      const { taskId, issue } = await syncedTask('Same second')
+      // Something else is applied first, so the removal ties its `updated_at`.
+      await changeOnGithub(issue, 'edited', (item) => {
+        item.title = 'Same second, edited'
+      })
+      const renamed = github.renameLabel(repo, 'frontend', 'type:bug')
+      issue.labels = []
+      await deliver('issues', { action: 'unlabeled', issue: payloadOf(issue), label: { ...renamed } })
+      expect(await opsOf(taskId)).toContain('issue_read')
+      await runWorker()
+      expect(await labelNamesOf(taskId)).toEqual(['frontend'])
+      expect(await mappingOf('frontend')).toBeUndefined()
+    })
+
+    it('a reserved name seen on a connection that never mapped the label suspends the other connections', async () => {
+      const { issue } = await linkedTask('Seen elsewhere', ['frontend'])
+      const frontendId = github.labelOf(repo, 'frontend').id
+      // The issue's project maps nothing; another project of the workspace maps `frontend`.
+      const siblingId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: siblingId,
+        projectId: fx.other.id,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        repoVisibility: 'public',
+      })
+      try {
+        const siblingLabel = await createLabel(fx.other.id, fx.ownerId, { name: `Sibling ${randomUUID()}` })
+        const { id: _id, ...mapping } = (await mappingOf('frontend'))!
+        await db
+          .insert(githubLabelMapping)
+          .values({ ...mapping, id: randomUUID(), connectionId: siblingId, taskLabelId: siblingLabel.id })
+        await db.delete(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+        github.renameLabel(repo, 'frontend', 'type:bug')
+        await changeOnGithub(issue, 'edited', (item) => {
+          item.title = 'Seen elsewhere, edited'
+        })
+        const [row] = await db
+          .select()
+          .from(githubLabelMapping)
+          .where(and(eq(githubLabelMapping.connectionId, siblingId), eq(githubLabelMapping.githubLabelId, frontendId)))
+        expect(row).toMatchObject({ verifiedAt: null })
+        expect(row!.suspendedAt).not.toBeNull()
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, siblingId))
+      }
+    })
+
+    it('a name stored while a push asks GitHub is not overwritten, and the push still goes out', async () => {
+      const { taskId, issue } = await linkedTask('Renamed twice')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      github.reset()
+      github.renameLabel(repo, 'frontend', 'web')
+      github.afterApplied(isLookup, async () => {
+        // GitHub answered `web`; before that is stored, the label is renamed again and its delivery applied.
+        const newest = github.renameLabel(repo, 'web', 'website')
+        await deliver('label', { action: 'edited', label: { ...newest }, changes: { name: { from: 'web' } } })
+      })
+      // The push looks again a moment later, with the newest name.
+      await runWorker()
+      await db.update(githubSyncOp).set({ notBefore: new Date(0) })
+      await runWorker()
+      expect(issue.labels.map((label) => label.name)).toEqual(['website'])
+      expect((await mappingOf('frontend'))!.githubLabelName).toBe('website')
+    })
+
+    it('a name stored while a new mapping is being confirmed wins, and the mapping is confirmed', async () => {
+      const docsId = github.labelOf(repo, 'docs').id
+      github.reset()
+      github.renameLabel(repo, 'docs', 'guides')
+      github.afterApplied(isLookup, async () => {
+        const newest = github.renameLabel(repo, 'guides', 'manual')
+        await deliver('label', { action: 'edited', label: { ...newest }, changes: { name: { from: 'guides' } } })
+      })
+      const { taskLabelId } = await setLabelMapping(config, proj(), fx.ownerId, connectionId, docsId, 'create')
+      const [row] = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.taskLabelId, taskLabelId!)))
+      expect(row!.githubLabelName).toBe('manual')
+      expect(row!.verifiedAt).not.toBeNull()
+    })
+
+    it('a label renamed into a priority while it is being added is taken off the issue again', async () => {
+      const { taskId, issue } = await linkedTask('Renamed in flight')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend, labels.bug] })
+      github.reset()
+      github.beforeAnswer(isAdd, () => {
+        github.renameLabel(repo, 'frontend', 'priority:urgent')
+      })
+      await runWorker()
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+      expect(await mappingOf('frontend')).toBeUndefined()
+      await db.update(githubSyncOp).set({ notBefore: new Date(0) })
+      await runWorker()
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+      expect(await labelNamesOf(taskId)).toEqual(['bug', 'frontend'])
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link).toMatchObject({ snapLabels: [github.labelOf(repo, 'bug').id], labelsInFlight: null })
+      expect(await opsOf(taskId)).toEqual([])
+    })
+  })
+
   describe('label webhook', () => {
     it('a rename stores GitHub’s new name; the Tasks label keeps its own', async () => {
       const renamed = github.renameLabel(repo, 'bug', 'defect')
