@@ -24,3 +24,6 @@ tests
 .DS_Store
 README.md
 export-*.csv
+
+# The Android app is built on its own, not into the web image.
+mobile

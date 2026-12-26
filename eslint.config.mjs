@@ -17,6 +17,8 @@ export default (async () => {
     // Agent git worktrees are full checkouts of this repo nested inside it.
     // Without this, ESLint lints every worktree copy as if it were project source.
     { ignores: ['.claude/worktrees/**'] },
+    // Gradle files and the copies `cap sync` makes inside the Android project (mobile/, see docs/android-app.md).
+    { ignores: ['mobile/android/**'] },
     ...nuxtConfigs,
   ]
 })()

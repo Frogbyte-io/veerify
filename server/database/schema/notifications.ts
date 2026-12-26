@@ -125,3 +125,24 @@ export const userNotificationEmail = pgTable('user_notification_email', {
     .$defaultFn(() => new Date())
     .notNull(),
 })
+
+// Native app devices (the Android shell, `docs/plans/2026-12-25-android-app.md`): one row per FCM registration token.
+export const pushDevice = pgTable(
+  'push_device',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    platform: text('platform').$type<'android'>().notNull(),
+    token: text('token').notNull().unique(),
+    deviceName: text('device_name'),
+    appVersion: text('app_version'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    userIdx: index('push_device_user_idx').on(table.userId),
+  })
+)

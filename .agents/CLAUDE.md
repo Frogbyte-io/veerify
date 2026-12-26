@@ -285,6 +285,19 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 - `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
 
+### Native app (Android)
+
+The Android app is a Capacitor shell (`mobile/`, its own package) that loads this dashboard. Plan and the contract
+between server, web and shell: `docs/plans/2026-12-25-android-app.md`.
+
+- The web side is `lib/native-app.ts` (wired by `plugins/native-app.client.ts`); `isNativeApp()` detects the shell and
+  `@capacitor/core` is loaded only inside it. Never call `PushNotifications.register()` unless the shell reports
+  `pushAvailable` and `/api/push/config` reports `native.android`: without Firebase it crashes the app.
+- Push: `sendPushToUser` delivers to `push_subscription` (Web Push) and `push_device` (FCM, `server/services/fcm.ts`,
+  env `FCM_*`, see `docs/pwa-push.md`). Only FCM's `UNREGISTERED` deletes a device.
+- A new notification type also needs a channel in `lib/push-channels.ts`.
+- GitHub sign-in and magic links are off in the app. Decide shell-only UI after mount (the server cannot know).
+
 ### Tasks page (Stage 11)
 
 Plan: `docs/plans/2026-12-06-tasks-module/stage-11-one-page.md`. One `/tasks` page whose views decide what shows;
@@ -825,6 +838,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/user/connected-apps` (+ `/[grantId]`)                                                                         | Required | Browser session only: list and disconnect OAuth connections                                                                                                                                                            |
 | `/api/orgs/[slug]/agent-webhook` (+ `/test`)                                                                        | Required | Owners/admins, keys too: the workspace's agent handoff webhook                                                                                                                                                         |
 | `/api/orgs/[slug]/connected-apps-policy`                                                                            | Required | Owners/admins, keys too: whether connected apps may send Inbox replies (workspace and per project)                                                                                                                     |
+| `POST`/`DELETE /api/push/devices`                                                                                   | Required | Browser session only; the Android app registers its FCM token (409 when FCM is off) or removes it                                                                                                                      |
+| `GET /api/push/config`, `POST /api/push/test`                                                                       | Required | Config works with keys; the test push is browser session only (`endpoint` or `deviceToken`)                                                                                                                            |
 | `POST /mcp`                                                                                                         | User key | Personal key principals (full tools) or OAuth access tokens (connection tools only); cookie-only gets 401                                                                                                              |
 | Endpoint                                                                                                            | Auth     | Access Rule                                                                                                                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

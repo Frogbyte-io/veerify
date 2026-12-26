@@ -94,6 +94,8 @@ export default {
     if (import.meta.client && this.isRoot && !this.publicOrgSlug) {
       try {
         const { data: session } = await authClient.useSession(useFetch)
+        // Something else may have navigated meanwhile (a tapped notification in the native app).
+        if (this.$router.currentRoute.value.path !== '/') return
         await navigateTo(session.value?.user ? '/dashboard' : '/login')
       } catch (error) {
         console.error('Auth check error:', error)

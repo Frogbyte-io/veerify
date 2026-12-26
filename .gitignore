@@ -36,3 +36,7 @@ export-*.csv
 # megabytes, and reproducible from history at any time with `review-package`.
 # The task reports beside them are hand-written and stay tracked.
 .superpowers/sdd/**/review-*.diff
+
+# Android app (mobile/). Build output is ignored by mobile/android/.gitignore.
+# Firebase config is per installation and never committed.
+google-services.json

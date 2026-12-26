@@ -74,7 +74,9 @@ export default defineNuxtConfig({
   buildDir: process.env.NUXT_BUILD_DIR || '.nuxt',
   // Playwright writes traces, videos and screenshots here while tests run. Nuxt's dev watcher
   // (unlike Vite's) does not skip them, and every write regenerated the app templates.
-  ignore: ['/test-results', '/playwright-report'],
+  // `mobile/` is the Android shell, its own package (docs/android-app.md).
+  ignore: ['/test-results', '/playwright-report', '/mobile'],
+  typescript: { tsConfig: { exclude: ['../mobile'] } },
   devtools: { enabled: process.env.NUXT_DEVTOOLS_ENABLED !== 'false' },
   nitro: {
     output: { dir: process.env.NITRO_OUTPUT_DIR || '.output' },

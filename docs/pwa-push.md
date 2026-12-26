@@ -60,3 +60,20 @@ The browser's raw error is logged to the console as `[push] subscribe failed <co
 
 Subscription endpoints are limited to known push services (FCM, Mozilla, Apple, WNS) because the server POSTs to them.
 Payloads are end-to-end encrypted to the device. Regenerate icons with `node scripts/generate-pwa-icons.mjs`.
+
+## Native app devices (Android)
+
+The Android app (`docs/plans/2026-12-25-android-app.md`) shows the same dashboard but cannot use Web Push. It registers
+a Firebase Cloud Messaging (FCM) token (`push_device`, `POST`/`DELETE /api/push/devices`) and `sendPushToUser` delivers
+to it alongside the browser subscriptions, with the same preferences, urgency and links. Either transport works without
+the other.
+
+Setup: create a Firebase project and a service account that may send FCM messages, set `FCM_PROJECT_ID`,
+`FCM_CLIENT_EMAIL` and `FCM_PRIVATE_KEY` (from the account's JSON key; all three or FCM is off) and run
+`yarn db:migrate`.
+
+Unlike Web Push, FCM messages are not end-to-end encrypted: Google can read the title, text and link.
+
+A device is deleted when FCM answers `UNREGISTERED`; no other error removes one. In the app, `lib/native-app.ts` owns
+the permission prompt, the notification channels (`lib/push-channels.ts`), notification taps and the back button, and
+never registers when the build has no Firebase.

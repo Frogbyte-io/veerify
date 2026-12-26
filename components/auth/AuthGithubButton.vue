@@ -4,15 +4,18 @@
       type="button"
       variant="outline"
       class="w-full"
-      :disabled="disabled || !available"
+      :disabled="disabled || !available || inApp"
       data-testid="auth-github-button"
       @click="$emit('click')"
     >
       <Icon name="lucide:github" class="w-4 h-4 mr-2" />
       {{ label }}
     </Button>
+    <p v-if="inApp" class="text-center text-xs text-muted-foreground" data-testid="auth-github-in-app">
+      GitHub sign-in isn't available in the app yet. Use your email and password.
+    </p>
     <p
-      v-if="checked && !available"
+      v-else-if="checked && !available"
       class="text-center text-xs text-muted-foreground"
       data-testid="auth-github-unavailable"
     >
@@ -22,10 +25,12 @@
 </template>
 
 <script>
+import { isNativeApp } from '~/lib/native-app'
+
 /**
  * "Continue with GitHub" on the login and signup pages. Enabled only once the server confirms GitHub sign-in works
  * (`GET /api/public/auth/providers`); disabled while that is checked, and disabled with a note when it is not set up or
- * the check fails.
+ * the check fails. Always disabled inside the native app, where the OAuth round trip leaves the app.
  */
 export default {
   name: 'AuthGithubButton',
@@ -38,10 +43,13 @@ export default {
   emits: ['click'],
 
   data() {
-    return { checked: false, available: false }
+    return { checked: false, available: false, inApp: false }
   },
 
   async mounted() {
+    // Decided after mount: the server render cannot know it runs in the app.
+    this.inApp = isNativeApp()
+    if (this.inApp) return
     try {
       const response = await $fetch('/api/public/auth/providers')
       this.available = Boolean(response?.data?.github)

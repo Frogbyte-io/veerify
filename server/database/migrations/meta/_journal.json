@@ -967,6 +967,13 @@
       "when": 1798240184350,
       "tag": "0137_glossy_randall_flagg",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1798283561760,
+      "tag": "0138_white_crusher_hogan",
+      "breakpoints": true
     }
   ]
 }
