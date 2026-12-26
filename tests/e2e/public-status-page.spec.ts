@@ -9,7 +9,7 @@ import { deleteProjectViaApi } from './helpers/projects'
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const SHOTS = process.env.STATUS_E2E_SHOTS || ''
-const PORT = process.env.PLAYWRIGHT_PORT || '3000'
+const PORT = process.env.PLAYWRIGHT_PORT || '4173'
 
 test('an admin publishes a monitor and visitors see its state, not its internals', async ({ page, browser }) => {
   test.setTimeout(120_000)
@@ -52,7 +52,7 @@ test('an admin publishes a monitor and visitors see its state, not its internals
     const active = (await (await page.request.get('/api/projects/active')).json()).data
     const org = active.organization.slug as string
     const api = `/api/public/o/${org}/${slug}/status`
-    expect((await visitor.request.get(`http://localhost:${PORT}${api}`)).status()).toBe(403)
+    expect((await visitor.request.get(api)).status()).toBe(403)
 
     // A Status-only project can be made public
     await page.goto('/project/settings?tab=general', { waitUntil: 'domcontentloaded' })
@@ -71,11 +71,11 @@ test('an admin publishes a monitor and visitors see its state, not its internals
       cause: 'No ping from internal-backup-host-01',
     })
 
-    const response = await visitor.request.get(`http://localhost:${PORT}${api}`)
+    const response = await visitor.request.get(api)
     expect(response.ok(), await response.text()).toBeTruthy()
     expect(response.headers()['access-control-allow-origin']).toBe('*')
     expect(await response.text()).not.toContain('internal')
-    const badge = await visitor.request.get(`http://localhost:${PORT}${api}/badge.svg`)
+    const badge = await visitor.request.get(`${api}/badge.svg`)
     expect(badge.headers()['content-type']).toContain('image/svg+xml')
     expect(await badge.text()).toContain('<svg')
 
@@ -109,8 +109,9 @@ test('an admin publishes a monitor and visitors see its state, not its internals
     expect(await publicPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     if (SHOTS) await publicPage.screenshot({ path: `${SHOTS}/status-page-phone-all-tabs.png` })
 
-    const markdown = await visitor.request.get(`${site}/status.md`)
-    expect(await markdown.text()).toContain('**Backups**: Operational')
+    // Fetched by the browser, which resolves `*.localhost` on every machine
+    const markdown = await publicPage.evaluate(async (url) => (await fetch(url)).text(), `${site}/status.md`)
+    expect(markdown).toContain('**Backups**: Operational')
 
     // Settings now offer the page and the badge; switching the monitor off takes the page down at once
     await page.goto('/dashboard/status/settings?tab=page', { waitUntil: 'domcontentloaded' })
@@ -119,7 +120,7 @@ test('an admin publishes a monitor and visitors see its state, not its internals
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/status-page-settings.png`, fullPage: true })
     await row.getByTestId('status-page-toggle').click()
     await expect(row.getByTestId('status-page-toggle')).toHaveAttribute('data-state', 'unchecked')
-    expect((await visitor.request.get(`http://localhost:${PORT}${api}`)).status()).toBe(404)
+    expect((await visitor.request.get(api)).status()).toBe(404)
   } finally {
     await visitor.close()
     await deleteProjectViaApi(page.request, slug).catch(() => undefined)
