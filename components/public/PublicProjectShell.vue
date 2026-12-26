@@ -106,7 +106,11 @@
         </div>
 
         <!-- Navigation tabs: real links, so deep links and SSR keep working -->
-        <div class="flex items-center gap-1 mb-8 border-b min-h-[41px]" data-testid="public-tabs">
+        <!-- Scrolls sideways when the tabs do not fit; the line is a shadow because overflow would clip a border overlap -->
+        <div
+          class="mb-8 flex min-h-[41px] items-center gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--border)] [scrollbar-width:none]"
+          data-testid="public-tabs"
+        >
           <template v-if="projectData">
             <NuxtLink
               v-for="tab in tabs"
@@ -120,13 +124,14 @@
               @pointerenter="prefetchTab(tab.id)"
               @focus="prefetchTab(tab.id)"
             >
-              <Icon :name="tab.icon" class="w-4 h-4 inline mr-1.5" />
+              <!-- Wrapped: the icon's own display rule beats `hidden` -->
+              <span class="hidden sm:inline"><Icon :name="tab.icon" class="mr-1.5 inline h-4 w-4" /></span>
               {{ tab.label }}
             </NuxtLink>
             <a
               v-if="rssHref"
               :href="rssHref"
-              class="ml-auto inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+              class="ml-auto inline-flex shrink-0 items-center gap-1 pl-2 text-sm text-muted-foreground hover:text-foreground"
               data-testid="changelog-rss-link"
             >
               <Icon name="lucide:rss" class="w-4 h-4" />
@@ -232,7 +237,7 @@ function normalizeProject(data) {
   }
 }
 
-const TAB_BASE = 'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors'
+const TAB_BASE = 'shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 text-sm font-medium border-b-2 transition-colors'
 const TAB_INACTIVE = 'text-muted-foreground hover:text-foreground border-transparent'
 
 /**

@@ -97,6 +97,18 @@ test('an admin publishes a monitor and visitors see its state, not its internals
       await publicPage.screenshot({ path: `${SHOTS}/status-page-public-phone.png`, fullPage: true })
     }
 
+    // With every public tool on, the tabs still fit a phone
+    const tools = await page.request.patch(`/api/projects/${slug}/tools`, {
+      data: { tools: { feedbackEnabled: true, roadmapEnabled: true, changelogEnabled: true } },
+    })
+    expect(tools.ok(), await tools.text()).toBeTruthy()
+    await publicPage.setViewportSize({ width: 390, height: 844 })
+    await publicPage.goto(`${site}/status`, { waitUntil: 'domcontentloaded' })
+    await expect(publicPage.getByTestId('public-tab-changelog')).toBeVisible({ timeout: 30_000 })
+    await expect(publicPage.getByTestId('public-tab-status')).toBeInViewport({ ratio: 1 })
+    expect(await publicPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    if (SHOTS) await publicPage.screenshot({ path: `${SHOTS}/status-page-phone-all-tabs.png` })
+
     const markdown = await visitor.request.get(`${site}/status.md`)
     expect(await markdown.text()).toContain('**Backups**: Operational')
 
