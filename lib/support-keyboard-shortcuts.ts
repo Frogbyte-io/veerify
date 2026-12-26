@@ -9,6 +9,7 @@ export type SupportShortcutAction =
   | 'spam'
   | 'search'
   | 'details'
+  | 'select'
   | 'help'
 
 const SUPPORT_SHORTCUT_ACTIONS: Record<string, SupportShortcutAction> = {
@@ -22,6 +23,7 @@ const SUPPORT_SHORTCUT_ACTIONS: Record<string, SupportShortcutAction> = {
   '!': 'spam',
   '/': 'search',
   i: 'details',
+  x: 'select',
   '?': 'help',
 }
 

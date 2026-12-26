@@ -81,6 +81,17 @@
           Filter
         </button>
         <button
+          v-if="selecting || conversations.length"
+          type="button"
+          data-testid="support-select-toggle"
+          :class="chipClass(selecting)"
+          :aria-pressed="String(selecting)"
+          @click="$emit(selecting ? 'clear-selection' : 'start-selection')"
+        >
+          <Icon name="lucide:list-checks" class="h-3 w-3" />
+          Select
+        </button>
+        <button
           v-if="activeAddress"
           type="button"
           data-testid="support-filter-chip-address"
@@ -230,10 +241,11 @@
             :data-unread="String(item.isUnread === true)"
             :data-has-draft="String(item.hasDraft === true)"
             :aria-current="item.id === selectedConversationId ? 'true' : undefined"
+            :aria-pressed="selecting ? String(isSelected(item)) : undefined"
             class="relative flex w-full items-start gap-3 bg-background py-3 pr-3 pl-2.5 text-left transition-[background-color,transform] duration-200"
             :class="[showProject ? 'border-l-[3px]' : 'border-l-2', rowClass(item)]"
             :style="[edgeStyle(item), swipeStyle(item)]"
-            @click="onRowClick(item)"
+            @click="onRowClick(item, $event)"
           >
             <span class="relative shrink-0">
               <span
@@ -354,9 +366,35 @@
             </span>
           </button>
 
+          <!-- Checkbox over the avatar: on hover with a pointer, always while selecting -->
+          <button
+            type="button"
+            role="checkbox"
+            :data-testid="`support-conversation-${item.id}-select`"
+            :aria-checked="String(isSelected(item))"
+            :aria-label="`Select ${contactLabel(item)}: ${item.subject || 'No subject'}`"
+            class="group/check absolute top-3 left-3 flex h-8 w-8 items-center justify-center outline-none"
+            :class="[
+              item.id === selectedConversationId || isSelected(item) ? 'bg-accent' : 'bg-background',
+              selecting
+                ? ''
+                : 'pointer-events-none opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:hover)]:pointer-events-auto',
+            ]"
+            @click="$emit('toggle-selection', { id: item.id, range: $event.shiftKey })"
+          >
+            <span
+              class="flex h-4.5 w-4.5 items-center justify-center rounded-[4px] border group-focus-visible/check:ring-3 group-focus-visible/check:ring-ring/50"
+              :class="
+                isSelected(item) ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/60'
+              "
+            >
+              <Icon v-if="isSelected(item)" name="lucide:check" class="h-3.5 w-3.5" />
+            </span>
+          </button>
+
           <!-- Hover actions (pointer devices only) -->
           <div
-            v-if="canResolve(item) || canClaim(item)"
+            v-if="!selecting && (canResolve(item) || canClaim(item))"
             class="pointer-events-none absolute top-2 right-2 hidden gap-0.5 rounded-lg border bg-popover p-0.5 opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:hover)]:flex"
           >
             <button
@@ -392,6 +430,18 @@
         </div>
       </template>
     </div>
+
+    <SupportBulkBar
+      v-if="selecting"
+      :conversations="selectedConversations"
+      :total="conversations.length"
+      :active-view="activeView"
+      :current-user-id="currentUserId"
+      :busy="bulkBusy"
+      @change="$emit('bulk-change', $event)"
+      @toggle-all="$emit('toggle-all')"
+      @clear="$emit('clear-selection')"
+    />
   </div>
 </template>
 
@@ -429,6 +479,10 @@ export default {
     // Projects of the scope (`identity` gives the colour); rows carry only `project: { id, name, slug }`.
     scopeProjects: { type: Array, default: () => [] },
     subtitle: { type: String, default: '' },
+    // Selecting several conversations (#44): checkboxes on every row and the bar with what to do with them.
+    selecting: { type: Boolean, default: false },
+    selectedIds: { type: Array, default: () => [] },
+    bulkBusy: { type: Boolean, default: false },
   },
 
   emits: [
@@ -443,6 +497,11 @@ export default {
     'quick-action',
     'open-inboxes',
     'go-to-inbox',
+    'start-selection',
+    'clear-selection',
+    'toggle-selection',
+    'toggle-all',
+    'bulk-change',
   ],
 
   data() {
@@ -456,6 +515,10 @@ export default {
   },
 
   computed: {
+    selectedConversations() {
+      return this.conversations.filter((item) => this.selectedIds.includes(item.id))
+    },
+
     caughtUp() {
       return !this.searchQuery && ['inbox', 'unassigned', 'assigned-to-me', 'breaching-soon'].includes(this.activeView)
     },
@@ -518,7 +581,12 @@ export default {
       return at > 0 ? item.mailAddress.slice(0, at + 1) : item.mailAddress
     },
 
+    isSelected(item) {
+      return this.selectedIds.includes(item.id)
+    },
+
     rowClass(item) {
+      if (this.isSelected(item)) return this.showProject ? 'bg-accent' : 'border-l-transparent bg-accent'
       // In All projects the left edge keeps the project's colour, so selection is shown by the background alone.
       if (item.id === this.selectedConversationId) return this.showProject ? 'bg-accent' : 'border-l-primary bg-accent'
       return 'border-l-transparent [@media(hover:hover)]:hover:bg-accent/60'
@@ -604,9 +672,13 @@ export default {
       return value === null || value === undefined ? '—' : Math.round(value)
     },
 
-    onRowClick(item) {
+    onRowClick(item, event) {
       if (this.suppressClick) {
         this.suppressClick = false
+        return
+      }
+      if (this.selecting) {
+        this.$emit('toggle-selection', { id: item.id, range: event.shiftKey })
         return
       }
       this.$emit('select', item.id)
@@ -614,7 +686,7 @@ export default {
 
     // Swipe left to resolve. Vertical movement keeps scrolling the list.
     onTouchStart(event, item) {
-      if (!this.canResolve(item)) return
+      if (this.selecting || !this.canResolve(item)) return
       const touch = event.touches[0]
       this.swipe = { id: item.id, x: touch.clientX, y: touch.clientY, dx: 0, horizontal: null }
     },

@@ -11,7 +11,8 @@ describe('support keyboard shortcut helpers', () => {
     expect(getSupportShortcutAction('K')).toBe('previous')
     expect(getSupportShortcutAction('/')).toBe('search')
     expect(getSupportShortcutAction('?')).toBe('help')
-    expect(getSupportShortcutAction('x')).toBeNull()
+    expect(getSupportShortcutAction('x')).toBe('select')
+    expect(getSupportShortcutAction('y')).toBeNull()
   })
 
   it('moves through the visible conversation ids without leaving the list', () => {

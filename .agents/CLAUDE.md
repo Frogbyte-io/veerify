@@ -486,6 +486,15 @@ feedback reaches GitHub only through the App.
 - Feedback on GitHub (App filing, its settings, connection edits and disconnects) takes
   `lockFeedbackGithubProject` (`feedback-lock.ts`) first, before `lockWorkspaceRepositories`.
 
+### Inbox conversations: one or many
+
+- Change a conversation only through `updateConversation` (`server/utils/conversation-update.ts`) and its tags through
+  `changeConversationTag` (`conversation-tags.ts`): they hold the locks, activity messages, SLA, automation and realtime.
+  The single routes and `POST /api/support/conversations/bulk` (`conversation-bulk.ts`, #44) both use them.
+- A field that can be changed in bulk also needs its Undo in `supportBulkUndo` (`lib/support-bulk.ts`): the previous
+  value plus `expect`, so Undo skips a conversation that changed since. The selection lives in `pages/inbox/index.vue`
+  and ends when the inbox, view or a filter changes (`listScope`); the actions are in `SupportBulkBar`.
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,
@@ -802,6 +811,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/v1/forms/[formSlug]/submissions`                                                                         | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`                                                                                                             |
 | `POST /api/public/forms/[publicId]/submissions`                                                                     | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`                                                                                                            |
 | `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                                           | Required | Project admins manage website forms (Inbox settings → Website forms)                                                                                                                                                   |
+| `POST /api/support/conversations/bulk`                                                                              | Required | One change (patch, add or remove a tag) on up to 100 conversations; each checked like its single route (inbox access), per-item results                                                                                |
 | `/api/status/projects/[projectId]/monitors` (+ `/[monitorId]`, `/check`, `/heartbeat-token`)                        | Required | Members read (Status tool on); project admins create, edit, pause, check now. Incidents: members acknowledge                                                                                                           |
 | `GET/PUT /api/status/projects/[projectId]/subscription`                                                             | Required | Members read and set their own alert emails; project admins also see every subscriber (Status settings)                                                                                                                |
 | `GET/POST/HEAD /api/public/heartbeat/[token]`                                                                       | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                                                                                                                             |

@@ -195,6 +195,27 @@ async function slaColumnsForUpdate(
   return resolveSlaColumns(locked, next, now, assignSlaOnRestore ? Boolean(locked.firstResponseAt) : undefined, tx)
 }
 
+/**
+ * Tell someone they now own a conversation. Fire-and-forget: a notification failure must not turn a successful update
+ * into a failed request, and `notifyUser` swallows its own errors. Skip it for self-assignment: they already know.
+ */
+export function notifyConversationAssigned(
+  row: ConversationRow,
+  assigneeUserId: string,
+  actor: { id: string; name?: string | null }
+): void {
+  void notifyUser(assigneeUserId, {
+    type: 'conversation_assigned',
+    title: `Conversation #${row.displayId} was assigned to you`,
+    body: row.subject || undefined,
+    // Matches the query key `/inbox` writes when a conversation is
+    // selected, so the link round-trips with the page's own URL sync.
+    link: `/inbox?conversationId=${row.id}`,
+    actorUserId: actor.id,
+    actorName: actor.name ?? undefined,
+  })
+}
+
 /** The status a change replaced, read under its lock: what Undo puts back (#241). */
 export type PreviousConversationStatus = Pick<ConversationRow, 'status' | 'snoozedUntil'>
 
@@ -208,6 +229,8 @@ export async function updateConversation(input: {
   existing: ConversationRow
   patch: ConversationUpdatePatch
   actor: { id: string; name?: string | null }
+  /** False: the caller tells the new assignee itself (a bulk change sends one notification for all of them). */
+  notifyAssignee?: boolean
   /**
    * Checked with the conversation row locked, in the update's transaction: false changes nothing (a deferred change
    * whose intent went stale, e.g. a held reply's "send and resolve", #38).
@@ -285,22 +308,9 @@ export async function updateConversation(input: {
 
   await announceConversationUpdated(existing, actor.id)
 
-  // Tell the new assignee they now own this ticket. Fire-and-forget: a
-  // notification failure must not turn a successful update into a failed
-  // request, and `notifyUser` swallows its own errors. Self-assignment is
-  // skipped - the actor already knows.
   const assigneeChange = changes.find((change) => change.field === 'assigneeUserId')
-  if (assigneeChange?.to && assigneeChange.to !== actor.id) {
-    void notifyUser(assigneeChange.to, {
-      type: 'conversation_assigned',
-      title: `Conversation #${existing.displayId} was assigned to you`,
-      body: existing.subject || undefined,
-      // Matches the query key `/inbox` writes when a conversation is
-      // selected, so the link round-trips with the page's own URL sync.
-      link: `/inbox?conversationId=${conversationId}`,
-      actorUserId: actor.id,
-      actorName: actor.name ?? undefined,
-    })
+  if (assigneeChange?.to && assigneeChange.to !== actor.id && input.notifyAssignee !== false) {
+    notifyConversationAssigned(existing, assigneeChange.to, actor)
   }
 
   return { conversation: updated, changed: true, previous }
