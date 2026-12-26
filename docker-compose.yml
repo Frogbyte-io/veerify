@@ -172,6 +172,7 @@ services:
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       FCM_CLIENT_EMAIL: ${FCM_CLIENT_EMAIL:-}
       FCM_PRIVATE_KEY: ${FCM_PRIVATE_KEY:-}
+      ANDROID_APP_LINKS: ${ANDROID_APP_LINKS:-}
 
       # --- Mail (point at a real relay; Mailpit is dev-only) ---
       SMTP_HOST: ${SMTP_HOST}

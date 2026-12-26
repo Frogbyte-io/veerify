@@ -20,6 +20,8 @@ export const RESERVED_SLUGS = new Set([
   'login',
   'signup',
   'auth',
+  // The page at /app-sign-in would hide a board with this slug.
+  'app-sign-in',
   'dashboard',
   'settings',
   'feedback',

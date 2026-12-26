@@ -4,6 +4,23 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- So that VeerifyShell sees the browsers: to open the sign-in tab, and to tell whether links open here. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -25,6 +42,38 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- The browser hands a sign-in back to the app. singleTask also closes the Custom Tab above it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" />
+                <data android:host="signed-in" />
+            </intent-filter>
+
+            <!-- Only what emails and notifications link to. Everything else is a step of a browser flow or stays
+                 there. See docs/plans/2026-12-25-android-app.md. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${serverScheme}" />
+                <data android:host="${serverHost}" />
+                <data android:pathPrefix="/tasks/" />
+                <data android:path="/inbox" />
+                <data android:path="/feedback" />
+                <data android:pathPrefix="/feedback/" />
+                <data android:path="/orders" />
+                <data android:path="/dashboard/status" />
+                <data android:pathPrefix="/dashboard/status/" />
+                <data android:path="/marketing/mentions" />
+                <data android:path="/accept-invitation" />
+                <data android:path="/reset-password" />
+                <data android:path="/api/auth/magic-link/verify" />
+                <data android:path="/api/auth/verify-email" />
+                <data android:pathPrefix="/api/auth/reset-password/" />
             </intent-filter>
 
         </activity>

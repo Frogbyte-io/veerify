@@ -14,6 +14,8 @@ export const BLOCKED_API_PREFIXES = [
   '/api/user/api-keys',
   '/api/test',
   '/api/device',
+  // Hands a browser sign-in to the Android app.
+  '/api/user/app-sign-in',
   // OAuth consent and connected apps are for a human in a browser.
   '/api/oauth',
   '/api/user/connected-apps',

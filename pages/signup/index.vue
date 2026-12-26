@@ -84,6 +84,8 @@ import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import { authClient } from '~/lib/auth-client'
+import { isNativeApp } from '~/lib/native-app'
+import { startNativeSignIn } from '~/lib/native-sign-in'
 import { resolvePostAuthRedirectTarget, resolveSafeRedirectTarget } from '~/lib/auth-redirect'
 
 export default {
@@ -167,6 +169,17 @@ export default {
     },
 
     async handleGitHubSignUp() {
+      // In the app the browser signs in (lib/native-sign-in.ts). The page stays usable while its tab is open.
+      if (isNativeApp()) {
+        this.error = ''
+        const redirect = this.$route.query.redirect
+        startNativeSignIn(typeof redirect === 'string' ? redirect : '/dashboard').catch((err) => {
+          this.error = 'GitHub sign up failed'
+          console.error('GitHub sign up error:', err)
+        })
+        return
+      }
+
       this.isLoading = true
       this.error = ''
 

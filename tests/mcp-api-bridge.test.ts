@@ -22,6 +22,8 @@ describe('normalizeApiPath + isBlockedApiPath (Review Focus 4)', () => {
     '/api/user/api-keys/1',
     '/api/User/API-Keys',
     '/api/test',
+    '/api/user/app-sign-in',
+    '/API/user/app-sign-in',
     '/api/device',
     '/api/device/code',
     '/api/device/requests/ABCD-EFGH/approve',
