@@ -1156,6 +1156,125 @@ describe('GitHub outbound sync (real Postgres)', () => {
       }
     })
 
+    describe('type and priority markers (#236)', () => {
+      const setConnected = (connected: boolean) =>
+        db
+          .update(githubRepoConnection)
+          .set({ repoId: connected ? repoId : repoId + 1_000_000 })
+          .where(eq(githubRepoConnection.id, connectionId))
+      const isLabelDelete = (call: { method: string; path: string }) =>
+        call.method === 'DELETE' && call.path.includes('/labels/')
+      const labelsOf = (issue: FakeIssue) =>
+        repo.issues
+          .get(issue.number)!
+          .labels.map((label) => label.name)
+          .sort()
+
+      /** The labels someone sets on GitHub, one second later than the last change, and its delivery. */
+      async function labelledOnGithub(issue: FakeIssue, names: string[]) {
+        const fake = repo.issues.get(issue.number)!
+        fake.labels = names.map((name) => ({ name }))
+        fake.updated_at = new Date(Date.parse(fake.updated_at) + 1000).toISOString()
+        await deliver('issues', { action: 'labeled', issue: fake })
+      }
+
+      async function highPriorityTask() {
+        const linked = await linkedTask({ labels: ['type:task', 'priority:high'] })
+        await db
+          .update(taskGithubIssue)
+          .set({ snapPriorityLabel: 'high' })
+          .where(eq(taskGithubIssue.taskId, linked.taskId))
+        await db.update(task).set({ priority: 'high' }).where(eq(task.id, linked.taskId))
+        return linked
+      }
+
+      const dueNow = (taskId: string) =>
+        db
+          .update(githubSyncOp)
+          .set({ notBefore: new Date(0) })
+          .where(eq(githubSyncOp.taskId, taskId))
+
+      it('a marker GitHub has shown is used up: a later edit back to that value is GitHub’s, not our echo', async () => {
+        const { taskId, issue } = await highPriorityTask()
+        await updateTask(fx.proj.id, taskId, fx.ownerId, { type: 'bug', priority: 'none' })
+        // type:bug goes out and type:task goes; disconnected before priority:high is removed.
+        github.afterApplied(isLabelDelete, async () => {
+          await setConnected(false)
+        })
+        try {
+          await runWorker()
+          expect(labelsOf(issue)).toEqual(['priority:high', 'type:bug'])
+          expect((await linkOfTask(taskId)).pushInFlight).toEqual({ type: 'bug' })
+        } finally {
+          await setConnected(true)
+        }
+        // While the push still waits: the priority goes on GitHub, which settles both fields.
+        await labelledOnGithub(issue, ['type:bug'])
+        expect(await linkOfTask(taskId)).toMatchObject({ snapTypeLabel: 'bug', pushInFlight: null })
+        await labelledOnGithub(issue, ['type:story'])
+        await labelledOnGithub(issue, ['type:bug'])
+        const [row] = await db.select().from(task).where(eq(task.id, taskId))
+        expect(row).toMatchObject({ type: 'bug', conflict: null })
+        await dueNow(taskId)
+        await runWorker()
+        expect(labelsOf(issue)).toEqual(['type:bug'])
+      })
+
+      it('a field at its value without a write of ours keeps no marker', async () => {
+        const { taskId, issue } = await highPriorityTask()
+        await updateTask(fx.proj.id, taskId, fx.ownerId, { type: 'bug', priority: 'none' })
+        // The priority label goes on GitHub just before type:bug is added; disconnected before the first removal.
+        github.beforeAnswer(
+          (call) => call.method === 'POST' && call.path.endsWith(`/issues/${issue.number}/labels`),
+          async () => {
+            repo.issues.get(issue.number)!.labels = [{ name: 'type:task' }]
+            await setConnected(false)
+          }
+        )
+        try {
+          await runWorker()
+          expect(github.writes().filter(isLabelDelete)).toHaveLength(0)
+          expect((await linkOfTask(taskId)).pushInFlight).toBeNull()
+        } finally {
+          await setConnected(true)
+        }
+      })
+
+      it('a label renamed on GitHub before its removal is a conflict, not a silent import', async () => {
+        const { taskId, issue } = await highPriorityTask()
+        await updateTask(fx.proj.id, taskId, fx.ownerId, { priority: 'none' })
+        github.beforeAnswer(isLabelDelete, () => {
+          github.renameLabel(repo, 'priority:high', 'priority:urgent')
+        })
+        await runWorker()
+        expect((await linkOfTask(taskId)).snapPriorityLabel).toBe('high')
+        await dueNow(taskId)
+        await runWorker()
+        const [row] = await db.select().from(task).where(eq(task.id, taskId))
+        expect(row!.priority).toBe('none')
+        expect(row!.conflict?.fields.priority).toMatchObject({ veerify: 'none', github: 'urgent' })
+        expect(labelsOf(issue)).toEqual(['priority:urgent', 'type:task'])
+        await dueNow(taskId)
+        await runWorker()
+        expect(await opsOf(taskId)).toHaveLength(0)
+      })
+
+      it('a label already gone when it is removed is agreed after one read', async () => {
+        const { taskId, issue } = await highPriorityTask()
+        await updateTask(fx.proj.id, taskId, fx.ownerId, { priority: 'none' })
+        github.beforeAnswer(isLabelDelete, () => {
+          repo.issues.get(issue.number)!.labels = [{ name: 'type:task' }]
+        })
+        await runWorker()
+        expect(await linkOfTask(taskId)).toMatchObject({
+          snapPriorityLabel: 'none',
+          pushInFlight: null,
+          syncError: null,
+        })
+        expect(await opsOf(taskId)).toHaveLength(0)
+      })
+    })
+
     it('B14: a comment missing from a listing is deleted only when GitHub says it is gone', async () => {
       const { taskId, issue } = await linkedTask()
       const kept = github.addComment(repo, issue.number, 'Still here', 'outsider-gh')

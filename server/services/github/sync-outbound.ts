@@ -784,15 +784,23 @@ async function writeIssueFields(
 
   // The marker's fields whose writes all went through: a disconnect after them keeps those markers (`PausedError`).
   const sent = new Set<string>()
+  // The label fields this push changed a label of on GitHub: only those can have an echo.
+  const mutated = new Set<'type' | 'priority'>()
+  const markMutated = (name: string) => {
+    for (const prefix of ['type', 'priority'] as const) if (prefixed(name, prefix) !== null) mutated.add(prefix)
+  }
+  const atTarget = (labels: string[], prefix: 'type' | 'priority') => {
+    const left = labelChanges(labels, prefix, push[prefix]!)
+    return !left.add.length && !left.remove.length
+  }
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     let latest = issue
-    // A label field counts as sent once GitHub's label set holds its value, even if a later label write stops.
+    // A label field counts as sent once this push changed it and GitHub's label set holds its value, even if a later
+    // label write stops. At its value without a write of ours, someone else put it there: there is no echo to expect.
     const markLabelsAtTarget = () => {
       const names = labelNames(latest)
       for (const prefix of ['type', 'priority'] as const) {
-        if (!pushed.includes(prefix) || sent.has(prefix)) continue
-        const left = labelChanges(names, prefix, push[prefix]!)
-        if (!left.add.length && !left.remove.length) sent.add(prefix)
+        if (mutated.has(prefix) && atTarget(names, prefix)) sent.add(prefix)
       }
     }
     // The new label first, then the old ones: a failure in between leaves both, never neither (which would read as a
@@ -800,24 +808,28 @@ async function writeIssueFields(
     if (labelOps.add.length) {
       const labels = await addLabels(ctx, link.repoId, link.issueNumber!, labelOps.add)
       if (Array.isArray(labels)) latest = { ...latest, labels }
+      labelOps.add.forEach(markMutated)
       markLabelsAtTarget()
     }
+    let missing = false
     for (const name of labelOps.remove) {
       try {
         const labels = await removeLabel(ctx, link.repoId, link.issueNumber!, name)
         if (Array.isArray(labels)) latest = { ...latest, labels }
       } catch (error) {
-        // Removed meanwhile; a person's token may only not see it.
+        // A person's token may only not see it.
         if (!goneForInstallation(error, as)) throw error
-        // Not on the issue any more: the label set written back must not keep it either.
-        latest = {
-          ...latest,
-          labels: (latest.labels ?? []).filter((label) => labelNames({ labels: [label] })[0] !== name),
-        }
+        // Removed from the issue meanwhile, or renamed (`priority:high` to `priority:urgent`): only the issue tells.
+        missing = true
+        continue
       }
+      markMutated(name)
       markLabelsAtTarget()
     }
-    for (const prefix of ['type', 'priority'] as const) if (pushed.includes(prefix)) sent.add(prefix)
+    if (missing) {
+      latest = await getIssue(await readContext(config, link), link.repoId, link.issueNumber!)
+      markLabelsAtTarget()
+    }
     if (addLogins.length) latest = await addAssignees(ctx, link.repoId, link.issueNumber!, addLogins)
     if (removeLogins.length) latest = await removeAssignees(ctx, link.repoId, link.issueNumber!, removeLogins)
     if (pushed.includes('assignees')) sent.add('assignees')
@@ -840,7 +852,15 @@ async function writeIssueFields(
       refused = 'GitHub did not accept every assignee change (someone may not be assignable in this repository).'
     }
   }
-  await writeBack(op, sync, issue, answer, pushed, refused, expectedAssignees)
+  // A label field GitHub does not show at its value (changed there meanwhile) is not agreed: its snapshot stays, so the
+  // next run merges GitHub's value against the old one, and a change on both sides is a conflict.
+  const answeredLabels = labelNames(answer)
+  const unconfirmed = pushed.filter(
+    (field) => (field === 'type' || field === 'priority') && !atTarget(answeredLabels, field)
+  )
+  const agreed = pushed.filter((field) => !unconfirmed.includes(field))
+  await writeBack(op, sync, issue, answer, agreed, refused, expectedAssignees)
+  if (unconfirmed.length) return deferFor(60_000, 'Checking the labels on GitHub')
   return refused ? { kind: 'refused', message: refused } : DONE
 }
 
