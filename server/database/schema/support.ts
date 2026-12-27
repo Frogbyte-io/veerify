@@ -45,6 +45,7 @@ import { sql } from 'drizzle-orm'
 import { user } from './auth'
 import { project, feedback, product, projectApiKey } from './feedback'
 import type { ResolvedSupportMacro, SupportMacroActions } from '../../../lib/support-macros'
+import type { SupportViewFilters } from '../../../lib/support-saved-views'
 import type { SendingDomainDnsRecord } from '../../../lib/support-sending-domains'
 import type { FormField, FormFieldMapping } from '../../../lib/support-forms'
 
@@ -1123,6 +1124,32 @@ export const supportMacro = pgTable(
   },
   (table) => ({
     uniqueProjectName: uniqueIndex('support_macro_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
+  })
+)
+
+/** Saved Inbox views (#43): a view with filters under a name, for its owner or for everyone in the inbox. */
+export const supportSavedView = pgTable(
+  'support_saved_view',
+  {
+    id: text('id').primaryKey(),
+    inboxId: text('inbox_id')
+      .notNull()
+      .references(() => supportInbox.id, { onDelete: 'cascade' }),
+    /** Null once the owner's account is gone: a shared view outlives them. */
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'set null' }),
+    shared: boolean('shared').notNull().default(false),
+    name: text('name').notNull(),
+    /** Tag, address and user ids are plain values: a deleted tag or address is left out when the view is read. */
+    filters: jsonb('filters').$type<SupportViewFilters>().notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    inboxIdx: index('support_saved_view_inbox_idx').on(table.inboxId, table.ownerUserId),
   })
 )
 

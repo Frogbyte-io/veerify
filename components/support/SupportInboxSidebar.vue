@@ -122,6 +122,31 @@
         </button>
       </nav>
 
+      <!-- Saved views (#43): a view with its filters under a name -->
+      <template v-if="!combined && savedViews.length > 0">
+        <h3 :class="groupClass">Saved views</h3>
+        <nav class="space-y-0.5" aria-label="Saved views" data-testid="support-saved-views">
+          <button
+            v-for="view in savedViews"
+            :key="view.id"
+            type="button"
+            :data-testid="`support-saved-view-${view.id}`"
+            :class="navClass(view.id === activeSavedViewId)"
+            :aria-pressed="String(view.id === activeSavedViewId)"
+            @click="$emit('select-saved-view', view.id)"
+          >
+            <Icon name="lucide:bookmark" class="h-4 w-4 shrink-0" />
+            <span class="min-w-0 flex-1 truncate">{{ view.name }}</span>
+            <Icon
+              v-if="view.shared"
+              name="lucide:users"
+              class="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              title="Everyone in this inbox can use it"
+            />
+          </button>
+        </nav>
+      </template>
+
       <!-- Addresses: a filter on top of the view -->
       <template v-if="!combined && addresses.length > 0">
         <h3 :class="groupClass">Addresses</h3>
@@ -235,6 +260,9 @@ export default {
       type: Object,
       default: () => ({ inbox: 0, unassigned: 0, assignedToMe: 0, breachingSoon: 0, byAddress: {} }),
     },
+    savedViews: { type: Array, default: () => [] },
+    // While one is open no view above it is marked
+    activeSavedViewId: { type: String, default: null },
     addresses: { type: Array, default: () => [] },
     activeAddressId: { type: String, default: null },
     tags: { type: Array, default: () => [] },
@@ -243,7 +271,7 @@ export default {
     combined: { type: Boolean, default: false },
   },
 
-  emits: ['select-inbox', 'select-view', 'select-address', 'select-tag', 'retry', 'create-tag'],
+  emits: ['select-inbox', 'select-view', 'select-saved-view', 'select-address', 'select-tag', 'retry', 'create-tag'],
 
   data() {
     return { newTagName: '' }

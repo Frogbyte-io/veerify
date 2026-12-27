@@ -494,6 +494,11 @@ feedback reaches GitHub only through the App.
 - A field that can be changed in bulk also needs its Undo in `supportBulkUndo` (`lib/support-bulk.ts`): the previous
   value plus `expect`, so Undo skips a conversation that changed since. The selection lives in `pages/inbox/index.vue`
   and ends when the inbox, view or a filter changes (`listScope`); the actions are in `SupportBulkBar`.
+- What the list shows (view plus filters) is one value, `SupportViewFilters` (`lib/support-saved-views.ts`): the page
+  changes it only through `setListFilters`, keeps it in the address, and saved views (#43, `support_saved_view`,
+  `server/utils/support-saved-views.ts`) store it per inbox, private or shared. A new list filter goes in there, in
+  `conversationListFilterShape` / `conversationListConditions`, `savedViewInputSchema` and `filterFields` of
+  `SupportConversationList`. Search is never part of a view.
 - Macros (#41, `support_macro`, `server/utils/support-macros.ts`, `lib/support-macros.ts`, Inbox settings → Macros) run
   through the bulk route (`macroId`), as one `updateConversation` with `macro` and `tags`: one activity message for
   everything. Its reply goes into the editor on one conversation (`macroId` on the messages route) and needs
@@ -820,6 +825,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/v1/forms/[formSlug]/submissions`                                                                         | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`                                                                                                             |
 | `POST /api/public/forms/[publicId]/submissions`                                                                     | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`                                                                                                            |
 | `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                                           | Required | Project admins manage website forms (Inbox settings → Website forms)                                                                                                                                                   |
+| `/api/support/views` (+ `/[id]`)                                                                                    | Required | Inbox access: own saved views and shared ones; changing: the owner, or inbox supervisors/admins when shared                                                                                                            |
 | `POST /api/support/conversations/bulk`                                                                              | Required | One change (patch, add or remove a tag) on up to 100 conversations; each checked like its single route (inbox access), per-item results                                                                                |
 | `/api/status/projects/[projectId]/monitors` (+ `/[monitorId]`, `/check`, `/heartbeat-token`)                        | Required | Members read (Status tool on); project admins create, edit, pause, check now. Incidents: members acknowledge                                                                                                           |
 | `GET/PUT /api/status/projects/[projectId]/subscription`                                                             | Required | Members read and set their own alert emails; project admins also see every subscriber (Status settings)                                                                                                                |
