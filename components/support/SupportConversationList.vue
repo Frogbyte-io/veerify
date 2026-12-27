@@ -242,7 +242,7 @@
             :data-has-draft="String(item.hasDraft === true)"
             :aria-current="item.id === selectedConversationId ? 'true' : undefined"
             :aria-pressed="selecting ? String(isSelected(item)) : undefined"
-            class="relative flex w-full items-start gap-3 bg-background py-3 pr-3 pl-2.5 text-left transition-[background-color,transform] duration-200"
+            class="relative flex w-full items-start gap-3 py-3 pr-3 pl-2.5 text-left transition-[background-color,transform] duration-200"
             :class="[showProject ? 'border-l-[3px]' : 'border-l-2', rowClass(item)]"
             :style="[edgeStyle(item), swipeStyle(item)]"
             @click="onRowClick(item, $event)"
@@ -589,7 +589,7 @@ export default {
       if (this.isSelected(item)) return this.showProject ? 'bg-accent' : 'border-l-transparent bg-accent'
       // In All projects the left edge keeps the project's colour, so selection is shown by the background alone.
       if (item.id === this.selectedConversationId) return this.showProject ? 'bg-accent' : 'border-l-primary bg-accent'
-      return 'border-l-transparent [@media(hover:hover)]:hover:bg-accent/60'
+      return 'border-l-transparent bg-background [@media(hover:hover)]:hover:bg-accent/60'
     },
 
     projectFor(item) {

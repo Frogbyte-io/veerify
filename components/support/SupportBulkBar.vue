@@ -24,7 +24,7 @@
       <Button
         variant="ghost"
         size="icon"
-        class="h-8 w-8"
+        class="h-10 w-10 md:h-8 md:w-8"
         aria-label="Done selecting"
         title="Done selecting"
         data-testid="support-bulk-clear"
@@ -75,7 +75,7 @@
               <Button
                 variant="ghost"
                 size="icon"
-                class="h-8 w-8"
+                class="h-10 w-10 md:h-8 md:w-8"
                 :disabled="disabled"
                 aria-label="Snooze"
                 title="Snooze"
@@ -103,7 +103,7 @@
               <Button
                 variant="ghost"
                 size="icon"
-                class="h-8 w-8"
+                class="h-10 w-10 md:h-8 md:w-8"
                 :disabled="disabled"
                 aria-label="Assign"
                 title="Assign"
@@ -147,7 +147,7 @@
               <Button
                 variant="ghost"
                 size="icon"
-                class="h-8 w-8"
+                class="h-10 w-10 md:h-8 md:w-8"
                 :disabled="disabled"
                 aria-label="Tag"
                 title="Tag"
@@ -195,7 +195,7 @@
         <Button
           variant="ghost"
           size="icon"
-          class="h-8 w-8"
+          class="h-10 w-10 md:h-8 md:w-8"
           :disabled="disabled"
           aria-label="Move to Trash"
           title="Move to Trash"
@@ -210,7 +210,7 @@
             <Button
               variant="ghost"
               size="icon"
-              class="h-8 w-8"
+              class="h-10 w-10 md:h-8 md:w-8"
               :disabled="disabled"
               aria-label="More actions"
               title="More actions"

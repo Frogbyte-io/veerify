@@ -37,16 +37,14 @@ async function withInbox(
   const ids = Array.from({ length: 4 }, (_, index) => `bulk-e2e-${suffix}-${index}`)
   const now = new Date()
   try {
-    await db
-      .insert(supportInbox)
-      .values({
-        id: inboxId,
-        projectId,
-        name: `Bulk ${suffix}`,
-        slug: `bulk-${suffix}`,
-        createdAt: now,
-        updatedAt: now,
-      })
+    await db.insert(supportInbox).values({
+      id: inboxId,
+      projectId,
+      name: `Bulk ${suffix}`,
+      slug: `bulk-${suffix}`,
+      createdAt: now,
+      updatedAt: now,
+    })
     await db
       .insert(supportInboxMember)
       .values({ id: `bulk-e2e-member-${suffix}`, inboxId, userId, role: 'agent', createdAt: now })
@@ -70,8 +68,8 @@ async function withInbox(
         subject: `Bulk subject ${index}`,
         status: 'open',
         // The first is the newest: the list shows them in this order.
-        lastActivityAt: new Date(now.getTime() - index * 60_000),
-        createdAt: now,
+        lastActivityAt: now,
+        createdAt: new Date(now.getTime() - index * 60_000),
         updatedAt: now,
       }))
     )
