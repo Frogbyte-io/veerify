@@ -96,47 +96,27 @@
         </p>
       </SettingsSection>
 
-      <div class="grid gap-5 lg:grid-cols-2">
-        <SettingsSection title="Share of voice" description="Mentions of your brand compared with competitors." padded>
-          <div class="space-y-3">
-            <p v-if="summary.shareOfVoice.length <= 1" class="text-xs text-muted-foreground">
-              Add competitors in Marketing settings to compare against them.
-            </p>
-            <div
-              v-for="entry in summary.shareOfVoice"
-              :key="entry.label"
-              class="space-y-1"
-              data-testid="visibility-sov-row"
-            >
-              <div class="flex justify-between text-sm">
-                <span class="truncate">{{ entry.label }}</span>
-                <span class="tabular-nums text-muted-foreground"
-                  >{{ percent(entry.share) }} ({{ entry.mentions }})</span
-                >
-              </div>
-              <div class="h-2 overflow-hidden rounded-full bg-muted">
-                <div class="h-full rounded-full bg-primary" :style="{ width: `${Math.round(entry.share * 100)}%` }" />
-              </div>
+      <SettingsSection title="Share of voice" description="Mentions of your brand compared with competitors." padded>
+        <div class="space-y-3">
+          <p v-if="summary.shareOfVoice.length <= 1" class="text-xs text-muted-foreground">
+            Add competitors in Marketing settings to compare against them.
+          </p>
+          <div
+            v-for="entry in summary.shareOfVoice"
+            :key="entry.label"
+            class="space-y-1"
+            data-testid="visibility-sov-row"
+          >
+            <div class="flex justify-between text-sm">
+              <span class="truncate">{{ entry.label }}</span>
+              <span class="tabular-nums text-muted-foreground">{{ percent(entry.share) }} ({{ entry.mentions }})</span>
+            </div>
+            <div class="h-2 overflow-hidden rounded-full bg-muted">
+              <div class="h-full rounded-full bg-primary" :style="{ width: `${Math.round(entry.share * 100)}%` }" />
             </div>
           </div>
-        </SettingsSection>
-
-        <SettingsSection
-          title="Top cited domains"
-          description="Sources the assistants cite most for your prompts."
-          padded
-        >
-          <p v-if="summary.topCitedDomains.length === 0" class="text-sm text-muted-foreground">
-            No citations in these answers.
-          </p>
-          <ul v-else class="space-y-1 text-sm">
-            <li v-for="entry in summary.topCitedDomains" :key="entry.domain" class="flex justify-between">
-              <span class="truncate">{{ entry.domain }}</span>
-              <span class="tabular-nums text-muted-foreground">{{ entry.count }}</span>
-            </li>
-          </ul>
-        </SettingsSection>
-      </div>
+        </div>
+      </SettingsSection>
 
       <SettingsSection title="Trend" :description="trendDescription" padded>
         <VisibilitySparkline :points="data.trend" />

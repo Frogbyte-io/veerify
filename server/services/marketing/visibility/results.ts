@@ -9,7 +9,9 @@ import {
   marketingTerm,
 } from '~/server/database/schema/marketing'
 import { countTags } from '~/lib/visibility-prompts'
+import { bareHost } from '~/server/services/marketing/competitors/hosts'
 import { filterPrompts, type VisibilityFilterInput } from './filters'
+import { SourceCollector } from './sources'
 import { buildVisibilitySummary } from './summary'
 
 const FINISHED = ['done', 'partial'] as const
@@ -20,32 +22,58 @@ export const MAX_RANGE_RUNS = 60
 
 type RunRow = typeof aiVisibilityRun.$inferSelect
 
-export async function loadVisibilityResults(siteId: string, filters: VisibilityFilterInput, requestedRun?: RunRow) {
-  const finished: SQL[] = [eq(aiVisibilityRun.siteId, siteId), inArray(aiVisibilityRun.status, [...FINISHED])]
-  const range: SQL[] = []
-  if (filters.from) range.push(gte(aiVisibilityRun.createdAt, filters.from))
-  if (filters.to) range.push(lte(aiVisibilityRun.createdAt, filters.to))
-  const ranged = !requestedRun && range.length > 0
+/** The finished runs the filters are about, newest first: the latest one, or those in the time range. */
+async function selectRuns(siteId: string, filters: VisibilityFilterInput) {
+  const conditions = finishedRuns(siteId)
+  if (filters.from) conditions.push(gte(aiVisibilityRun.createdAt, filters.from))
+  if (filters.to) conditions.push(lte(aiVisibilityRun.createdAt, filters.to))
+  const ranged = Boolean(filters.from || filters.to)
+  const rows = await db
+    .select()
+    .from(aiVisibilityRun)
+    .where(and(...conditions))
+    .orderBy(desc(aiVisibilityRun.createdAt), desc(aiVisibilityRun.id))
+    .limit(ranged ? MAX_RANGE_RUNS + 1 : 1)
+  return { runs: rows.slice(0, MAX_RANGE_RUNS), truncated: rows.length > MAX_RANGE_RUNS, ranged }
+}
 
-  const [listed, allPrompts, brandTerms, providerRows] = await Promise.all([
-    requestedRun
-      ? [requestedRun]
-      : db
-          .select()
-          .from(aiVisibilityRun)
-          .where(and(...finished, ...range))
-          .orderBy(desc(aiVisibilityRun.createdAt), desc(aiVisibilityRun.id))
-          .limit(ranged ? MAX_RANGE_RUNS + 1 : 1),
-    db
-      .select({
-        id: aiVisibilityPrompt.id,
-        text: aiVisibilityPrompt.text,
-        tags: aiVisibilityPrompt.tags,
-        locale: aiVisibilityPrompt.locale,
-      })
-      .from(aiVisibilityPrompt)
-      .where(eq(aiVisibilityPrompt.siteId, siteId))
-      .orderBy(asc(aiVisibilityPrompt.createdAt), asc(aiVisibilityPrompt.id)),
+function finishedRuns(siteId: string): SQL[] {
+  return [eq(aiVisibilityRun.siteId, siteId), inArray(aiVisibilityRun.status, [...FINISHED])]
+}
+
+function sitePrompts(siteId: string) {
+  return db
+    .select({
+      id: aiVisibilityPrompt.id,
+      text: aiVisibilityPrompt.text,
+      tags: aiVisibilityPrompt.tags,
+      locale: aiVisibilityPrompt.locale,
+    })
+    .from(aiVisibilityPrompt)
+    .where(eq(aiVisibilityPrompt.siteId, siteId))
+    .orderBy(asc(aiVisibilityPrompt.createdAt), asc(aiVisibilityPrompt.id))
+}
+
+/** Tag and language belong to the prompt (at most 100 per site), so they narrow the answers by prompt id. */
+function answerConditions(filters: VisibilityFilterInput, prompts: { id: string }[]): SQL[] {
+  const conditions: SQL[] = [eq(aiVisibilityAnswer.status, 'done')]
+  if (filters.tag || filters.locale) {
+    conditions.push(
+      inArray(
+        aiVisibilityAnswer.promptId,
+        prompts.map((prompt) => prompt.id)
+      )
+    )
+  }
+  if (filters.provider) conditions.push(eq(aiVisibilityAnswer.provider, filters.provider))
+  return conditions
+}
+
+export async function loadVisibilityResults(siteId: string, filters: VisibilityFilterInput, requestedRun?: RunRow) {
+  const finished = finishedRuns(siteId)
+  const [selection, allPrompts, brandTerms, providerRows] = await Promise.all([
+    requestedRun ? { runs: [requestedRun], truncated: false, ranged: false } : selectRuns(siteId, filters),
+    sitePrompts(siteId),
     db
       .select({ label: marketingTerm.label })
       .from(marketingTerm)
@@ -63,24 +91,12 @@ export async function loadVisibilityResults(siteId: string, filters: VisibilityF
     locales: [...new Set(allPrompts.map((prompt) => prompt.locale))].sort(),
     providers: providerRows.map((row) => row.provider).sort(),
   }
-  const truncated = listed.length > MAX_RANGE_RUNS
-  const runs = listed.slice(0, MAX_RANGE_RUNS)
+  const { runs, truncated, ranged } = selection
   const run = runs[0] ?? null
   if (!run) return { run: null, runCount: 0, truncated: false, providers: [], summary: null, trend: [], options }
 
-  // Tag and language belong to the prompt (at most 100 per site), so they narrow the answers by prompt id.
   const prompts = filterPrompts(allPrompts, filters)
-  const answerFilters: SQL[] = [eq(aiVisibilityAnswer.status, 'done')]
-  if (filters.tag || filters.locale) {
-    answerFilters.push(
-      inArray(
-        aiVisibilityAnswer.promptId,
-        prompts.map((prompt) => prompt.id)
-      )
-    )
-  }
-  if (filters.provider) answerFilters.push(eq(aiVisibilityAnswer.provider, filters.provider))
-
+  const answerFilters = answerConditions(filters, prompts)
   const runIds = runs.map((item) => item.id)
   const [rows, trendRows] = await Promise.all([
     db
@@ -152,5 +168,50 @@ export async function loadVisibilityResults(siteId: string, filters: VisibilityF
       }))
       .reverse(),
     options,
+  }
+}
+
+/** Runs read at once: citations are large, so a long time range is added up piece by piece. */
+const SOURCE_RUN_BATCH = 5
+
+/** The sources cited in the same answers `loadVisibilityResults` shows (#60). */
+export async function loadVisibilitySources(site: { id: string; origin: string }, filters: VisibilityFilterInput) {
+  const [selection, allPrompts, competitors] = await Promise.all([
+    selectRuns(site.id, filters),
+    sitePrompts(site.id),
+    db
+      .select({ label: marketingTerm.label, domain: marketingTerm.competitorDomain })
+      .from(marketingTerm)
+      .where(and(eq(marketingTerm.siteId, site.id), eq(marketingTerm.kind, 'competitor')))
+      .orderBy(asc(marketingTerm.createdAt), asc(marketingTerm.id)),
+  ])
+  const collector = new SourceCollector({ ownHost: bareHost(new URL(site.origin).hostname), competitors })
+  const conditions = answerConditions(filters, filterPrompts(allPrompts, filters))
+  const runIds = selection.runs.map((run) => run.id)
+  const answered = new Set<string>()
+
+  for (let start = 0; start < runIds.length; start += SOURCE_RUN_BATCH) {
+    const rows = await db
+      .select({
+        promptId: aiVisibilityAnswer.promptId,
+        provider: aiVisibilityAnswer.provider,
+        brandMentioned: aiVisibilityAnswer.brandMentioned,
+        competitorsMentioned: aiVisibilityAnswer.competitorsMentioned,
+        citations: aiVisibilityAnswer.citations,
+      })
+      .from(aiVisibilityAnswer)
+      .where(and(inArray(aiVisibilityAnswer.runId, runIds.slice(start, start + SOURCE_RUN_BATCH)), ...conditions))
+    for (const row of rows) {
+      collector.add(row)
+      answered.add(row.promptId)
+    }
+  }
+
+  return {
+    runCount: runIds.length,
+    truncated: selection.truncated,
+    competitorCount: competitors.length,
+    prompts: allPrompts.filter((prompt) => answered.has(prompt.id)).map(({ id, text }) => ({ id, text })),
+    ...collector.result(),
   }
 }

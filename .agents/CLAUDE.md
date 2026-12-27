@@ -526,6 +526,9 @@ Details and the provider choice: `docs/orders-tracking.md`.
 - Results come only from `loadVisibilityResults` (`server/services/marketing/visibility/results.ts`): the latest finished
   run, or all finished runs between `from` and `to` (newest 60). A new view of the answers takes the same filters
   (`visibilityFilterSchema`). The page keeps them in the address (`lib/visibility-filters.ts`).
+- Sources (#60, `sources.ts`, `GET …/visibility/sources`): read a citation only through `citedSource` (`citations.ts`),
+  because Gemini hides every link behind a Google redirect. Site types are the static lists in `source-types.ts` (raise
+  `SOURCE_TYPES_VERSION` with them). `?item=` on the launch kit and `?source=` on Mentions are its deep links.
 - Never send tags to a provider: suggested tags are matched to existing ones on our side.
 
 ### Status monitors

@@ -16,7 +16,8 @@ import {
 
 vi.stubGlobal('createError', createError)
 
-const { loadVisibilityResults } = await import('../../server/services/marketing/visibility/results')
+const { loadVisibilityResults, loadVisibilitySources } =
+  await import('../../server/services/marketing/visibility/results')
 const { bulkUpdatePrompts, importPrompts, replaceSiteTag } =
   await import('../../server/services/marketing/visibility/prompt-tags')
 
@@ -40,6 +41,8 @@ function answer(runId: string, promptId: string, provider: string, mentioned: bo
     status: 'done' as const,
     brandMentioned: mentioned,
     citationDomains: [domain],
+    citations: [{ url: `https://www.${domain}/page?utm_source=x`, title: null }],
+    competitorsMentioned: mentioned === false ? [{ label: 'Rival' }] : [],
   }
 }
 
@@ -153,6 +156,36 @@ describe('loadVisibilityResults', () => {
     const outside = await loadVisibilityResults(site, { to: day('2026-01-01') })
     expect(outside).toMatchObject({ run: null, summary: null, trend: [] })
     expect(outside.options.tags).toContain('SEO')
+  })
+})
+
+describe('loadVisibilitySources', () => {
+  const origin = 'https://www.latest.com'
+
+  it('reads the same answers as the results, with the same filters', async () => {
+    const latest = await loadVisibilitySources({ id: site, origin }, {})
+    expect(latest).toMatchObject({ runCount: 1, answers: 2, competitorCount: 0 })
+    expect(latest.own.pages.map((page) => page.url)).toEqual(['https://latest.com/page'])
+    expect(latest.prompts.map((prompt) => prompt.id)).toEqual([prompts.a, prompts.c])
+
+    const range = await loadVisibilitySources({ id: site, origin }, { from: day('2026-09-01') })
+    expect(range).toMatchObject({ runCount: 3, answers: 7, gapAnswers: 4 })
+    expect(range.gaps.map((row) => [row.domain, row.answers])).toEqual([
+      ['x.com', 3],
+      ['old.com', 1],
+    ])
+    expect(range.domains.some((row) => row.domain === 'other.com')).toBe(false)
+
+    const filtered = await loadVisibilitySources(
+      { id: site, origin },
+      { from: day('2026-09-01'), tag: 'seo', provider: 'openai', locale: 'en' }
+    )
+    expect(filtered.domains.map((row) => row.domain)).toEqual(['latest.com', 'mid.com', 'old.com'])
+  })
+
+  it('is empty when no run finished in that time', async () => {
+    const none = await loadVisibilitySources({ id: site, origin }, { to: day('2026-01-01') })
+    expect(none).toMatchObject({ runCount: 0, answers: 0, gaps: [], prompts: [] })
   })
 })
 

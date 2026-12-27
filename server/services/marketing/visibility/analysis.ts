@@ -3,6 +3,7 @@
 import { z } from 'zod'
 import type { LlmCitation } from '~/server/services/llm/types'
 import type { MarketingTermInput, TermMention, AnswerExtraction, AnswerAnalysis } from './types'
+import { citedSource } from './citations'
 
 /**
  * Find mentions of marketing terms (brand, competitors, keywords) in text.
@@ -54,28 +55,11 @@ export function findTermMentions(text: string, terms: MarketingTermInput[]): Ter
  */
 export function citationDomains(citations: LlmCitation[]): string[] {
   const domains = new Set<string>()
-  const orderedDomains: string[] = []
-
   for (const citation of citations) {
-    try {
-      const url = new URL(citation.url)
-      let hostname = url.hostname.toLowerCase()
-
-      // Remove leading www.
-      if (hostname.startsWith('www.')) {
-        hostname = hostname.slice(4)
-      }
-
-      if (!domains.has(hostname)) {
-        domains.add(hostname)
-        orderedDomains.push(hostname)
-      }
-    } catch {
-      // Skip invalid URLs
-    }
+    const source = citedSource(citation)
+    if (source) domains.add(source.domain)
   }
-
-  return orderedDomains
+  return [...domains]
 }
 
 /**

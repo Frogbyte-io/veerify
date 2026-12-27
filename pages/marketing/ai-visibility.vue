@@ -142,6 +142,14 @@
           />
         </SettingsSection>
 
+        <VisibilitySources
+          v-if="summary && summary.run && summary.summary.prompts.length"
+          :project-id="project.id"
+          :query="apiQuery"
+          :version="summaryVersion"
+          @select-prompt="openSourcePrompt"
+        />
+
         <VisibilityLlmsTxt v-if="setup.hasSite" :project-id="project.id" />
 
         <VisibilityAnswersDialog
@@ -198,6 +206,8 @@ export default {
       summaryLoading: false,
       summaryError: null,
       summaryRequest: 0,
+      /** Goes up when new results are shown, so the sources follow them */
+      summaryVersion: 0,
       defaultFilters: DEFAULT_VISIBILITY_FILTERS,
       dialogOpen: false,
       dialogPrompt: null,
@@ -213,6 +223,9 @@ export default {
     filters() {
       return readVisibilityFilters(this.$route.query)
     },
+    apiQuery() {
+      return visibilityApiQuery(this.filters)
+    },
     filtersKey() {
       return JSON.stringify(visibilityFiltersQuery({}, this.filters))
     },
@@ -220,7 +233,7 @@ export default {
       return hasVisibilityFilters(this.filters)
     },
     ranged() {
-      const { from, to } = visibilityApiQuery(this.filters)
+      const { from, to } = this.apiQuery
       return Boolean(from || to)
     },
     /** Runs whose answers the dialog can show, newest first. */
@@ -396,9 +409,10 @@ export default {
       this.summaryLoading = this.summary === null
       this.summaryError = null
       try {
-        const response = await $fetch(`${this.base}/summary`, { query: visibilityApiQuery(this.filters) })
+        const response = await $fetch(`${this.base}/summary`, { query: this.apiQuery })
         if (request !== this.summaryRequest) return
         this.summary = response.data
+        this.summaryVersion++
       } catch (err) {
         if (request !== this.summaryRequest) return
         this.summaryError = this.errorMessage(err, 'Failed to load results')
@@ -462,6 +476,12 @@ export default {
         // 404 means the run is gone: stop. Other failures are transient, the next tick retries.
         if (apiErrorStatus(err) === 404) this.stopPolling()
       }
+    },
+
+    /** The sources know the prompt; the summary knows its newest answers. */
+    openSourcePrompt(promptId) {
+      const row = this.summary?.summary?.prompts.find((prompt) => prompt.promptId === promptId)
+      if (row) this.openPrompt({ id: row.promptId, text: row.text, runId: row.latestRunId })
     },
 
     openPrompt(prompt) {

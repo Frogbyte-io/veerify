@@ -100,6 +100,7 @@
             :key="item.id"
             :item="item"
             :project-id="project.id"
+            :highlighted="item.id === $route.query.item"
             @changed="refresh"
             @forbidden="onForbidden"
           />
@@ -208,6 +209,7 @@ export default {
         const response = await $fetch(this.url(projectId))
         if (this.project?.id !== projectId) return
         this.kit = response.data
+        this.showLinkedItem()
       } catch (err) {
         if (this.project?.id !== projectId) return
         if (apiErrorStatus(err) === 403) {
@@ -218,6 +220,16 @@ export default {
       } finally {
         if (this.project?.id === projectId) this.isLoading = false
       }
+    },
+
+    /** `?item=g2` (from AI visibility) scrolls to that item. */
+    async showLinkedItem() {
+      const { item } = this.$route.query
+      if (typeof item !== 'string') return
+      // The list replaces the skeleton first
+      this.isLoading = false
+      await this.$nextTick()
+      document.querySelector(`[data-testid="launch-card-${CSS.escape(item)}"]`)?.scrollIntoView({ block: 'center' })
     },
 
     /** Reload after a change without swapping the cards for skeletons. */
