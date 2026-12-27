@@ -68,12 +68,7 @@
         {{ error }}
       </div>
       <template #footer>
-        <div class="text-muted-foreground text-center text-xs text-balance">
-          By clicking continue, you agree to our
-          <NuxtLink to="/terms" class="underline underline-offset-4 hover:text-primary">Terms of Service</NuxtLink>
-          and
-          <NuxtLink to="/privacy" class="underline underline-offset-4 hover:text-primary">Privacy Policy</NuxtLink>.
-        </div>
+        <LegalConsentNote />
       </template>
     </AuthCard>
   </NuxtLayout>
