@@ -17388,6 +17388,38 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "assignee",
+          "description": "`me`, `none` (unassigned) or a user id",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "urgent",
+              "high",
+              "normal",
+              "low",
+              "none"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "receivedDays",
+          "description": "Only conversations received in the last so many days",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          }
+        },
+        {
+          "in": "query",
           "name": "csat",
           "schema": {
             "type": "string",
@@ -18564,6 +18596,38 @@ export const openapiPaths = {
           "name": "tagId",
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "assignee",
+          "description": "`me`, `none` (unassigned) or a user id",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "urgent",
+              "high",
+              "normal",
+              "low",
+              "none"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "receivedDays",
+          "description": "Only conversations received in the last so many days",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
           }
         },
         {
@@ -20880,6 +20944,263 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Tag not found"
+        }
+      }
+    }
+  },
+  "/api/support/views": {
+    "get": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "List saved Inbox views",
+      "description": "The caller's own views of an inbox and the ones shared with everyone in it, by name. `filters` are the parameters of `GET /api/support/conversations` (`addressId` is its `mailAddressId`). A tag or address deleted since is left out of them.\n",
+      "operationId": "listSupportSavedViews",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "inboxId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ views: [{ id, inboxId, name, shared, filters, isOwner, canEdit, updatedAt }] }`"
+        },
+        "403": {
+          "description": "No access to this inbox"
+        },
+        "404": {
+          "description": "Inbox not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Save an Inbox view",
+      "description": "Saves a view with filters under a name, for the caller or (`shared`) for everyone who can work in the inbox. At most 50 per person and inbox.\n",
+      "operationId": "createSupportSavedView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "inboxId",
+                "name",
+                "filters"
+              ],
+              "properties": {
+                "inboxId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "shared": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "filters": {
+                  "type": "object",
+                  "required": [
+                    "view"
+                  ],
+                  "properties": {
+                    "view": {
+                      "type": "string",
+                      "enum": [
+                        "inbox",
+                        "assigned-to-me",
+                        "unassigned",
+                        "breaching-soon",
+                        "snoozed",
+                        "resolved",
+                        "archived",
+                        "spam",
+                        "trash",
+                        "all"
+                      ]
+                    },
+                    "addressId": {
+                      "type": "string"
+                    },
+                    "tagId": {
+                      "type": "string"
+                    },
+                    "assignee": {
+                      "type": "string",
+                      "description": "`me`, `none` or a user id"
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "urgent",
+                        "high",
+                        "normal",
+                        "low",
+                        "none"
+                      ]
+                    },
+                    "receivedDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 365
+                    },
+                    "csat": {
+                      "type": "string",
+                      "enum": [
+                        "rated",
+                        "unrated"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ view }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "No access to this inbox"
+        },
+        "404": {
+          "description": "Inbox not found"
+        },
+        "409": {
+          "description": "Too many views"
+        }
+      }
+    }
+  },
+  "/api/support/views/{id}": {
+    "delete": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Delete a saved Inbox view",
+      "description": "Its owner, or a supervisor or admin of the inbox when it is shared. Conversations are not touched.",
+      "operationId": "deleteSupportSavedView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ deleted: true }`"
+        },
+        "403": {
+          "description": "Not allowed to delete this view"
+        },
+        "404": {
+          "description": "View not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Update a saved Inbox view",
+      "description": "Changes the fields sent; `filters` is replaced as a whole. Its owner may change everything. A shared view may also be changed by supervisors and admins of the inbox, who cannot stop sharing it.\n",
+      "operationId": "updateSupportSavedView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "shared": {
+                  "type": "boolean"
+                },
+                "filters": {
+                  "type": "object",
+                  "description": "Same as when creating one"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ view }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Not allowed to change this view"
+        },
+        "404": {
+          "description": "View not found"
         }
       }
     }

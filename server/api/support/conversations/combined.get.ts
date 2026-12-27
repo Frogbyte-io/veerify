@@ -37,6 +37,17 @@
  *         name: tagId
  *         schema: { type: string }
  *       - in: query
+ *         name: assignee
+ *         description: "`me`, `none` (unassigned) or a user id"
+ *         schema: { type: string }
+ *       - in: query
+ *         name: priority
+ *         schema: { type: string, enum: [urgent, high, normal, low, none] }
+ *       - in: query
+ *         name: receivedDays
+ *         description: Only conversations received in the last so many days
+ *         schema: { type: integer, minimum: 1, maximum: 365 }
+ *       - in: query
  *         name: csat
  *         schema: { type: string, enum: [rated, unrated] }
  *       - in: query

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { and, eq, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import {
   conversation,
@@ -8,6 +8,7 @@ import {
   csatResponse,
   contact,
 } from '~/server/database/schema/support'
+import { SUPPORT_VIEW_PRIORITIES } from '~/lib/support-saved-views'
 import { decodeListCursor } from '~/server/utils/list-cursor'
 import { CONVERSATION_LIST_VIEWS, folderCondition } from '~/server/utils/support-trash'
 
@@ -39,6 +40,9 @@ export const conversationListFilterShape = {
   view: z.enum(CONVERSATION_LIST_VIEWS).optional(),
   status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),
   assigneeUserId: z.string().optional(),
+  assignee: z.string().min(1).optional(),
+  priority: z.enum(SUPPORT_VIEW_PRIORITIES).optional(),
+  receivedDays: z.coerce.number().int().min(1).max(365).optional(),
   contactId: z.string().optional(),
   mailAddressId: z.string().optional(),
   tagId: z.string().optional(),
@@ -52,6 +56,12 @@ export type ConversationListFilters = {
   view?: (typeof CONVERSATION_LIST_VIEWS)[number]
   status?: 'open' | 'pending' | 'resolved' | 'snoozed' | 'closed'
   assigneeUserId?: string
+  /** `me`, `none` or a user id */
+  assignee?: string
+  /** `none`: no priority set */
+  priority?: (typeof SUPPORT_VIEW_PRIORITIES)[number]
+  /** Received (created) in the last so many days */
+  receivedDays?: number
   contactId?: string
   mailAddressId?: string
   tagId?: string
@@ -89,6 +99,18 @@ export function conversationListConditions(
 
   if (filters.status) conditions.push(eq(conversation.status, filters.status))
   if (filters.assigneeUserId) conditions.push(eq(conversation.assigneeUserId, filters.assigneeUserId))
+  if (filters.assignee === 'none') conditions.push(isNull(conversation.assigneeUserId))
+  else if (filters.assignee) {
+    conditions.push(eq(conversation.assigneeUserId, filters.assignee === 'me' ? userId : filters.assignee))
+  }
+  if (filters.priority) {
+    conditions.push(
+      filters.priority === 'none' ? isNull(conversation.priority) : eq(conversation.priority, filters.priority)
+    )
+  }
+  if (filters.receivedDays) {
+    conditions.push(gte(conversation.createdAt, new Date(now.getTime() - filters.receivedDays * 86_400_000)))
+  }
   if (filters.contactId) conditions.push(eq(conversation.contactId, filters.contactId))
   if (filters.mailAddressId) conditions.push(eq(conversation.mailAddressId, filters.mailAddressId))
 
