@@ -1017,6 +1017,12 @@ describe('executable support route authorization inventory', () => {
       // Bulk changes check every conversation on its own and report a refusal per item instead of failing the request;
       // see tests/integration/support-bulk.test.ts.
       'conversations/bulk.post',
+      'conversations/bulk/undo-replies.post',
+      // Macros: project access from the body, query or existing row; see tests/integration/support-macros.test.ts.
+      'macros/[id].delete',
+      'macros/[id].put',
+      'macros/index.get',
+      'macros/index.post',
       'inbound/[provider].post',
       'delivery/[provider].post',
       // Native Frogmail webhook: HMAC-signed, no session; see tests/frogmail-webhook.test.ts.

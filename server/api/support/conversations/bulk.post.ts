@@ -67,7 +67,7 @@
  *               sendReply: { type: boolean, description: "Required with a macro that has a reply" }
  *               macroUpdatedAt: { type: string, format: date-time, description: "The macro's updatedAt as you read it: 409 when it was edited since" }
  *     responses:
- *       200: { description: "`{ results: [{ conversationId, ok, changed?, previous?, addedTagIds?, messageId?, undoMs?, error? }], succeeded, failed, macro? }`; `macro` is what a macro set (`{ id, name, patch, addTagIds }`); `changed` is false when the conversation already was that way" }
+ *       200: { description: "`{ results: [{ conversationId, ok, changed?, previous?, addedTagIds?, messageId?, undoMs?, error? }], succeeded, failed }`; `changed` is false when the conversation already was that way" }
  *       400: { description: "Validation failed (more than 100 items, a conversation listed twice, not exactly one kind of change, a macro with a reply without `sendReply`)" }
  *       401: { description: Not authenticated }
  *       403: { description: "Not a member of the macro's project" }
@@ -86,5 +86,5 @@ export default defineEventHandler(async (event) => {
   const macro = await prepareBulkMacro(body, session.user, !isCredentialPrincipal(session))
   const results = await runConversationBulk(session.user, body, macro)
   const succeeded = results.filter((result) => result.ok).length
-  return createSuccessResponse({ results, succeeded, failed: results.length - succeeded, macro: macro?.resolved })
+  return createSuccessResponse({ results, succeeded, failed: results.length - succeeded })
 })

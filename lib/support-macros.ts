@@ -63,3 +63,16 @@ export function supportMacroSummary(macro: Pick<SupportMacro, 'actions' | 'assig
   }
   return parts.join(' · ')
 }
+
+/** What running the macro sets, as `supportBulkUndo` needs it to take the macro back. */
+export function supportMacroPatch(actions: SupportMacroActions, currentUserId: string): ResolvedSupportMacro['patch'] {
+  const { status, priority, assignTo } = actions
+  const patch: ResolvedSupportMacro['patch'] = {}
+  if (status) patch.status = status
+  if (status === 'snoozed') patch.snoozedUntil = null
+  if (priority !== undefined) patch.priority = priority
+  if (assignTo !== undefined) {
+    patch.assigneeUserId = assignTo === 'none' ? null : assignTo === 'me' ? currentUserId : assignTo
+  }
+  return patch
+}

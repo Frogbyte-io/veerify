@@ -439,6 +439,7 @@
       :current-user-id="currentUserId"
       :busy="bulkBusy"
       @change="$emit('bulk-change', $event)"
+      @run-macro="$emit('run-macro', $event)"
       @toggle-all="$emit('toggle-all')"
       @clear="$emit('clear-selection')"
     />
@@ -502,6 +503,7 @@ export default {
     'toggle-selection',
     'toggle-all',
     'bulk-change',
+    'run-macro',
   ],
 
   data() {

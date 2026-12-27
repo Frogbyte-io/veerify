@@ -34,6 +34,11 @@ export interface SupportBulkResult {
   ok: boolean
   changed?: boolean
   previous?: SupportBulkPrevious
+  /** The tags a macro added (#41). */
+  addedTagIds?: string[]
+  /** A macro's reply, and how long it is held for Undo. */
+  messageId?: string
+  undoMs?: number
   error?: { statusCode: number; code: string; message: string }
 }
 
@@ -41,6 +46,7 @@ export interface SupportBulkRequest extends SupportBulkChange {
   items: {
     conversationId: string
     patch?: SupportBulkPatch
+    removeTagIds?: string[]
     expect?: Partial<Omit<SupportBulkPrevious, 'snoozedUntil'>>
   }[]
 }
@@ -58,7 +64,7 @@ export function supportBulkUndo(change: SupportBulkChange, results: SupportBulkR
   }
   const patch = change.patch ?? {}
   return {
-    items: changed.flatMap(({ conversationId, previous }) => {
+    items: changed.flatMap(({ conversationId, previous, addedTagIds }) => {
       if (!previous) return []
       const undo: SupportBulkPatch = {}
       const expect: SupportBulkRequest['items'][number]['expect'] = {}
@@ -82,7 +88,9 @@ export function supportBulkUndo(change: SupportBulkChange, results: SupportBulkR
         undo.deleted = previous.deleted
         expect.deleted = patch.deleted
       }
-      return [{ conversationId, patch: undo, expect }]
+      const removeTagIds = addedTagIds?.length ? { removeTagIds: addedTagIds } : {}
+      if (!Object.keys(undo).length) return [{ conversationId, ...removeTagIds }]
+      return [{ conversationId, patch: undo, expect, ...removeTagIds }]
     }),
   }
 }

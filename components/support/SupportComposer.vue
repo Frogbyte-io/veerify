@@ -144,6 +144,29 @@
         <span>{{ typeChangeNote }}</span>
       </p>
 
+      <!-- A macro's other changes, made when its reply is sent (#41) -->
+      <div
+        v-if="macro && !isNote"
+        data-testid="support-composer-macro"
+        class="flex items-start gap-2 px-3.5 pb-2 text-xs text-muted-foreground"
+      >
+        <Icon name="lucide:square-play" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+        <span class="min-w-0">
+          <span class="font-medium text-foreground">{{ macro.name }}</span> on send: {{ macro.summary }}
+        </span>
+        <button
+          type="button"
+          data-testid="support-composer-macro-remove"
+          class="-my-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
+          :disabled="submitting"
+          aria-label="Send only the reply, without the macro's changes"
+          title="Send only the reply, without these changes"
+          @click="setMacro(null)"
+        >
+          <Icon name="lucide:x" class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
       <div class="px-3">
         <div v-if="attachments.length > 0" class="flex flex-wrap gap-2 pb-2" data-testid="support-composer-attachments">
           <div
@@ -345,7 +368,8 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { mergeUndoneReply, SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
+import { supportMacroSummary } from '~/lib/support-macros'
+import { mergeUndoneReply, readMacroDraft, storeMacroDraft, SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
 import { insertTextAtCursor, substituteCannedResponse } from '~/lib/support-canned-responses'
 
 const MAX_ATTACHMENT_FILES = 10
@@ -411,6 +435,8 @@ export default {
       sendAs: 'helpdesk',
       // project_mail_address id to reply from; null means the inbox's own address.
       fromAddressId: null,
+      // The macro this reply came from: `{ id, name, summary, status }`. Kept with the reply draft.
+      macro: null,
     }
   },
 
@@ -578,9 +604,31 @@ export default {
     },
 
     insertCannedResponse(response) {
+      this.insertSavedText(response.body)
+    },
+
+    /** Run a macro with a reply here: its text goes into the reply, its other changes wait for the send (#41). */
+    startMacro(macro) {
+      if (this.submitting) return
+      if (this.isNote) {
+        this.restoreDraftMode('reply')
+        this.lastCursor = this.draft.length
+      }
+      const summary = supportMacroSummary(macro)
+      this.setMacro(summary ? { id: macro.id, name: macro.name, summary, status: macro.actions.status || null } : null)
+      // After the mode switch has reached the textarea, whose cursor decides where the text goes.
+      this.$nextTick(() => this.insertSavedText(macro.reply))
+    },
+
+    setMacro(macro) {
+      this.macro = macro
+      storeMacroDraft(this.conversationId, macro)
+    },
+
+    insertSavedText(text) {
       const input = this.$refs.input
       const cursor = input && Number.isFinite(input.selectionStart) ? input.selectionStart : this.lastCursor
-      const body = substituteCannedResponse(response.body, {
+      const body = substituteCannedResponse(text, {
         contact: { name: this.contact?.name || '' },
         agent: { name: this.currentUserName || '' },
       })
@@ -680,6 +728,7 @@ export default {
 
     clearDraft(conversationId, mode) {
       this.storageRemove(this.draftKey(conversationId, mode))
+      if (mode === 'reply') storeMacroDraft(conversationId, null)
       if (!this.hasAnyDraft(conversationId)) this.storageRemove(this.draftModeKey(conversationId))
       else if (this.storageGet(this.draftModeKey(conversationId)) === mode) {
         const nextMode = DRAFT_MODES.find((candidate) => this.readDraft(conversationId, candidate).trim().length > 0)
@@ -692,7 +741,7 @@ export default {
      * An undone reply (#38) comes back as the reply draft when this composer shows its conversation, ahead of any reply
      * typed since. Returns false for another conversation: the caller stores it as that conversation's draft.
      */
-    restoreUndoneReply(conversationId, body) {
+    restoreUndoneReply(conversationId, body, macro = null) {
       if (!conversationId || conversationId !== this.conversationId) return false
       const typed = this.mode === 'reply' ? this.draft : this.readDraft(conversationId, 'reply')
       this.isRestoringDraft = true
@@ -700,6 +749,7 @@ export default {
       this.draft = mergeUndoneReply(body || '', typed)
       this.isRestoringDraft = false
       this.saveCurrentDraft()
+      if (macro) this.setMacro(macro)
       this.$nextTick(() => this.$refs.input?.focus?.())
       return true
     },
@@ -719,6 +769,9 @@ export default {
       this.mode = mode
       this.draft = this.readDraft(this.conversationId, mode)
       this.isRestoringDraft = false
+      // Without its text a macro left behind would act on some later, unrelated reply.
+      const hasReply = this.readDraft(this.conversationId, 'reply').trim().length > 0
+      this.macro = hasReply ? readMacroDraft(this.conversationId) : null
       this.emitDraftState()
     },
 
@@ -741,12 +794,14 @@ export default {
       const body = this.draft.trim()
       const attachments = this.attachments.map((attachment) => ({ uploadId: attachment.uploadId }))
       const payload = { kind, body }
+      const macro = this.isNote ? null : this.macro
       if (attachments.length > 0) payload.attachments = attachments
       const changesType = !this.isNote && Boolean(this.conversation) && this.sendAs !== this.conversationType
       if (!this.isNote) {
         if (this.fromAddressId) payload.fromAddressId = this.fromAddressId
         if (changesType) payload.behaviour = this.sendAs
         if (resolve) payload.resolve = true
+        if (this.macro) payload.macroId = this.macro.id
       }
       // Before the request: the Undo window counted from here ends no later than the server's.
       const requestStartedAt = Date.now()
@@ -765,6 +820,7 @@ export default {
                 conversationId: submitConversationId,
                 messageId: heldMessageId,
                 undoDeadline: requestStartedAt + undoMs,
+                macro,
               },
             })
           )
@@ -777,6 +833,7 @@ export default {
         this.attachments = []
         this.$emit('posted', {
           resolved: resolve,
+          macroStatus: macro?.status || null,
           previous: response?.data?.previous || null,
           behaviour: changesType ? this.sendAs : null,
           heldMessageId: heldMessageId || null,

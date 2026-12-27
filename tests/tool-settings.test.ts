@@ -79,6 +79,11 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   ['put', '/api/projects/{slug}/feedback-github'],
   ['get', '/api/projects/{slug}/feedback-github/repositories'],
   ['post', '/api/projects/{slug}/feedback-github/connect'],
+  // Inbox settings → Macros
+  ['get', '/api/support/macros'],
+  ['post', '/api/support/macros'],
+  ['put', '/api/support/macros/{id}'],
+  ['delete', '/api/support/macros/{id}'],
   // Inbox settings → Website forms
   ['get', '/api/support/projects/{projectId}/forms'],
   ['post', '/api/support/projects/{projectId}/forms'],

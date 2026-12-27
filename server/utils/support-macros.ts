@@ -6,6 +6,7 @@ import {
   SUPPORT_MACRO_MAX_TAGS,
   SUPPORT_MACRO_PRIORITIES,
   SUPPORT_MACRO_STATUSES,
+  supportMacroPatch,
   type ResolvedSupportMacro,
   type SupportMacro,
   type SupportMacroActions,
@@ -115,19 +116,11 @@ export async function loadMacro(id: string): Promise<SupportMacroRow> {
 
 /** What the macro changes when `actorUserId` runs it. 400 when the person it assigns to lost access to the project. */
 export async function resolveMacro(row: SupportMacroRow, actorUserId: string): Promise<ResolvedSupportMacro> {
-  const { status, priority, assignTo, addTagIds = [] } = row.actions
-  const patch: ResolvedSupportMacro['patch'] = {}
-  if (status) patch.status = status
-  if (status === 'snoozed') patch.snoozedUntil = null
-  if (priority !== undefined) patch.priority = priority
-  if (assignTo !== undefined) {
-    const assignee = assignTo === 'none' ? null : assignTo === 'me' ? actorUserId : assignTo
-    if (assignee && !(await hasProjectAccess(row.projectId, assignee))) {
-      throw fail(400, `The macro ${row.name} assigns to someone who can no longer open this project. Edit the macro.`)
-    }
-    patch.assigneeUserId = assignee
+  const patch = supportMacroPatch(row.actions, actorUserId)
+  if (patch.assigneeUserId && !(await hasProjectAccess(row.projectId, patch.assigneeUserId))) {
+    throw fail(400, `The macro ${row.name} assigns to someone who can no longer open this project. Edit the macro.`)
   }
-  return { id: row.id, name: row.name, patch, addTagIds }
+  return { id: row.id, name: row.name, patch, addTagIds: row.actions.addTagIds ?? [] }
 }
 
 /** A macro runs on conversations of its own project, outside Spam and Trash. */

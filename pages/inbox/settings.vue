@@ -830,6 +830,13 @@
               </template>
             </SettingsSection>
 
+            <SupportMacrosSettings
+              v-show="active === 'macros'"
+              :project-id="activeProjectId"
+              :members="projectMembers"
+              :select-classes="selectClasses"
+            />
+
             <!-- Channel (SUP-03-13) -->
             <SettingsSection
               v-show="active === 'channel'"
@@ -1240,6 +1247,7 @@ const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
 const INBOX_SECTIONS = [
   { id: 'general', label: 'General', icon: 'lucide:settings' },
   { id: 'canned-responses', label: 'Canned responses', icon: 'lucide:message-square-text' },
+  { id: 'macros', label: 'Macros', icon: 'lucide:square-play' },
   { id: 'channel', label: 'Channel', icon: 'lucide:radio-tower' },
   { id: 'agents', label: 'Agents', icon: 'lucide:users' },
   { id: 'addresses', label: 'Addresses', icon: 'lucide:at-sign' },

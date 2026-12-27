@@ -18217,7 +18217,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "`{ results: [{ conversationId, ok, changed?, previous?, addedTagIds?, messageId?, undoMs?, error? }], succeeded, failed, macro? }`; `macro` is what a macro set (`{ id, name, patch, addTagIds }`); `changed` is false when the conversation already was that way"
+          "description": "`{ results: [{ conversationId, ok, changed?, previous?, addedTagIds?, messageId?, undoMs?, error? }], succeeded, failed }`; `changed` is false when the conversation already was that way"
         },
         "400": {
           "description": "Validation failed (more than 100 items, a conversation listed twice, not exactly one kind of change, a macro with a reply without `sendReply`)"
