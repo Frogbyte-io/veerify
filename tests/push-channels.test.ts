@@ -13,7 +13,7 @@ describe('push channels', () => {
     const ids = PUSH_CHANNELS.map((channel) => channel.id)
     for (const type of types) {
       expect(ids).toContain(pushChannelFor(type))
-      if (type !== 'member_joined') expect(pushChannelFor(type), type).not.toBe('general')
+      if (!['member_joined', 'order_update'].includes(type)) expect(pushChannelFor(type), type).not.toBe('general')
     }
   })
 

@@ -305,7 +305,10 @@ export const projectMailAddress = pgTable(
       'project_mail_address_route_status_check',
       sql`${table.providerRouteStatus} is null or ${table.providerRouteStatus} in ('active','failed')`
     ),
-    validBehaviour: check('project_mail_address_behaviour_check', sql`${table.behaviour} in ('mail','helpdesk')`),
+    validBehaviour: check(
+      'project_mail_address_behaviour_check',
+      sql`${table.behaviour} in ('mail','helpdesk','orders')`
+    ),
   })
 )
 

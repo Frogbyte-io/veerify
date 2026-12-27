@@ -31,6 +31,7 @@
  *               taskDueReminders: { type: boolean, description: "A reminder on the due date of your tasks" }
  *               githubSync: { type: boolean, description: "GitHub issues imported as your tasks, and sync conflicts on your tasks" }
  *               taskPlanSuggestions: { type: boolean, description: "Plan changes an agent or a teammate proposed in a project you administer" }
+ *               orderUpdates: { type: boolean, description: "Parcels of things you asked for or ordered" }
  *               taskReminderHour: { type: integer, minimum: 0, maximum: 23, description: "Local hour due-date reminders are sent at (default 9)" }
  *               taskReminderTimeZone: { type: string, description: "IANA timezone of due-date reminders, e.g. Europe/Oslo" }
  *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email (team admins only receive it)" }
@@ -69,6 +70,7 @@ const preferencesSchema = z.object({
   taskDueReminders: z.boolean().optional(),
   githubSync: z.boolean().optional(),
   taskPlanSuggestions: z.boolean().optional(),
+  orderUpdates: z.boolean().optional(),
   taskReminderHour: z.number().int().min(0).max(23).optional(),
   taskReminderTimeZone: z.string().max(100).refine(isValidReportingTimezone, 'Unknown timezone').optional(),
   marketingDigest: z.boolean().optional(),

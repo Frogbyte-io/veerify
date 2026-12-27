@@ -168,7 +168,7 @@
             :data-testid="`support-address-${address.id}`"
             :class="navClass(address.id === activeAddressId)"
             :aria-pressed="String(address.id === activeAddressId)"
-            :title="`${address.address} (${address.behaviour === 'mail' ? 'Mail' : 'Helpdesk'})`"
+            :title="`${address.address} (${behaviourLabel(address)})`"
             @click="$emit('select-address', address.id)"
           >
             <Icon :name="addressIcon(address)" class="h-4 w-4 shrink-0" />
@@ -243,6 +243,7 @@
 </template>
 
 <script>
+import { MAIL_ADDRESS_BEHAVIOUR_ICONS, MAIL_ADDRESS_BEHAVIOUR_LABELS } from '~/lib/mail-address'
 import { supportTagColor } from '~/lib/support-tags'
 import { SUPPORT_FOLDER_VIEW_ITEMS, SUPPORT_WORKING_VIEW_ITEMS } from '~/lib/support-views'
 
@@ -320,7 +321,11 @@ export default {
     },
 
     addressIcon(address) {
-      return address.behaviour === 'mail' ? 'lucide:mail' : 'lucide:life-buoy'
+      return MAIL_ADDRESS_BEHAVIOUR_ICONS[address.behaviour] || 'lucide:life-buoy'
+    },
+
+    behaviourLabel(address) {
+      return MAIL_ADDRESS_BEHAVIOUR_LABELS[address.behaviour] || 'Helpdesk'
     },
 
     addressCount(addressId) {

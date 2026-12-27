@@ -2,7 +2,7 @@
   <PageContainer data-testid="orders-settings-page">
     <PageHeader
       title="Orders settings"
-      description="Delivery addresses, who pays, and this project's defaults"
+      description="Defaults, delivery addresses, who pays, and tracking"
       back-to="/orders"
       back-label="Orders"
     />
@@ -127,6 +127,14 @@
             </form>
           </SettingsSection>
         </div>
+
+        <OrdersSettingsTracking
+          v-if="warm.includes('tracking')"
+          v-show="active === 'tracking'"
+          :project="project"
+          :live="liveTracking"
+          :can-manage="isAdmin"
+        />
       </template>
     </SettingsTabs>
   </PageContainer>
@@ -153,10 +161,12 @@ export default {
       defaults: { addressId: null, payerId: null },
       newAddress: { label: '', details: '' },
       newPayer: '',
+      liveTracking: false,
       tabs: [
         { id: 'defaults', label: 'Defaults', icon: 'lucide:sliders-horizontal' },
         { id: 'addresses', label: 'Addresses', icon: 'lucide:map-pin' },
         { id: 'payers', label: 'Who pays', icon: 'lucide:building-2' },
+        { id: 'tracking', label: 'Tracking', icon: 'lucide:truck' },
       ],
     }
   },
@@ -199,6 +209,7 @@ export default {
         this.addresses = addresses.data.addresses
         this.payers = payers.data.payers
         this.defaults = { addressId: defaults.data.addressId, payerId: defaults.data.payerId }
+        this.liveTracking = defaults.data.liveTracking
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load Orders settings')
       } finally {

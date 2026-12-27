@@ -470,6 +470,16 @@ since). Each decision is written to its task at once and kept on the meeting.
 Over `call_api`: `GET /api/tasks/projects/{projectId}/meeting`, `POST …/meetings`, `POST …/meetings/{id}/decisions`
 (also `sort` and `create`), `POST …/meetings/{id}/decisions/{decisionId}/undo` and `POST …/meetings/{id}/end`.
 
+### "The parcel from Elecrow has shipped, add the tracking number"
+
+1. `call_api` `GET /api/orders/items`: find the item (`status: ordered`). `orders` has each order with its `shipments`.
+2. `POST /api/orders/items/{itemId}/shipments` with `{ "tracking": "<number or the carrier's tracking link>" }`. The
+   carrier is detected; pass `carrier` when the answer has `carrier: null` and you know it. `itemIds` names the items in
+   this parcel when the order comes in several.
+3. `PATCH /api/orders/shipments/{shipmentId}` with `{ "delivered": true }` when someone has it. Otherwise items become
+   received by themselves once every parcel is delivered (`liveTracking: true`).
+4. `PATCH /api/orders/purchases/{orderId}` with `{ "orderNumber": "..." }` lets forwarded shipping emails find the order.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and

@@ -29,4 +29,6 @@ export const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> =
   task_sync_conflict: 'githubSync',
   // Plan suggestions proposed in a project the user administers (Stage 12I).
   task_plan_proposed: 'taskPlanSuggestions',
+  // A parcel is ready to pick up, delivered or in trouble (#302).
+  order_update: 'orderUpdates',
 }

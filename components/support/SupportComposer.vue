@@ -87,7 +87,7 @@
                 :data-testid="`support-composer-from-${address.id || 'inbox'}`"
                 @select="fromAddressId = address.id"
               >
-                <Icon :name="address.behaviour === 'mail' ? 'lucide:mail' : 'lucide:life-buoy'" class="h-4 w-4" />
+                <Icon :name="MAIL_ADDRESS_BEHAVIOUR_ICONS[address.behaviour]" class="h-4 w-4" />
                 <span class="min-w-0 flex-1">
                   <span class="block truncate">{{ address.address }}</span>
                   <span
@@ -367,6 +367,7 @@
 </template>
 
 <script>
+import { MAIL_ADDRESS_BEHAVIOUR_ICONS } from '~/lib/mail-address'
 import { toast } from 'vue-sonner'
 import { supportMacroSummary } from '~/lib/support-macros'
 import { mergeUndoneReply, readMacroDraft, storeMacroDraft, SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
@@ -419,6 +420,7 @@ export default {
 
   data() {
     return {
+      MAIL_ADDRESS_BEHAVIOUR_ICONS,
       mode: 'reply',
       draft: '',
       submitting: false,

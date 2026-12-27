@@ -791,6 +791,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/orders-tracking": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Track parcels of open orders",
+      "operationId": "cronOrdersTracking",
+      "responses": {
+        "200": {
+          "description": "Parcels registered and read"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/status-checks": {
     "get": {
       "tags": [
@@ -7438,7 +7455,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, orderUpdates, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7515,6 +7532,10 @@ export const openapiPaths = {
                 "taskPlanSuggestions": {
                   "type": "boolean",
                   "description": "Plan changes an agent or a teammate proposed in a project you administer"
+                },
+                "orderUpdates": {
+                  "type": "boolean",
+                  "description": "Parcels of things you asked for or ordered"
                 },
                 "taskReminderHour": {
                   "type": "integer",
@@ -8085,7 +8106,7 @@ export const openapiPaths = {
         "Orders"
       ],
       "summary": "List order items",
-      "description": "Every order item of the projects in the caller's scope that have the Orders tool on: the active project, or every project they can open in All projects. Narrow it with `projects` (comma-separated project ids; an id outside the scope is 403). Also returns the workspace's delivery addresses, payers and people, and each project's default address and payer. Prices are in minor units (øre, cents) per piece. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Every order item of the projects in the caller's scope that have the Orders tool on: the active project, or every project they can open in All projects. Narrow it with `projects` (comma-separated project ids; an id outside the scope is 403). Also returns the workspace's delivery addresses, payers and people, and each project's default address and payer. `orders` are the orders those items were bought in (`item.orderId`), each with its `shipments`; `liveTracking` tells whether their status is kept up to date. Prices are in minor units (øre, cents) per piece. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listOrderItems",
       "security": [
         {
@@ -8107,13 +8128,98 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ organizationId, items, projects, addresses, payers, people, defaults }`"
+          "description": "`{ organizationId, items, orders, liveTracking, projects, addresses, payers, people, defaults }`"
         },
         "401": {
           "description": "Not authenticated"
         },
         "403": {
           "description": "A requested project is outside the caller's scope"
+        }
+      }
+    }
+  },
+  "/api/orders/items/{itemId}/shipments": {
+    "post": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Add a parcel to the order of an item",
+      "description": "Adds a tracking number to the order this (ordered or received) item was bought in. `tracking` is a number or the address of a carrier's tracking page; the carrier is detected when it is not given. `itemIds` names the order's items in this parcel (default: all of them). When every parcel of an item is delivered, the item becomes received by itself.\n",
+      "operationId": "addOrderShipment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "itemId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "tracking"
+              ],
+              "properties": {
+                "tracking": {
+                  "type": "string"
+                },
+                "carrier": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    "bring",
+                    "postnord",
+                    "helthjem",
+                    "dhl",
+                    "ups",
+                    "fedex",
+                    "gls",
+                    "cainiao",
+                    "yunexpress",
+                    "4px",
+                    "chinapost"
+                  ]
+                },
+                "itemIds": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ orderId, shipment }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found",
+          "or no access to any project of the order": null
         }
       }
     }
@@ -8433,7 +8539,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ addressId, payerId, canManage }`"
+          "description": "`{ addressId, payerId, canManage, liveTracking }`"
         },
         "401": {
           "description": "Not authenticated"
@@ -8832,6 +8938,196 @@ export const openapiPaths = {
         },
         "429": {
           "description": "Too many requests"
+        }
+      }
+    }
+  },
+  "/api/orders/purchases/{orderId}": {
+    "patch": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Change an order's number",
+      "description": "The store's order number, which also matches shipping emails to the order. Changes every item of the order.\n",
+      "operationId": "updateOrderPurchase",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "orderId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "orderNumber"
+              ],
+              "properties": {
+                "orderNumber": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 120
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ orderId, orderNumber }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found",
+          "or no access to any project of the order": null
+        }
+      }
+    }
+  },
+  "/api/orders/shipments/{shipmentId}": {
+    "delete": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Remove a parcel from its order",
+      "description": "Items keep their status.\n",
+      "operationId": "deleteOrderShipment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shipmentId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ deleted: true }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found",
+          "or no access to any project of the order": null
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "Change a parcel or mark it delivered",
+      "description": "Changes the fields sent. Another carrier starts its tracking again; `itemIds: null` means all of the order's items. Items whose every parcel is delivered become received.\n",
+      "operationId": "updateOrderShipment",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "shipmentId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "carrier": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    "bring",
+                    "postnord",
+                    "helthjem",
+                    "dhl",
+                    "ups",
+                    "fedex",
+                    "gls",
+                    "cainiao",
+                    "yunexpress",
+                    "4px",
+                    "chinapost"
+                  ]
+                },
+                "itemIds": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "delivered": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ],
+                  "description": "You have it; stops live tracking"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ shipment }`"
+        },
+        "400": {
+          "description": "Invalid input"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Not found",
+          "or no access to any project of the order": null
         }
       }
     }
@@ -12384,7 +12680,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "List the project's email addresses",
-      "description": "Lists every email address of the project across its inboxes (custom and platform forwarding addresses, catch-alls included), with the inbox it delivers to, its behaviour (`mail` or `helpdesk`), its product tag and the provider route status. Sorted by domain, then catch-all last, then address. Also returns the project's domains with their receiving status, when each last received a message (`lastReceivedAt`) and the mail hosts it already uses (`existingMxHosts`, other than the SES inbound host), whether the deployment forwards mail (`forwarding`) and the workspace's mail usage against its tier limits. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Any project member may read. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Lists every email address of the project across its inboxes (custom and platform forwarding addresses, catch-alls included), with the inbox it delivers to, its behaviour (`mail`, `helpdesk` or `orders`), its product tag and the provider route status. Sorted by domain, then catch-all last, then address. Also returns the project's domains with their receiving status, when each last received a message (`lastReceivedAt`) and the mail hosts it already uses (`existingMxHosts`, other than the SES inbound host), whether the deployment forwards mail (`forwarding`) and the workspace's mail usage against its tier limits. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Any project member may read. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listProjectMailAddresses",
       "security": [
         {
@@ -19091,7 +19387,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Add a receiving address to an inbox",
-      "description": "Address matching in resolveInboxByAddress is case-insensitive, so the address is normalized to lowercase on write - two rows differing only by case would otherwise both silently match the same inbound mail. isPrimary is exclusive: setting it clears the flag on the inbox's other addresses in the same transaction. A catch-all is written `*@domain` (the local part exactly `*`). It takes mail to every address of that exact domain that no other address matches, and is accepted only when the domain is one of the project's email domains in any status except deleting (422 CATCH_ALL_DOMAIN_REQUIRED). `domainId` is set when the address's domain equals one of the project's email domains. `behaviour` decides whether the inbox's auto-reply, SLA, CSAT and automation rules apply to conversations started on the address (`helpdesk`, the default) or not (`mail`). `productId` tags the address with a product of the inbox's project. Custom addresses count toward the workspace's address limit (409 MAIL_ADDRESS_LIMIT_REACHED). Under the project sender policy, an address on a domain (or subdomain of one) claimed by another project is refused, and addresses on the platform mail domain cannot be added by hand - use the platform address endpoint. When the deployment's provider routes inbound mail by the To/Cc header (Postmark), an address is only accepted on one of the project's own verified sending domains, because a header address on someone else's domain would capture that mail. Mailgun and Frogmail route by envelope recipient, so unclaimed domains stay allowed there. When the address is on one of the project's verified sending domains that receives mail through the provider, a provider inbound route is created best-effort (a catch-all gets a domain-wide route that exact addresses take precedence over). With `forwardTo`, the route also forwards through Frogmail; each mailbox must confirm once per domain before mail is forwarded (the response lists `forwards` with their status).\n",
+      "description": "Address matching in resolveInboxByAddress is case-insensitive, so the address is normalized to lowercase on write - two rows differing only by case would otherwise both silently match the same inbound mail. isPrimary is exclusive: setting it clears the flag on the inbox's other addresses in the same transaction. A catch-all is written `*@domain` (the local part exactly `*`). It takes mail to every address of that exact domain that no other address matches, and is accepted only when the domain is one of the project's email domains in any status except deleting (422 CATCH_ALL_DOMAIN_REQUIRED). `domainId` is set when the address's domain equals one of the project's email domains. `behaviour` decides whether the inbox's auto-reply, SLA, CSAT and automation rules apply to conversations started on the address (`helpdesk`, the default) or not (`mail`). `orders` is `mail` that is also read for tracking numbers: an email that matches an order of the workspace adds its parcels and is filed as resolved. `productId` tags the address with a product of the inbox's project. Custom addresses count toward the workspace's address limit (409 MAIL_ADDRESS_LIMIT_REACHED). Under the project sender policy, an address on a domain (or subdomain of one) claimed by another project is refused, and addresses on the platform mail domain cannot be added by hand - use the platform address endpoint. When the deployment's provider routes inbound mail by the To/Cc header (Postmark), an address is only accepted on one of the project's own verified sending domains, because a header address on someone else's domain would capture that mail. Mailgun and Frogmail route by envelope recipient, so unclaimed domains stay allowed there. When the address is on one of the project's verified sending domains that receives mail through the provider, a provider inbound route is created best-effort (a catch-all gets a domain-wide route that exact addresses take precedence over). With `forwardTo`, the route also forwards through Frogmail; each mailbox must confirm once per domain before mail is forwarded (the response lists `forwards` with their status).\n",
       "operationId": "createSupportInboxAddress",
       "parameters": [
         {
@@ -19126,7 +19422,8 @@ export const openapiPaths = {
                   "type": "string",
                   "enum": [
                     "mail",
-                    "helpdesk"
+                    "helpdesk",
+                    "orders"
                   ],
                   "default": "helpdesk"
                 },
@@ -19272,7 +19569,8 @@ export const openapiPaths = {
                   "type": "string",
                   "enum": [
                     "mail",
-                    "helpdesk"
+                    "helpdesk",
+                    "orders"
                   ]
                 },
                 "productId": {

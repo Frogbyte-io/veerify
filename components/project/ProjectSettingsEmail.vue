@@ -141,7 +141,7 @@
                   <td class="px-3 py-2.5">
                     <template v-if="row.deliverToInbox !== false || row.inboxFallback">
                       {{ row.inboxName }}
-                      <span class="text-muted-foreground">· {{ row.behaviour }}</span>
+                      <span class="text-muted-foreground">· {{ BEHAVIOUR_LABELS[row.behaviour] }}</span>
                     </template>
                     <p
                       v-if="row.inboxFallback"
@@ -281,7 +281,12 @@
 <script>
 import { toast } from 'vue-sonner'
 import { resolveProjectModules } from '~/lib/modules'
-import { INBOX_FALLBACK_NOTE, canResendForwardConfirmation, forwardStatusLabel } from '~/lib/mail-address'
+import {
+  INBOX_FALLBACK_NOTE,
+  canResendForwardConfirmation,
+  forwardStatusLabel,
+  MAIL_ADDRESS_BEHAVIOUR_LABELS,
+} from '~/lib/mail-address'
 import { isAtLimit, usageLevel } from '~/lib/mail-setup'
 
 const FORWARD_META = {
@@ -353,6 +358,7 @@ export default {
 
       isEnablingInbox: false,
       INBOX_FALLBACK_NOTE,
+      BEHAVIOUR_LABELS: MAIL_ADDRESS_BEHAVIOUR_LABELS,
       /** Destination id -> a resend is in flight. */
       resendingForwards: {},
     }

@@ -43,6 +43,8 @@ export type OrderItem = {
   orderedByUserId: string | null
   orderedAt: string | null
   orderNumber: string | null
+  /** The order it was bought in (`orders` of the list), with its parcels. */
+  orderId: string | null
   receivedAt: string | null
   createdByUserId: string | null
   createdAt: string

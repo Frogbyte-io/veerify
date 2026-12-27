@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { emailDomain, type InboundMessage } from '~/server/services/support-channels'
-import type { MailAddressBehaviour } from '~/lib/mail-address'
+import type { ConversationBehaviour } from '~/lib/mail-address'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
 import { allocateConversationDisplayId } from '~/server/utils/support-counter'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
@@ -67,7 +67,7 @@ export interface InboundIntakeInput {
   /** The project address the message arrived on, recorded on a new conversation. Null for non-email channels. */
   mailAddressId: string | null
   /** Snapshotted onto a conversation this message opens. */
-  behaviour: MailAddressBehaviour
+  behaviour: ConversationBehaviour
   message: InboundMessage
   /** Plain-text body as stored (quote-stripped for email). */
   body: string

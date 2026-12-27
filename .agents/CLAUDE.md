@@ -505,6 +505,20 @@ feedback reaches GitHub only through the App.
   `sendReply` in bulk (confirmed in `SupportMacroSendDialog`). With a held reply the changes wait in its hold and are
   made by `applyAfterRelease` (`support-reply-hold.ts`); `POST …/bulk/undo-replies` takes several replies back.
 
+### Orders: parcels and the orders email address
+
+Details and the provider choice: `docs/orders-tracking.md`.
+
+- Mark ordered creates one `order_purchase` per store (`purchasesForItems`, `server/services/orders/shipments.ts`);
+  parcels are `order_shipment` rows with our own statuses (`lib/order-tracking.ts`). Access to an order is access to any
+  project of its items (`requirePurchase`).
+- An item becomes received only when every parcel that has it is delivered (`receiveArrived`, under the order's lock).
+- Live status comes from the job `orders:tracking` (`tracking.ts`, provider calls only in `track17.ts`, env
+  `TRACK17_API_KEY`). Registering a number uses quota; never register one that is not new. No key: links only.
+- A mail address with the behaviour `orders` is read by `fileOrderMail` (`server/services/orders/mail.ts`) in the filing
+  transaction: it only adds parcels to one clearly matching order and resolves the conversation. Its conversations are
+  `mail`. Never let an email mark anything received.
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,

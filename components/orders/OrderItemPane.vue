@@ -208,9 +208,27 @@
         />
         <div v-if="item.status !== 'wanted'" class="grid min-h-9 grid-cols-[7rem_1fr] items-center gap-2">
           <span class="text-muted-foreground">Order number</span>
-          <span class="truncate font-mono text-xs">{{ item.orderNumber || '—' }}</span>
+          <Input
+            :model-value="item.orderNumber || ''"
+            placeholder="Matches shipping emails"
+            class="h-7 font-mono text-xs"
+            aria-label="Order number"
+            data-testid="order-pane-number"
+            :disabled="!item.orderId"
+            @change="saveOrderNumber($event.target.value.trim())"
+          />
         </div>
       </div>
+
+      <OrderParcels
+        v-if="item.status !== 'wanted'"
+        :key="item.id"
+        :item="item"
+        :order="order"
+        :siblings="siblings"
+        :live="liveTracking"
+        @changed="$emit('changed')"
+      />
 
       <div>
         <div class="mb-1.5 text-xs text-muted-foreground">Note</div>
@@ -303,10 +321,15 @@ export default {
     payers: { type: Array, default: () => [] },
     defaults: { type: Object, default: () => ({}) },
     meId: { type: String, default: null },
+    /** The order the item was bought in, with its parcels. */
+    order: { type: Object, default: null },
+    /** The order's items the person can see. */
+    siblings: { type: Array, default: () => [] },
+    liveTracking: { type: Boolean, default: false },
     /** Saves a patch; resolves with the saved item. */
     onSave: { type: Function, required: true },
   },
-  emits: ['close', 'step', 'action', 'refreshed'],
+  emits: ['close', 'step', 'action', 'refreshed', 'changed'],
   data() {
     return { imageFailed: false, refreshing: false }
   },
@@ -424,6 +447,18 @@ export default {
       if (text && minor == null) return
       if (minor === this.item.unitPriceMinor) return
       this.save({ unitPriceMinor: minor })
+    },
+    async saveOrderNumber(orderNumber) {
+      if (orderNumber === (this.item.orderNumber || '')) return
+      try {
+        await $fetch(`/api/orders/purchases/${encodeURIComponent(this.item.orderId)}`, {
+          method: 'PATCH',
+          body: { orderNumber: orderNumber || null },
+        })
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not save the order number'))
+      }
+      this.$emit('changed')
     },
     async refresh() {
       this.refreshing = true

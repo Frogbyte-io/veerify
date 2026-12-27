@@ -99,7 +99,7 @@
           :title="`Show all addresses`"
           @click="$emit('filter', { addressId: undefined })"
         >
-          <Icon :name="activeAddress.behaviour === 'mail' ? 'lucide:mail' : 'lucide:life-buoy'" class="h-3 w-3" />
+          <Icon :name="MAIL_ADDRESS_BEHAVIOUR_ICONS[activeAddress.behaviour]" class="h-3 w-3" />
           <span class="max-w-40 truncate">{{ activeAddress.address }}</span>
           <Icon name="lucide:x" class="h-3 w-3" />
         </button>
@@ -473,6 +473,7 @@
 </template>
 
 <script>
+import { MAIL_ADDRESS_BEHAVIOUR_ICONS } from '~/lib/mail-address'
 import {
   hasSupportFilters,
   receivedLabel,
@@ -544,6 +545,7 @@ export default {
 
   data() {
     return {
+      MAIL_ADDRESS_BEHAVIOUR_ICONS,
       nowMs: Date.now(),
       slaTicker: null,
       showFilters: false,

@@ -47,6 +47,7 @@ const CHANNEL_BY_TYPE: Record<NotificationType, PushChannelId> = {
   task_imported: 'tasks',
   task_sync_conflict: 'tasks',
   task_plan_proposed: 'tasks',
+  order_update: 'general',
 }
 
 export function pushChannelFor(type: string | null | undefined): PushChannelId {

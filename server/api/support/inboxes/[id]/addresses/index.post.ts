@@ -18,7 +18,8 @@
  *       equals one of the project's email domains. `behaviour` decides whether
  *       the inbox's auto-reply, SLA, CSAT and automation rules apply to
  *       conversations started on the address (`helpdesk`, the default) or not
- *       (`mail`). `productId` tags the address with a product of the inbox's
+ *       (`mail`). `orders` is `mail` that is also read for tracking numbers: an email that matches an order of the
+ *       workspace adds its parcels and is filed as resolved. `productId` tags the address with a product of the inbox's
  *       project. Custom addresses count toward the workspace's address limit
  *       (409 MAIL_ADDRESS_LIMIT_REACHED).
  *       Under the project sender policy, an address on a domain (or subdomain of
@@ -51,7 +52,7 @@
  *             properties:
  *               address: { type: string, maxLength: 320, description: "An email address, or *@domain for a catch-all" }
  *               isPrimary: { type: boolean, default: false }
- *               behaviour: { type: string, enum: [mail, helpdesk], default: helpdesk }
+ *               behaviour: { type: string, enum: [mail, helpdesk, orders], default: helpdesk }
  *               productId: { type: string, nullable: true, description: "A product of the inbox's project" }
  *               deliverToInbox: { type: boolean, default: true, description: "False for a forward-only address; needs at least one forward" }
  *               forwardTo: { type: array, maxItems: 5, items: { type: string }, description: "External mailboxes to forward to (lowercased, deduplicated). Needs forwarding on the deployment and a verified, receiving domain of the project; a mailbox on the address's own domain is refused" }
@@ -110,7 +111,7 @@ const bodySchema = z.object({
   // Syntax (including the *@domain catch-all form) is checked by parseReceivingAddress.
   address: z.string().max(MAX_ADDRESS_LENGTH),
   isPrimary: z.boolean().optional().default(false),
-  behaviour: z.enum(['mail', 'helpdesk']).optional().default(DEFAULT_MAIL_ADDRESS_BEHAVIOUR),
+  behaviour: z.enum(['mail', 'helpdesk', 'orders']).optional().default(DEFAULT_MAIL_ADDRESS_BEHAVIOUR),
   productId: z.string().min(1).nullable().optional(),
   deliverToInbox: z.boolean().optional().default(true),
   forwardTo: z.array(z.string()).max(20).optional(),
