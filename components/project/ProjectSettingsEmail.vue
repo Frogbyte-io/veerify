@@ -281,7 +281,12 @@
 <script>
 import { toast } from 'vue-sonner'
 import { resolveProjectModules } from '~/lib/modules'
-import { INBOX_FALLBACK_NOTE, canResendForwardConfirmation, forwardStatusLabel, MAIL_ADDRESS_BEHAVIOUR_LABELS  } from '~/lib/mail-address'
+import {
+  INBOX_FALLBACK_NOTE,
+  canResendForwardConfirmation,
+  forwardStatusLabel,
+  MAIL_ADDRESS_BEHAVIOUR_LABELS,
+} from '~/lib/mail-address'
 import { isAtLimit, usageLevel } from '~/lib/mail-setup'
 
 const FORWARD_META = {
