@@ -97,7 +97,7 @@
           data-testid="support-filter-chip-address"
           :class="chipClass(true)"
           :title="`Show all addresses`"
-          @click="$emit('clear-address')"
+          @click="$emit('filter', { addressId: undefined })"
         >
           <Icon :name="activeAddress.behaviour === 'mail' ? 'lucide:mail' : 'lucide:life-buoy'" class="h-3 w-3" />
           <span class="max-w-40 truncate">{{ activeAddress.address }}</span>
@@ -108,38 +108,54 @@
           type="button"
           data-testid="support-filter-chip-tag"
           :class="chipClass(true)"
-          @click="$emit('clear-tag')"
+          @click="$emit('filter', { tagId: undefined })"
         >
           <span class="h-1.5 w-1.5 rounded-full" :style="{ background: tagColor(activeTag) }" />
           {{ activeTag.name }}
           <Icon name="lucide:x" class="h-3 w-3" />
         </button>
         <button
-          v-if="csatFilter !== 'all'"
+          v-for="chip in filterChips"
+          :key="chip.key"
           type="button"
-          data-testid="support-filter-chip-csat"
+          :data-testid="`support-filter-chip-${chip.key}`"
           :class="chipClass(true)"
-          @click="$emit('csat-filter', 'all')"
+          @click="$emit('filter', { [chip.key]: undefined })"
         >
-          <Icon name="lucide:star" class="h-3 w-3" />
-          {{ csatFilter === 'rated' ? 'Rated' : 'Awaiting rating' }}
+          <Icon :name="chip.icon" class="h-3 w-3" />
+          <span class="max-w-40 truncate">{{ chip.label }}</span>
           <Icon name="lucide:x" class="h-3 w-3" />
+        </button>
+        <button
+          v-if="saveLabel"
+          type="button"
+          data-testid="support-view-save"
+          :class="chipClass(false)"
+          @click="$emit('save-view')"
+        >
+          <Icon :name="saveLabel === 'Edit view' ? 'lucide:pencil' : 'lucide:bookmark-plus'" class="h-3 w-3" />
+          {{ saveLabel }}
         </button>
       </div>
 
       <div v-if="showFilters" class="space-y-2 rounded-md bg-muted/50 p-2.5" data-testid="support-filter-panel">
-        <label class="flex items-center gap-2 text-xs text-muted-foreground">
-          <span class="w-12 shrink-0">CSAT</span>
+        <label
+          v-for="field in filterFields"
+          :key="field.key"
+          class="flex items-center gap-2 text-xs text-muted-foreground"
+        >
+          <span class="w-14 shrink-0">{{ field.label }}</span>
           <select
-            :value="csatFilter"
-            data-testid="support-csat-filter"
+            :value="filters[field.key] ?? ''"
+            :data-testid="`support-${field.key}-filter`"
             class="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs text-foreground"
-            aria-label="Filter conversations by CSAT response"
-            @change="$emit('csat-filter', $event.target.value)"
+            :aria-label="`Filter conversations by ${field.label}`"
+            @change="$emit('filter', { [field.key]: $event.target.value || undefined })"
           >
-            <option value="all">All responses</option>
-            <option value="rated">Rated</option>
-            <option value="unrated">Awaiting rating</option>
+            <option value="">{{ field.any }}</option>
+            <option v-for="option in field.options" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
           </select>
         </label>
         <div v-if="csatSummary && csatSummary.responseCount" data-testid="support-csat-summary" class="text-[11px]">
@@ -199,10 +215,20 @@
         >
           <Icon :name="emptyIcon" class="h-5 w-5" />
         </div>
-        <p class="mb-1 text-sm font-medium">{{ searchQuery ? 'No matching conversations' : emptyTitle }}</p>
+        <p class="mb-1 text-sm font-medium">{{ searchQuery || filtered ? 'No matching conversations' : emptyTitle }}</p>
         <p class="mx-auto max-w-64 text-xs text-muted-foreground">
-          {{ searchQuery ? 'Try another search.' : emptyHint }}
+          {{ emptySearchHint || emptyHint }}
         </p>
+        <Button
+          v-if="filtered"
+          variant="outline"
+          size="sm"
+          class="mt-4"
+          data-testid="support-list-clear-filters"
+          @click="$emit('clear-filters')"
+        >
+          Clear filters
+        </Button>
         <Button
           v-if="caughtUp && activeView !== 'inbox'"
           variant="outline"
@@ -447,6 +473,13 @@
 </template>
 
 <script>
+import {
+  hasSupportFilters,
+  receivedLabel,
+  SUPPORT_RECEIVED_OPTIONS,
+  SUPPORT_VIEW_PRIORITIES,
+  SUPPORT_VIEW_PRIORITY_LABELS,
+} from '~/lib/support-saved-views'
 import { supportSlaClass, supportSlaCountdown } from '~/lib/support-sla'
 import { supportTagColor } from '~/lib/support-tags'
 
@@ -463,9 +496,12 @@ export default {
     error: { type: String, default: null },
     hasMore: { type: Boolean, default: false },
     searchQuery: { type: String, default: '' },
-    csatFilter: { type: String, default: 'all' },
+    // What the list shows (`lib/support-saved-views.ts`); `filter` asks for a change to it.
+    filters: { type: Object, default: () => ({ view: 'inbox' }) },
+    savedView: { type: Object, default: null },
+    savedViewChanged: { type: Boolean, default: false },
+    canSaveView: { type: Boolean, default: false },
     csatSummary: { type: Object, default: null },
-    activeView: { type: String, default: 'inbox' },
     activeInboxId: { type: String, default: null },
     title: { type: String, default: 'Inbox' },
     activeAddress: { type: Object, default: null },
@@ -492,9 +528,9 @@ export default {
     'load-more',
     'search',
     'clear-search',
-    'csat-filter',
-    'clear-address',
-    'clear-tag',
+    'filter',
+    'clear-filters',
+    'save-view',
     'quick-action',
     'open-inboxes',
     'go-to-inbox',
@@ -517,16 +553,92 @@ export default {
   },
 
   computed: {
+    activeView() {
+      return this.filters.view
+    },
+
+    filtered() {
+      return hasSupportFilters(this.filters)
+    },
+
+    saveLabel() {
+      if (!this.canSaveView) return ''
+      if (!this.savedView) return this.filtered ? 'Save view' : ''
+      if (this.savedViewChanged) return this.savedView.canEdit ? 'Save changes' : 'Save as new'
+      return this.savedView.canEdit ? 'Edit view' : ''
+    },
+
+    filterFields() {
+      // All projects has no member list: people differ per inbox.
+      const people = this.showProject
+        ? []
+        : this.members
+            .filter((member) => member.userId !== this.currentUserId)
+            .map((member) => ({ value: member.userId, label: member.userName || member.userEmail }))
+      const assignee = this.filters.assignee
+      if (assignee && !['me', 'none'].includes(assignee) && !people.some((person) => person.value === assignee)) {
+        people.push({ value: assignee, label: this.assigneeLabel(assignee) })
+      }
+      return [
+        {
+          key: 'assignee',
+          label: 'Assignee',
+          any: 'Anyone',
+          options: [{ value: 'me', label: 'Me' }, { value: 'none', label: 'Unassigned' }, ...people],
+        },
+        {
+          key: 'priority',
+          label: 'Priority',
+          any: 'Any priority',
+          options: SUPPORT_VIEW_PRIORITIES.map((value) => ({ value, label: SUPPORT_VIEW_PRIORITY_LABELS[value] })),
+        },
+        { key: 'receivedDays', label: 'Received', any: 'Any time', options: this.receivedOptions },
+        {
+          key: 'csat',
+          label: 'CSAT',
+          any: 'All responses',
+          options: [
+            { value: 'rated', label: 'Rated' },
+            { value: 'unrated', label: 'Awaiting rating' },
+          ],
+        },
+      ]
+    },
+
+    receivedOptions() {
+      const days = this.filters.receivedDays
+      if (!days || SUPPORT_RECEIVED_OPTIONS.some((option) => option.value === days)) return SUPPORT_RECEIVED_OPTIONS
+      return [...SUPPORT_RECEIVED_OPTIONS, { value: days, label: receivedLabel(days) }]
+    },
+
+    filterChips() {
+      const { assignee, priority, receivedDays, csat } = this.filters
+      return [
+        assignee && { key: 'assignee', icon: 'lucide:user-round', label: this.assigneeLabel(assignee) },
+        priority && {
+          key: 'priority',
+          icon: 'lucide:signal',
+          label: priority === 'none' ? 'No priority' : `${SUPPORT_VIEW_PRIORITY_LABELS[priority]} priority`,
+        },
+        receivedDays && { key: 'receivedDays', icon: 'lucide:calendar', label: receivedLabel(receivedDays) },
+        csat && { key: 'csat', icon: 'lucide:star', label: csat === 'rated' ? 'Rated' : 'Awaiting rating' },
+      ].filter(Boolean)
+    },
+
     selectedConversations() {
       return this.conversations.filter((item) => this.selectedIds.includes(item.id))
     },
 
     caughtUp() {
-      return !this.searchQuery && ['inbox', 'unassigned', 'assigned-to-me', 'breaching-soon'].includes(this.activeView)
+      return (
+        !this.searchQuery &&
+        !this.filtered &&
+        ['inbox', 'unassigned', 'assigned-to-me', 'breaching-soon'].includes(this.activeView)
+      )
     },
 
     emptyIcon() {
-      if (this.searchQuery) return 'lucide:search-x'
+      if (this.searchQuery || this.filtered) return 'lucide:search-x'
       if (this.caughtUp) return 'lucide:party-popper'
       return 'lucide:inbox'
     },
@@ -537,6 +649,12 @@ export default {
       if (this.activeView === 'spam') return 'No spam'
       if (this.activeView === 'archived') return 'Nothing archived'
       return 'No conversations'
+    },
+
+    emptySearchHint() {
+      if (this.searchQuery)
+        return this.filtered ? 'Try another search, or search without filters.' : 'Try another search.'
+      return this.filtered ? 'Nothing here matches the filters.' : ''
     },
 
     emptyHint() {
@@ -607,6 +725,13 @@ export default {
     contactLabel(item) {
       if (item.contactLoading) return 'Loading…'
       return item.contact?.name || item.contact?.email || 'Unknown contact'
+    },
+
+    assigneeLabel(assignee) {
+      if (assignee === 'me' || assignee === this.currentUserId) return 'Me'
+      if (assignee === 'none') return 'Unassigned'
+      const member = this.members.find((candidate) => candidate.userId === assignee)
+      return member?.userName || member?.userEmail || 'Someone who left'
     },
 
     assigneeName(item) {

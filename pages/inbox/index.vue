@@ -161,7 +161,7 @@
           <SupportInboxRail
             :active-inbox-name="combined ? 'All inboxes' : activeInbox?.name || 'Inbox'"
             :combined="combined"
-            :active-view="activeView"
+            :active-view="markedView"
             :unread-counts="unreadCounts"
             @select-view="selectView"
             @open-inboxes="showInboxSheet = true"
@@ -185,10 +185,12 @@
             :error="conversationsError"
             :has-more="hasMoreConversations"
             :search-query="conversationSearch"
-            :csat-filter="csatFilter"
+            :filters="listFilters"
+            :saved-view="activeSavedView"
+            :saved-view-changed="savedViewChanged"
+            :can-save-view="!combined"
             :csat-summary="csatSummary"
             :active-inbox-id="combined ? null : activeInboxId"
-            :active-view="activeView"
             :title="activeViewLabel"
             :active-address="activeAddress"
             :active-tag="activeTag"
@@ -212,9 +214,9 @@
             @run-macro="runMacroOnSelection"
             @search="handleConversationSearch"
             @clear-search="clearConversationSearch"
-            @csat-filter="handleCsatFilter"
-            @clear-address="selectAddress(null)"
-            @clear-tag="selectTag(null)"
+            @filter="changeFilters"
+            @clear-filters="setListFilters({ view: activeView }, { savedViewId: null })"
+            @save-view="showViewDialog = true"
             @quick-action="handleQuickAction"
             @open-inboxes="showInboxSheet = true"
             @go-to-inbox="selectView('inbox')"
@@ -327,6 +329,7 @@
           class="min-h-0 flex-1"
           @select-inbox="(id) => closeInboxSheetAfter(selectInbox(id))"
           @select-view="(view) => closeInboxSheetAfter(selectView(view))"
+          @select-saved-view="(id) => closeInboxSheetAfter(selectSavedView(id))"
           @select-address="(id) => closeInboxSheetAfter(selectAddress(id))"
           @select-tag="(id) => closeInboxSheetAfter(selectTag(id))"
           @retry="loadInboxes"
@@ -367,6 +370,17 @@
       @update:open="showFeedbackBridgeDialog = $event"
       @submit="convertConversationToFeedback"
       @link="linkExistingFeedback"
+    />
+
+    <SupportViewSaveDialog
+      :open="showViewDialog"
+      :inbox-id="combined ? null : activeInboxId"
+      :view="activeSavedView"
+      :filters="listFilters"
+      :changed="savedViewChanged"
+      @update:open="showViewDialog = $event"
+      @saved="handleViewSaved"
+      @deleted="handleViewDeleted"
     />
 
     <SupportMacroSendDialog
@@ -440,6 +454,14 @@ import {
 import { loadActiveProject } from '~/lib/active-project'
 import { undoStatusPatch } from '~/lib/support-snooze'
 import { supportMacroPatch } from '~/lib/support-macros'
+import {
+  DEFAULT_SUPPORT_VIEW,
+  normalizeSupportFilters,
+  sameSupportFilters,
+  supportFiltersFromQuery,
+  supportFiltersToListParams,
+  supportFiltersToQuery,
+} from '~/lib/support-saved-views'
 import { conversationCount, idRange, SUPPORT_BULK_LIMIT, supportBulkMessage, supportBulkUndo } from '~/lib/support-bulk'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
@@ -461,19 +483,6 @@ import {
 
 const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
 const SUPPORT_DRAFT_STATE_CHANGED_EVENT = 'veerify:support-draft-state-changed'
-const SUPPORT_VIEWS = [
-  'inbox',
-  'assigned-to-me',
-  'unassigned',
-  'breaching-soon',
-  'snoozed',
-  'resolved',
-  'archived',
-  'spam',
-  'trash',
-  'all',
-]
-const DEFAULT_VIEW = 'inbox'
 // All projects has no single inbox: `activeInboxId` holds this marker so the per-inbox context checks keep working.
 const COMBINED_INBOX_ID = 'all-inboxes'
 const VIEW_LABELS = {
@@ -494,7 +503,6 @@ const EMPTY_UNREAD_COUNTS = { inbox: 0, unassigned: 0, assignedToMe: 0, breachin
 // Container width from which the details panel sits beside the thread instead of sliding over it.
 const DETAILS_INLINE_MIN_WIDTH = 1340
 const DETAILS_OPEN_STORAGE_KEY = 'veerify:support:details-open'
-const CSAT_FILTERS = ['all', 'rated', 'unrated']
 const DRAFT_STORAGE_PREFIX = 'veerify:support:draft'
 const DRAFT_MODES = ['reply', 'note']
 
@@ -545,12 +553,14 @@ export default {
 
       inboxMembers: [],
 
-      activeView: DEFAULT_VIEW,
+      // View and filters of the list; changed only through `setListFilters`.
+      listFilters: { view: DEFAULT_SUPPORT_VIEW },
+      savedViews: [],
+      activeSavedViewId: null,
+      showViewDialog: false,
       addresses: [],
       inboxSendingAddress: null,
-      activeAddressId: null,
       tags: [],
-      activeTagId: null,
       conversationTags: [],
       conversationTagsBusy: false,
       showDetails: false,
@@ -571,7 +581,6 @@ export default {
       hasMoreConversations: false,
       conversationsNextCursor: null,
       conversationSearch: '',
-      csatFilter: 'all',
       csatSummary: null,
       conversationSearchDebounceTimer: null,
       unreadCounts: { ...EMPTY_UNREAD_COUNTS },
@@ -716,7 +725,28 @@ export default {
       return this.pageWidth !== null && this.pageWidth >= DETAILS_INLINE_MIN_WIDTH
     },
 
+    activeView() {
+      return this.listFilters.view
+    },
+    activeAddressId() {
+      return this.listFilters.addressId || null
+    },
+    activeTagId() {
+      return this.listFilters.tagId || null
+    },
+    activeSavedView() {
+      return this.savedViews.find((view) => view.id === this.activeSavedViewId) || null
+    },
+    savedViewChanged() {
+      return Boolean(this.activeSavedView) && !sameSupportFilters(this.activeSavedView.filters, this.listFilters)
+    },
+    /** The view to mark in the sidebar: none while a saved view is open. */
+    markedView() {
+      return this.activeSavedView ? '' : this.activeView
+    },
+
     activeViewLabel() {
+      if (this.activeSavedView) return this.activeSavedView.name
       return VIEW_LABELS[this.activeView] || 'Inbox'
     },
 
@@ -741,7 +771,9 @@ export default {
         isLoading: this.isLoadingInboxes,
         error: this.inboxesError,
         capabilities: this.activeInbox?.capabilities,
-        activeView: this.activeView,
+        activeView: this.markedView,
+        savedViews: this.savedViews,
+        activeSavedViewId: this.activeSavedViewId,
         unreadCounts: this.unreadCounts,
         addresses: this.addresses,
         activeAddressId: this.activeAddressId,
@@ -754,6 +786,7 @@ export default {
       return {
         'select-inbox': this.selectInbox,
         'select-view': this.selectView,
+        'select-saved-view': this.selectSavedView,
         'select-address': this.selectAddress,
         'select-tag': this.selectTag,
         retry: this.loadInboxes,
@@ -835,11 +868,8 @@ export default {
       return JSON.stringify([
         this.contextGeneration,
         this.activeInboxId,
-        this.activeView,
-        this.activeAddressId,
-        this.activeTagId,
+        supportFiltersToQuery(this.listFilters),
         this.conversationSearch,
-        this.csatFilter,
         this.projectFilter,
       ])
     },
@@ -1248,14 +1278,14 @@ export default {
       this.activeInboxId = null
       this.inboxMembers = []
       this.addresses = []
-      this.activeAddressId = null
-      this.activeView = DEFAULT_VIEW
+      this.listFilters = { view: DEFAULT_SUPPORT_VIEW }
+      this.savedViews = []
+      this.activeSavedViewId = null
+      this.showViewDialog = false
       this.tags = []
-      this.activeTagId = null
       this.conversationTags = []
       this.inboxSendingAddress = null
       this.conversationSearch = ''
-      this.csatFilter = 'all'
       this.csatSummary = null
       if (this.conversationSearchDebounceTimer) {
         clearTimeout(this.conversationSearchDebounceTimer)
@@ -1410,9 +1440,8 @@ export default {
       this.inboxesError = null
       this.inboxAccessError = null
       this.activeInboxId = COMBINED_INBOX_ID
-      this.activeView = this.normalizeSupportView(this.$route.query.view)
+      this.listFilters = this.combinedFilters(supportFiltersFromQuery(this.$route.query))
       this.conversationSearch = this.normalizeConversationSearch(this.$route.query.search)
-      this.csatFilter = this.normalizeCsatFilter(this.$route.query.csat)
       this.projectFilter = this.initialProjectFilter()
 
       try {
@@ -1524,14 +1553,16 @@ export default {
 
       this.activeInboxId = inboxId
       this.inboxAccessError = null
-      this.activeView = useRouteView ? this.normalizeSupportView(this.$route.query.view) : DEFAULT_VIEW
+      this.listFilters = useRouteView
+        ? supportFiltersFromQuery(this.$route.query)
+        : normalizeSupportFilters({ view: DEFAULT_SUPPORT_VIEW })
+      this.savedViews = []
+      this.activeSavedViewId =
+        useRouteView && typeof this.$route.query.saved === 'string' ? this.$route.query.saved : null
+      this.showViewDialog = false
       this.addresses = []
       this.inboxSendingAddress = null
-      this.activeTagId = useRouteView && typeof this.$route.query.tag === 'string' ? this.$route.query.tag : null
-      this.activeAddressId =
-        useRouteView && typeof this.$route.query.address === 'string' ? this.$route.query.address : null
       this.conversationSearch = useRouteView ? this.normalizeConversationSearch(this.$route.query.search) : ''
-      this.csatFilter = useRouteView ? this.normalizeCsatFilter(this.$route.query.csat) : 'all'
 
       if (import.meta.client) {
         this.$router
@@ -1539,11 +1570,9 @@ export default {
             query: {
               ...this.$route.query,
               inboxId,
-              view: this.activeView === DEFAULT_VIEW ? undefined : this.activeView,
-              address: this.activeAddressId || undefined,
-              tag: this.activeTagId || undefined,
+              ...supportFiltersToQuery(this.listFilters),
+              saved: this.activeSavedViewId || undefined,
               search: this.conversationSearch || undefined,
-              csat: this.csatFilter === 'all' ? undefined : this.csatFilter,
             },
           })
           .catch(() => {})
@@ -1553,6 +1582,7 @@ export default {
         this.loadInboxMembers({ generation, projectId, inboxId }),
         this.loadAddresses({ generation, projectId, inboxId }),
         this.loadTags({ generation, projectId, inboxId }),
+        this.loadSavedViews({ generation, projectId, inboxId }),
         this.loadConversations(true, { generation, projectId, inboxId }),
         this.loadCsatSummary({ generation, projectId }),
       ])
@@ -1640,7 +1670,7 @@ export default {
         this.inboxSendingAddress = response?.data?.inboxSendingAddress || this.activeInbox?.emailAddress || null
         // A stale ?address= from the URL must not filter the list by an address this inbox no longer has.
         if (this.activeAddressId && !this.addresses.some((address) => address.id === this.activeAddressId)) {
-          this.activeAddressId = null
+          this.listFilters = normalizeSupportFilters({ ...this.listFilters, addressId: undefined })
           await this.loadConversations(true, { generation, projectId, inboxId })
         }
       } catch {
@@ -1649,30 +1679,83 @@ export default {
       }
     },
 
-    async selectAddress(addressId) {
-      const nextId = addressId || null
-      if (nextId === this.activeAddressId) return
-      this.unselectConversation()
-      this.activeAddressId = nextId
-      if (import.meta.client) {
-        await this.$router
-          .replace({ query: { ...this.$route.query, address: nextId || undefined, conversationId: undefined } })
-          .catch(() => {})
-      }
-      await this.loadConversations(true)
+    selectAddress(addressId) {
+      return this.changeFilters({ addressId: addressId || undefined })
     },
 
-    async selectTag(tagId) {
-      const nextId = tagId || null
-      if (nextId === this.activeTagId) return
-      this.unselectConversation()
-      this.activeTagId = nextId
+    selectTag(tagId) {
+      return this.changeFilters({ tagId: tagId || undefined })
+    },
+
+    changeFilters(patch) {
+      return this.setListFilters({ ...this.listFilters, ...patch })
+    },
+
+    /** All projects filters by nothing that belongs to one inbox: addresses, tags and people. */
+    combinedFilters({ addressId: _addressId, tagId: _tagId, assignee, ...filters }) {
+      return ['me', 'none'].includes(assignee) ? { ...filters, assignee } : filters
+    },
+
+    /** Everything that changes what the list shows goes through here: state, address, then the list. */
+    async setListFilters(filters, { savedViewId = this.activeSavedViewId } = {}) {
+      const next = normalizeSupportFilters(filters)
+      const changed = !sameSupportFilters(next, this.listFilters)
+      if (!changed && savedViewId === this.activeSavedViewId) return
+      if (changed) this.unselectConversation()
+      this.listFilters = next
+      this.activeSavedViewId = savedViewId
       if (import.meta.client) {
         await this.$router
-          .replace({ query: { ...this.$route.query, tag: nextId || undefined, conversationId: undefined } })
+          .replace({
+            query: {
+              ...this.$route.query,
+              ...supportFiltersToQuery(next),
+              saved: savedViewId || undefined,
+              search: this.conversationSearch || undefined,
+              ...(changed ? { conversationId: undefined } : {}),
+            },
+          })
           .catch(() => {})
       }
-      await this.loadConversations(true)
+      if (changed) await this.loadConversations(true)
+    },
+
+    async loadSavedViews({
+      generation = this.contextGeneration,
+      projectId = this.activeProjectId,
+      inboxId = this.activeInboxId,
+    } = {}) {
+      if (!inboxId || !this.isCurrentContext(generation, projectId, inboxId)) return
+      try {
+        const response = await $fetch('/api/support/views', { params: { inboxId } })
+        if (!this.isCurrentContext(generation, projectId, inboxId)) return
+        this.savedViews = response?.data?.views || []
+        // Deleted, or no longer shared: its filters stay, as plain filters.
+        if (this.activeSavedViewId && !this.activeSavedView) {
+          await this.setListFilters(this.listFilters, { savedViewId: null })
+        }
+      } catch {
+        // Shortcuts to filters: the inbox works without them.
+        if (this.isCurrentContext(generation, projectId, inboxId)) this.savedViews = []
+      }
+    },
+
+    selectSavedView(id) {
+      const view = this.savedViews.find((item) => item.id === id)
+      if (view) return this.setListFilters(view.filters, { savedViewId: id })
+    },
+
+    handleViewSaved(view) {
+      if (view.inboxId !== this.activeInboxId) return
+      this.savedViews = [...this.savedViews.filter((item) => item.id !== view.id), view].sort((a, b) =>
+        a.name.localeCompare(b.name)
+      )
+      return this.setListFilters(this.listFilters, { savedViewId: view.id })
+    },
+
+    handleViewDeleted(id) {
+      this.savedViews = this.savedViews.filter((item) => item.id !== id)
+      if (id === this.activeSavedViewId) return this.setListFilters(this.listFilters, { savedViewId: null })
     },
 
     async loadTags({
@@ -1686,7 +1769,7 @@ export default {
         if (!this.isCurrentContext(generation, projectId, inboxId)) return
         this.tags = response?.data?.tags || []
         if (this.activeTagId && !this.tags.some((tag) => tag.id === this.activeTagId)) {
-          this.activeTagId = null
+          this.listFilters = normalizeSupportFilters({ ...this.listFilters, tagId: undefined })
           await this.loadConversations(true, { generation, projectId, inboxId })
         }
       } catch {
@@ -1768,41 +1851,15 @@ export default {
       }
     },
 
-    normalizeSupportView(value) {
-      return typeof value === 'string' && SUPPORT_VIEWS.includes(value) ? value : DEFAULT_VIEW
-    },
-
     normalizeConversationSearch(value) {
       if (typeof value !== 'string') return ''
       return value.trim().slice(0, 200)
     },
 
-    normalizeCsatFilter(value) {
-      return typeof value === 'string' && CSAT_FILTERS.includes(value) ? value : 'all'
-    },
-
-    async selectView(view) {
-      const nextView = this.normalizeSupportView(view)
-      if (nextView === this.activeView) return
-
-      this.unselectConversation()
-      this.activeView = nextView
-
-      if (import.meta.client) {
-        await this.$router
-          .replace({
-            query: {
-              ...this.$route.query,
-              view: nextView === DEFAULT_VIEW ? undefined : nextView,
-              conversationId: undefined,
-              search: this.conversationSearch || undefined,
-              csat: this.csatFilter === 'all' ? undefined : this.csatFilter,
-            },
-          })
-          .catch(() => {})
-      }
-
-      await this.loadConversations(true)
+    /** Leaving a saved view for a standard one leaves its filters too; otherwise the filters stay. */
+    selectView(view) {
+      if (this.activeSavedView) return this.setListFilters({ view }, { savedViewId: null })
+      return this.changeFilters({ view })
     },
 
     async loadConversations(
@@ -1825,9 +1882,8 @@ export default {
 
       try {
         const common = {
-          view: this.activeView,
+          ...supportFiltersToListParams(this.listFilters),
           search: this.conversationSearch || undefined,
-          csat: this.csatFilter === 'all' ? undefined : this.csatFilter,
           limit: keepRows ? Math.min(100, Math.max(25, this.conversations.length)) : 25,
           cursor: reset ? undefined : this.conversationsNextCursor || undefined,
         }
@@ -1839,8 +1895,6 @@ export default {
               params: {
                 inboxId,
                 ...common,
-                mailAddressId: this.activeAddressId || undefined,
-                tagId: this.activeTagId || undefined,
               },
             })
 
@@ -1918,25 +1972,6 @@ export default {
         this.conversationSearchDebounceTimer = null
         this.applyConversationSearch()
       }, 250)
-    },
-
-    async handleCsatFilter(value) {
-      const nextFilter = this.normalizeCsatFilter(value)
-      if (nextFilter === this.csatFilter) return
-      this.csatFilter = nextFilter
-      this.unselectConversation()
-      if (import.meta.client) {
-        await this.$router
-          .replace({
-            query: {
-              ...this.$route.query,
-              csat: nextFilter === 'all' ? undefined : nextFilter,
-              conversationId: undefined,
-            },
-          })
-          .catch(() => {})
-      }
-      await this.loadConversations(true)
     },
 
     async clearConversationSearch() {

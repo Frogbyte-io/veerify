@@ -1023,6 +1023,11 @@ describe('executable support route authorization inventory', () => {
       'macros/[id].put',
       'macros/index.get',
       'macros/index.post',
+      // Saved views: inbox access and ownership; see tests/integration/support-saved-views.test.ts.
+      'views/[id].delete',
+      'views/[id].patch',
+      'views/index.get',
+      'views/index.post',
       'inbound/[provider].post',
       'delivery/[provider].post',
       // Native Frogmail webhook: HMAC-signed, no session; see tests/frogmail-webhook.test.ts.
