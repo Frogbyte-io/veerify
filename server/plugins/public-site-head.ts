@@ -68,7 +68,7 @@ export default defineNitroPlugin((nitroApp) => {
       if (site.kind !== 'project' && site.kind !== 'org') return
 
       const pathname = getRequestURL(event).pathname
-      const parsed = parsePublicPath(pathname, site.kind === 'project')
+      const parsed = parsePublicPath(pathname, site.kind === 'project', event.context.publicStatusDomain === true)
       const projectSlug = site.kind === 'project' ? site.projectSlug : parsed?.projectSlug
       if (!parsed) return
 
@@ -104,7 +104,9 @@ export default defineNitroPlugin((nitroApp) => {
       html.head = setTitle(html.head, head.title)
       html.head.push(...head.tags)
 
-      html.bodyAppend.push(noscript(markdown, originOf(context.urls.base)))
+      html.bodyAppend.push(
+        noscript(markdown, originOf(parsed.page.kind === 'status' ? context.urls.status : context.urls.base))
+      )
     } catch (error) {
       // Discovery extras must never break the page itself
       log.warn('Could not add public page metadata:', error)

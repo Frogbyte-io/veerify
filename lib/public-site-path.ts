@@ -24,8 +24,10 @@ export type ParsedPublicPath = { projectSlug: string | null; page: PublicPage } 
  *
  * `/<project>/p` alone is still a product board (a product may be called `p`).
  * `/` on an org subdomain lists the workspace's projects: `{ projectSlug: null }`.
+ *
+ * A status page domain (`onStatusDomain`) has one page, at `/` (and at `/status`).
  */
-export function parsePublicPath(pathname: string, onCustomDomain: boolean): ParsedPublicPath {
+export function parsePublicPath(pathname: string, onCustomDomain: boolean, onStatusDomain = false): ParsedPublicPath {
   const parts = pathname
     .split('?')[0]!
     .split('/')
@@ -37,6 +39,12 @@ export function parsePublicPath(pathname: string, onCustomDomain: boolean): Pars
         return part
       }
     })
+
+  if (onStatusDomain) {
+    return parts.length === 0 || (parts.length === 1 && parts[0] === 'status')
+      ? { projectSlug: null, page: { kind: 'status' } }
+      : null
+  }
 
   let projectSlug: string | null = null
   let rest = parts

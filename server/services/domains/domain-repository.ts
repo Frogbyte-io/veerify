@@ -5,10 +5,20 @@ import { project, projectDomain } from '~/server/database/schema/feedback'
 
 type DomainDatabase = Pick<typeof db, 'insert' | 'update'>
 
-export async function assertProjectDomainAvailable(hostname: string, projectId?: string) {
+/** What a hostname opens: the project's public site (`project.customDomain`) or only its status page. */
+export type ProjectDomainKind = 'custom_subdomain' | 'status_page'
+export const SITE_DOMAIN: ProjectDomainKind = 'custom_subdomain'
+export const STATUS_PAGE_DOMAIN: ProjectDomainKind = 'status_page'
+
+/** 409 when the hostname belongs to another project, or already does the other job in this one. */
+export async function assertProjectDomainAvailable(
+  hostname: string,
+  projectId?: string,
+  kind: ProjectDomainKind = SITE_DOMAIN
+) {
   const normalizedHostname = normalizeDomainHostname(hostname)
   const [existing] = await db
-    .select({ projectId: projectDomain.projectId })
+    .select({ projectId: projectDomain.projectId, kind: projectDomain.kind, status: projectDomain.status })
     .from(projectDomain)
     .where(
       and(
@@ -20,6 +30,16 @@ export async function assertProjectDomainAvailable(hostname: string, projectId?:
 
   if (existing && existing.projectId !== projectId) {
     throw createError({ statusCode: 409, statusMessage: 'This custom domain is already connected to another project' })
+  }
+
+  if (existing && existing.status !== 'detached' && existing.kind !== kind) {
+    throw createError({
+      statusCode: 409,
+      statusMessage:
+        kind === STATUS_PAGE_DOMAIN
+          ? "This domain already opens this project's public site"
+          : "This domain already opens this project's status page. Remove it in Status settings first",
+    })
   }
 
   const [legacyProject] = await db
@@ -68,7 +88,7 @@ export async function persistProjectDomainResult(
       id: crypto.randomUUID(),
       projectId,
       hostname,
-      kind: 'custom_subdomain',
+      kind: SITE_DOMAIN,
       provider: result.provider,
       ...providerIdValue,
       status: result.status,
@@ -89,6 +109,8 @@ export async function persistProjectDomainResult(
       target: projectDomain.hostname,
       set: {
         projectId,
+        // A detached status page domain may come back as the site's domain
+        kind: SITE_DOMAIN,
         provider: result.provider,
         ...providerIdValue,
         status: result.status,

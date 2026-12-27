@@ -37,7 +37,13 @@ const ago = (ms: number) => new Date(now.getTime() - ms)
 
 async function addDomain(
   label: string,
-  over: { status?: string; lastCheckedAt?: Date | null; customDomain?: string | null; settings?: object } = {}
+  over: {
+    status?: string
+    lastCheckedAt?: Date | null
+    customDomain?: string | null
+    settings?: object
+    kind?: string
+  } = {}
 ) {
   const hostname = `${label}-${run}.acme.com`
   const projectId = `dr_project_${label}_${run}`
@@ -56,6 +62,7 @@ async function addDomain(
     id: `dr_domain_${label}_${run}`,
     projectId,
     hostname,
+    ...(over.kind ? { kind: over.kind } : {}),
     provider: 'cloudflare-saas',
     providerDomainId: `cf-${label}`,
     status: over.status ?? 'dns_required',
@@ -183,6 +190,24 @@ describe.skipIf(scratchProblem)('domain status refresh store', () => {
       sendVerifiedEmail.mock.calls.filter((c) => (c as unknown as [{ domain: string }])[0].domain === hostname)
     ).toEqual([])
     expect((await rowFor(hostname))?.activatedAt?.toISOString()).toBe(now.toISOString())
+  })
+
+  it('activates a status page domain without touching the project, and notifies once', async () => {
+    const { hostname, projectId } = await addDomain('status-page', {
+      kind: 'status_page',
+      customDomain: `hub-${run}.acme.com`,
+      settings: { domainStatus: 'error' },
+    })
+    const [due] = (await store.listDue(now, 100)).filter((d) => d.hostname === hostname)
+    expect(due).toMatchObject({ projectId, kind: 'status_page' })
+
+    expect(await store.apply(due!, cfResult(hostname, 'active'), now)).toBe(true)
+    expect(await rowFor(hostname)).toMatchObject({ status: 'active', kind: 'status_page' })
+    expect(await settingsFor(projectId)).toEqual({ domainStatus: 'error' })
+
+    // Down and up again: no second email
+    await store.apply(due!, cfResult(hostname, 'error'), now)
+    expect(await store.apply(due!, cfResult(hostname, 'active'), now)).toBe(false)
   })
 
   it('does not overwrite a domain the project moved away from during the run', async () => {

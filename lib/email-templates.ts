@@ -482,7 +482,7 @@ export function getCustomDomainVerifiedTemplate({ name, projectName, domain }: C
         Domain:
         <span style="font-family: monospace; background: #f5f5f5; padding: 2px 6px; border-radius: 4px;">${safeDomain}</span>
       </p>
-      <p>Visitors can now reliably access your public board using this domain.</p>
+      <p>Visitors can now open it.</p>
     </div>
   `
 
@@ -494,7 +494,7 @@ Hi ${name},
 Your DNS check passed and your custom domain is now verified for ${projectName}.
 Domain: ${domain}
 
-Visitors can now reliably access your public board using this domain.
+Visitors can now open it.
   `
 
   return { subject, html, text }

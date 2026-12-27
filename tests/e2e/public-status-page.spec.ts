@@ -126,3 +126,71 @@ test('an admin publishes a monitor and visitors see its state, not its internals
     await deleteProjectViaApi(page.request, slug).catch(() => undefined)
   }
 })
+
+test('the status page opens at the root of its own domain', async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  const run = Date.now()
+  const slug = `e2e-status-domain-${run}`
+  // Localhost names need no DNS: they are connected as soon as they are saved
+  const domain = `status.e2e-${run}.localhost`
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const created = await page.request.post('/api/projects', {
+    data: { tools: ['statusEnabled', 'roadmapEnabled'], name: `E2E Status Domain ${run}`, slug, isPublic: true },
+  })
+  expect(created.status()).toBe(201)
+  const projectId = (await created.json()).data.project.id as string
+  const visitor = await browser.newContext()
+  try {
+    await page.request.post('/api/projects/active', { data: { projectId } })
+    const monitor = await page.request.post(`/api/status/projects/${projectId}/monitors`, {
+      data: { name: 'internal', type: 'heartbeat', intervalSeconds: 86400, publicVisible: true, publicName: 'Backups' },
+    })
+    expect(monitor.status(), await monitor.text()).toBe(201)
+    const org = (await (await page.request.get('/api/projects/active')).json()).data.organization.slug as string
+    const site = `http://${org}.localhost:${PORT}/${slug}`
+    const own = `http://${domain}:${PORT}`
+
+    await page.goto('/dashboard/status/settings?tab=page', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('status-page-open')).toHaveAttribute('href', `${site}/status`, { timeout: 30_000 })
+    await page.getByTestId('status-domain-input').fill(domain)
+    await page.getByTestId('status-domain-save').click()
+    await expect(page.getByTestId('status-domain-state')).toHaveAttribute('data-state', 'active')
+    await expect(page.getByTestId('status-page-open')).toHaveAttribute('href', own)
+    await expect(page.getByTestId('status-page-badge-snippet')).toContainText(`<a href="${own}">`)
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/status-domain-settings.png`, fullPage: true })
+
+    // It cannot become the public site's domain as well
+    const taken = await page.request.put(`/api/projects/${slug}`, { data: { customDomain: domain } })
+    expect(taken.status()).toBe(409)
+
+    const publicPage = await visitor.newPage()
+    const html = await (await publicPage.goto(own, { waitUntil: 'domcontentloaded' }))!.text()
+    expect(html).toContain(`<link rel="canonical" href="${own}">`)
+    await expect(publicPage.getByTestId('public-status-component')).toContainText('Backups', { timeout: 30_000 })
+    await expect(publicPage).toHaveURL(`${own}/`)
+    await expect(publicPage.getByTestId('public-auth-cta')).toHaveCount(0)
+    if (SHOTS) await publicPage.screenshot({ path: `${SHOTS}/status-domain-public.png`, fullPage: true })
+    const read = (path: string) => publicPage.evaluate(async (url) => (await fetch(url)).text(), path)
+    expect(await read('/index.md')).toContain(`Live status: ${own}`)
+    const sitemap = await read('/sitemap.xml')
+    expect(sitemap).toContain(`<loc>${own}</loc>`)
+    expect(sitemap).not.toContain('roadmap')
+
+    // The tabs lead across the two hosts and back
+    await publicPage.getByTestId('public-tab-roadmap').click()
+    await expect(publicPage).toHaveURL(`${site}/roadmap`)
+    await publicPage.getByTestId('public-tab-status').click()
+    await expect(publicPage).toHaveURL(`${own}/`)
+
+    // Nothing else is served there
+    await publicPage.goto(`${own}/roadmap`, { waitUntil: 'domcontentloaded' })
+    await expect(publicPage.getByRole('heading', { name: '404' })).toBeVisible()
+
+    await page.getByTestId('status-domain-remove').click()
+    await expect(page.getByTestId('status-domain-state')).toHaveCount(0)
+    await expect(page.getByTestId('status-page-open')).toHaveAttribute('href', `${site}/status`)
+  } finally {
+    await visitor.close()
+    await deleteProjectViaApi(page.request, slug).catch(() => undefined)
+  }
+})

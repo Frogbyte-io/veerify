@@ -30,6 +30,7 @@ function snapshot(overrides: Partial<PublicProjectSnapshot> = {}): PublicProject
       slug: 'rocket',
       description: 'Rockets for everyone',
       customDomain: null,
+      statusDomain: null,
       settings: null,
       hiddenFeedbackStatuses: [],
       updatedAt: new Date('2026-10-01'),
@@ -96,6 +97,7 @@ function snapshot(overrides: Partial<PublicProjectSnapshot> = {}): PublicProject
 }
 
 const urls = {
+  status: 'https://acme.veerify.io/rocket/status',
   base: 'https://acme.veerify.io/rocket',
   rss: 'https://acme.veerify.io/api/public/o/acme/rocket/changelog.rss',
 }
@@ -158,9 +160,12 @@ describe('markdownTwinPath', () => {
 
   it('round-trips with markdownUrl', () => {
     expect(markdownUrl(urls, { kind: 'board', productSlug: null })).toBe('https://acme.veerify.io/rocket/index.md')
-    expect(markdownUrl({ base: 'https://feedback.acme.com', rss: null }, { kind: 'board', productSlug: null })).toBe(
-      'https://feedback.acme.com/index.md'
-    )
+    expect(
+      markdownUrl(
+        { base: 'https://feedback.acme.com', status: 'https://feedback.acme.com/status', rss: null },
+        { kind: 'board', productSlug: null }
+      )
+    ).toBe('https://feedback.acme.com/index.md')
     expect(markdownUrl(urls, { kind: 'roadmap' })).toBe('https://acme.veerify.io/rocket/roadmap.md')
   })
 })
@@ -346,7 +351,7 @@ describe('status page', () => {
       },
     ],
   }
-  const urls = { base: 'https://acme.veerify.io/rocket', rss: null }
+  const urls = { base: 'https://acme.veerify.io/rocket', status: 'https://acme.veerify.io/rocket/status', rss: null }
 
   it('has its own path, on both kinds of host', () => {
     expect(parsePublicPath('/rocket/status', false)).toEqual({ projectSlug: 'rocket', page: { kind: 'status' } })
@@ -374,5 +379,26 @@ describe('status page', () => {
     expect(renderProjectLlmsTxt(snapshot(), urls)).not.toContain('/status')
     expect(renderPageMarkdown(snapshot(), urls, page)).toBeNull()
     expect(buildPublicHeadTags(snapshot(), urls, page)).toBeNull()
+  })
+
+  it('moves to the root of its own domain', () => {
+    expect(parsePublicPath('/', true, true)).toEqual({ projectSlug: null, page: { kind: 'status' } })
+    expect(parsePublicPath('/status', true, true)).toEqual({ projectSlug: null, page: { kind: 'status' } })
+    for (const path of ['/roadmap', '/booster', '/status/x']) expect(parsePublicPath(path, true, true)).toBeNull()
+
+    const own = { ...urls, status: 'https://status.acme.com' }
+    const s = snapshot({ status })
+    const locs = projectSitemapEntries(s, own).map((e) => e.loc)
+    expect(locs).toContain('https://status.acme.com')
+    expect(locs).not.toContain(`${urls.base}/status`)
+    expect(renderProjectLlmsTxt(s, own)).toContain('[Status](https://status.acme.com)')
+    expect(renderPageMarkdown(s, own, { kind: 'status' })).toContain('Live status: https://status.acme.com\n')
+    const html = buildPublicHeadTags(s, own, { kind: 'status' })!.tags.join('\n')
+    expect(html).toContain('<link rel="canonical" href="https://status.acme.com">')
+    expect(html).toContain('href="https://status.acme.com/index.md"')
+    // Other pages stay where they are
+    expect(buildPublicHeadTags(s, own, { kind: 'roadmap' })!.tags.join('\n')).toContain(
+      `rel="canonical" href="${urls.base}/roadmap"`
+    )
   })
 })

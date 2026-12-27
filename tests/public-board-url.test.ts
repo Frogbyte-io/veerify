@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPublicBoardUrl } from '../lib/public-board-url'
+import { buildPublicBoardUrl, buildPublicStatusUrl } from '../lib/public-board-url'
 
 describe('public board URL helper', () => {
   it('uses an explicit active custom domain before workspace subdomains', () => {
@@ -62,5 +62,17 @@ describe('public board URL helper', () => {
         port: '4173',
       })
     ).toBe('http://preview-org.localhost:4173/demo')
+  })
+})
+
+describe('buildPublicStatusUrl', () => {
+  const input = { orgSlug: 'acme', projectSlug: 'app', appDomain: 'veerify.io', protocol: 'https:', port: '' }
+
+  it('is the board sub-page, or the root of the status domain', () => {
+    expect(buildPublicStatusUrl(input)).toBe('https://acme.veerify.io/app/status')
+    expect(buildPublicStatusUrl({ ...input, customDomain: 'hub.acme.com' })).toBe('https://hub.acme.com/status')
+    expect(buildPublicStatusUrl({ ...input, customDomain: 'hub.acme.com', statusDomain: 'status.acme.com' })).toBe(
+      'https://status.acme.com'
+    )
   })
 })

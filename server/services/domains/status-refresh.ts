@@ -4,6 +4,7 @@ import { db } from '~/server/database/drizzle'
 import { member, user } from '~/server/database/schema/auth'
 import { project, projectDomain } from '~/server/database/schema/feedback'
 import { createLogger } from '~/server/utils/logger'
+import { STATUS_PAGE_DOMAIN } from './domain-repository'
 import type { DomainDnsRecord, DomainProviderResult } from './provider'
 import { resolveDomainProviderName } from './provider-name'
 import { CloudflareSaasDomainProvider } from './providers/cloudflare-saas'
@@ -33,6 +34,8 @@ export interface DueDomain {
   projectId: string
   organizationId: string
   projectName: string
+  /** `custom_subdomain` (the public site) or `status_page` */
+  kind: string
   hostname: string
   providerDomainId: string | null
   status: string
@@ -183,16 +186,20 @@ export function createDrizzleRefreshStore(): RefreshStore {
           projectId: projectDomain.projectId,
           organizationId: project.organizationId,
           projectName: project.name,
+          kind: projectDomain.kind,
           hostname: projectDomain.hostname,
           providerDomainId: projectDomain.providerDomainId,
           status: projectDomain.status,
           dnsRecords: projectDomain.dnsRecords,
         })
         .from(projectDomain)
-        // Only the domain the project currently uses, not one it moved away from.
+        // Only domains the project currently uses, not a site domain it moved away from.
         .innerJoin(
           project,
-          and(eq(project.id, projectDomain.projectId), eq(project.customDomain, projectDomain.hostname))
+          and(
+            eq(project.id, projectDomain.projectId),
+            or(eq(project.customDomain, projectDomain.hostname), eq(projectDomain.kind, STATUS_PAGE_DOMAIN))
+          )
         )
         .where(
           and(
@@ -223,15 +230,23 @@ export function createDrizzleRefreshStore(): RefreshStore {
           .where(eq(project.id, domain.projectId))
           .for('update')
           .limit(1)
-        if (!owner || owner.customDomain !== domain.hostname) return false
+        const isStatusPage = domain.kind === STATUS_PAGE_DOMAIN
+        if (!owner || (!isStatusPage && owner.customDomain !== domain.hostname)) return false
 
         const [current] = await tx
-          .select({ status: projectDomain.status, activatedAt: projectDomain.activatedAt })
+          .select({
+            projectId: projectDomain.projectId,
+            kind: projectDomain.kind,
+            status: projectDomain.status,
+            activatedAt: projectDomain.activatedAt,
+          })
           .from(projectDomain)
           .where(eq(projectDomain.id, domain.id))
           .for('update')
           .limit(1)
         if (!current || current.status === 'detached') return false
+        // Taken over by another project, or given the other job, since it was listed.
+        if (current.projectId !== domain.projectId || current.kind !== domain.kind) return false
 
         await tx
           .update(projectDomain)
@@ -243,6 +258,7 @@ export function createDrizzleRefreshStore(): RefreshStore {
               configuredBy: result.configuredBy,
               expected: result.expected,
               resolvedTo: result.resolvedTo,
+              message: result.message,
             },
             dnsRecords: result.dnsRecords,
             lastCheckedAt: now,
@@ -251,6 +267,9 @@ export function createDrizzleRefreshStore(): RefreshStore {
             updatedAt: now,
           })
           .where(eq(projectDomain.id, domain.id))
+
+        // A status page domain keeps its state in its own row; settings describe the site's domain.
+        if (isStatusPage) return result.verified && current.status !== 'active' && !current.activatedAt
 
         const settings = normalizeDomainSettings(owner.settings)
         const notify = shouldSendDomainVerifiedEmail({

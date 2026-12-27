@@ -18,6 +18,7 @@ function isPageRequest(pathname: string) {
 export default defineEventHandler(async (event) => {
   event.context.publicOrgSlug = null
   event.context.publicProjectSlug = null
+  event.context.publicStatusDomain = false
 
   const pathname = getRequestURL(event).pathname
   if (!isPageRequest(pathname)) {
@@ -25,9 +26,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const host = await resolvePublicHost(event)
-  if (host.kind === 'custom-domain') {
+  if (host.kind === 'custom-domain' || host.kind === 'status-domain') {
     event.context.publicOrgSlug = host.orgSlug
     event.context.publicProjectSlug = host.projectSlug
+    event.context.publicStatusDomain = host.kind === 'status-domain'
   } else if (host.kind === 'subdomain') {
     event.context.publicOrgSlug = host.orgSlug
   } else {

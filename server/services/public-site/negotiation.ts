@@ -24,7 +24,11 @@ export async function maybeSendPublicPageMarkdown(event: H3Event): Promise<strin
   const customDomainProject = event.context.publicProjectSlug as string | null
   if (!orgSlug) return
 
-  const parsed = parsePublicPath(twinPath ?? requestPath, Boolean(customDomainProject))
+  const parsed = parsePublicPath(
+    twinPath ?? requestPath,
+    Boolean(customDomainProject),
+    event.context.publicStatusDomain === true
+  )
   const projectSlug = customDomainProject || parsed?.projectSlug
 
   let markdown: string | null = null

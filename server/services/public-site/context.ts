@@ -3,7 +3,7 @@ import { getRequestURL, type H3Event } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { organization } from '~/server/database/schema/auth'
 import { project } from '~/server/database/schema/feedback'
-import { buildPublicBoardUrl } from '~/lib/public-board-url'
+import { buildPublicBoardUrl, buildPublicStatusUrl } from '~/lib/public-board-url'
 import { appDomains } from '~/server/utils/public-host'
 import { feedbackIdFromRef, type PublicPage } from '~/lib/public-site-path'
 import { loadPublicFeedbackPost, loadPublicProjectSnapshot, type PublicProjectSnapshot } from './snapshot'
@@ -15,26 +15,32 @@ export function requestOrigin(event: H3Event) {
   return getRequestURL(event, { xForwardedProto: true }).origin
 }
 
-function boardUrl(
-  event: H3Event,
-  orgSlug: string,
-  proj: { slug: string; customDomain: string | null; settings: Record<string, unknown> | null }
-) {
+type UrlProject = { slug: string; customDomain: string | null; settings: Record<string, unknown> | null }
+
+function urlInput(event: H3Event, orgSlug: string, proj: UrlProject) {
   const url = getRequestURL(event, { xForwardedProto: true })
-  return buildPublicBoardUrl({
+  return {
     project: proj,
     orgSlug,
     projectSlug: proj.slug,
     appDomain: appDomains().appDomain,
     protocol: url.protocol,
     port: url.port,
-  })
+  }
+}
+
+function boardUrl(event: H3Event, orgSlug: string, proj: UrlProject) {
+  return buildPublicBoardUrl(urlInput(event, orgSlug, proj))
 }
 
 export function projectUrls(event: H3Event, s: PublicProjectSnapshot): ProjectUrls {
   const base = boardUrl(event, s.organization.slug, s.project)
   return {
     base,
+    status: buildPublicStatusUrl({
+      ...urlInput(event, s.organization.slug, s.project),
+      statusDomain: s.project.statusDomain,
+    }),
     rss: s.modules.changelogEnabled
       ? `${new URL(base).origin}/api/public/o/${s.organization.slug}/${s.project.slug}/changelog.rss`
       : null,

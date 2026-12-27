@@ -42,6 +42,8 @@ export type SyncAction =
 export interface SyncDomainRow {
   id: string
   projectId: string
+  /** `status_page` rows have no mirror in project.settings */
+  kind?: string
   hostname: string
   provider: string
   providerDomainId: string | null
@@ -90,6 +92,7 @@ export function createDrizzleSyncStore(): SyncStore {
         .select({
           id: projectDomain.id,
           projectId: projectDomain.projectId,
+          kind: projectDomain.kind,
           hostname: projectDomain.hostname,
           provider: projectDomain.provider,
           providerDomainId: projectDomain.providerDomainId,
@@ -121,6 +124,8 @@ export function createDrizzleSyncStore(): SyncStore {
             updatedAt: now,
           })
           .where(and(eq(projectDomain.id, row.id)))
+
+        if (row.kind === 'status_page') return
 
         // Mirror the provider state into project.settings WITHOUT touching the
         // email-sent flags; mark an active domain as already notified.

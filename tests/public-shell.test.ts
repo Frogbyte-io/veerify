@@ -30,6 +30,17 @@ describe('projectPaths', () => {
     expect(paths.product('decker')).toBe('/acme/decker')
     expect(paths.post({ id: 'seed_1', title: 'X' })).toBe('/acme/p/seed_1')
   })
+
+  it('spans two hosts when the status page has its own domain', () => {
+    const onSite = projectPaths('acme', true, { statusUrl: 'https://status.acme.com' })
+    expect(onSite).toMatchObject({ feedback: '/', roadmap: '/roadmap', status: 'https://status.acme.com' })
+    const onStatus = projectPaths('acme', false, { siteUrl: 'https://org.veerify.io/acme', statusUrl: '/' })
+    expect(onStatus).toMatchObject({
+      feedback: 'https://org.veerify.io/acme',
+      roadmap: 'https://org.veerify.io/acme/roadmap',
+      status: '/',
+    })
+  })
 })
 
 describe('shellTitle', () => {
