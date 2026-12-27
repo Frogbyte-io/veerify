@@ -230,6 +230,46 @@ async function describeChange(tx: Tx, change: ConversationChange): Promise<strin
 }
 
 /**
+ * One `activity` message for everything a macro changed (#41). An assignment keeps the structured `change` a single
+ * one has, so the MCP event producer (`inbox.conversation.assigned`) sees it.
+ */
+export async function recordMacroActivity(
+  tx: Tx,
+  input: {
+    conversationId: string
+    macro: { id: string; name: string }
+    changes: ConversationChange[]
+    addedTags: string[]
+    actorUserId: string
+  }
+): Promise<void> {
+  const parts: string[] = []
+  for (const change of input.changes) {
+    const text = (await describeChange(tx, change)).replace(/\.$/, '')
+    parts.push(text[0]!.toLowerCase() + text.slice(1))
+  }
+  if (input.addedTags.length) {
+    parts.push(`added the ${input.addedTags.length === 1 ? 'tag' : 'tags'} ${input.addedTags.join(', ')}`)
+  }
+  if (!parts.length) return
+  const assignment = input.changes.find((change) => change.field === 'assigneeUserId')
+  await tx.insert(conversationMessage).values({
+    id: randomUUID(),
+    conversationId: input.conversationId,
+    kind: 'activity',
+    body: `Ran the macro ${input.macro.name}: ${parts.join(', ')}.`,
+    senderKind: 'system',
+    senderUserId: input.actorUserId,
+    isPrivate: true,
+    metadata: {
+      macro: { id: input.macro.id, name: input.macro.name },
+      ...(assignment ? { change: { field: assignment.field, from: assignment.from, to: assignment.to } } : {}),
+    },
+    createdAt: new Date(),
+  })
+}
+
+/**
  * Insert one `activity` message per change. Must run inside the same
  * transaction as the conversation update it describes, so the two can never
  * diverge (an update that "succeeds" with no matching activity row, or vice

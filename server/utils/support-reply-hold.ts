@@ -26,10 +26,17 @@ import {
 import { recordConversationActivity } from '~/server/utils/conversation-activity'
 import { countIncoming } from '~/server/utils/support-attachment-finalization'
 import { helpdeskAppliesTo } from '~/server/utils/conversation-behaviour'
-import { applyBehaviourSwitch, planBehaviourSwitch, updateConversation } from '~/server/utils/conversation-update'
+import { macroPatch } from '~/server/utils/support-macros'
+import {
+  applyBehaviourSwitch,
+  notifyConversationsAssigned,
+  planBehaviourSwitch,
+  updateConversation,
+} from '~/server/utils/conversation-update'
 import { runAutomationRules } from '~/server/utils/automation-engine'
 import { resolveSlaAssignment } from '~/server/utils/sla-assignment'
 import { ACTIVE_STATUSES } from '~/server/utils/support-conversation-list'
+import { hasProjectAccess } from '~/server/utils/project-access'
 import { requireInboxAccess } from '~/server/utils/support-access'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
 import { createLogger } from '~/server/utils/logger'
@@ -206,8 +213,12 @@ export async function releaseHeldReply(deliveryId: string): Promise<boolean> {
     }
     // Auto-claim, as an unheld reply does at once: only while nobody owns the conversation, and only for an author who
     // can still work in the inbox (#243).
+    // A macro sent with the reply that sets the assignee decides that itself (#41).
+    const macroAssigns = hold.macro !== undefined && 'assigneeUserId' in hold.macro.patch
     const claim =
-      !conv.assigneeUserId && actorUserId && (await canWorkInbox(tx, conv.inboxId, actorUserId)) ? actorUserId : null
+      !macroAssigns && !conv.assigneeUserId && actorUserId && (await canWorkInbox(tx, conv.inboxId, actorUserId))
+        ? actorUserId
+        : null
     if (claim) updates.assigneeUserId = claim
     await tx.update(conversation).set(updates).where(eq(conversation.id, conv.id))
     if (claim)
@@ -218,7 +229,7 @@ export async function releaseHeldReply(deliveryId: string): Promise<boolean> {
       .set({ ingestedAt: sql`clock_timestamp()` })
       .where(eq(conversationMessage.id, message.id))
 
-    const followUps = hold.resolve || hold.automation || switched
+    const followUps = hold.resolve || hold.automation || switched || hold.macro !== undefined
     await tx
       .update(supportOutboundDelivery)
       .set({
@@ -345,54 +356,76 @@ export function holdFollowUpLease(
 }
 
 /**
- * "Send and resolve" of a released reply, only while that intent still holds, checked with the conversation locked:
- * the status it had when the reply was accepted (snoozed included, or open because that snooze ended by itself), the
- * type its sender expected, not in Spam or Trash, no customer message filed since the reply was accepted, and an author
- * who can still open the inbox.
+ * "Send and resolve" and the macro (#41) of a released reply, checked with the conversation locked. Nothing changes in
+ * Spam or Trash, or when the author can no longer open the inbox. The status changes only while that intent still
+ * holds: the status it had when the reply was accepted (snoozed included, or open because that snooze ended by
+ * itself), the type its sender expected and no customer message filed since. A macro's priority and assignee are left
+ * alone when someone changed them during the hold. Returns the conversation and who was given it, to notify them.
  */
-async function resolveAfterRelease(
+async function applyAfterRelease(
   message: { id: string; conversationId: string; senderUserId: string; createdAt: Date },
   hold: SupportReplyHold
 ) {
   const [fresh] = await db.select().from(conversation).where(eq(conversation.id, message.conversationId))
-  if (!fresh) return
-  const [actor] = await db.select({ id: user.id, name: user.name }).from(user).where(eq(user.id, message.senderUserId))
+  if (!fresh) return null
+  const [author] = await db.select({ id: user.id, name: user.name }).from(user).where(eq(user.id, message.senderUserId))
+  const actor = author ?? { id: message.senderUserId, name: null }
   // The type the sender asked for, else the one they saw; someone else's switch during the hold is neither (#243).
   const expectedBehaviour = hold.behaviour ?? hold.startBehaviour ?? hold.releasedBehaviour
-  await updateConversation({
+  const wanted = macroPatch(hold.macro, hold.resolve)
+  if (wanted.assigneeUserId && !(await hasProjectAccess(fresh.projectId, wanted.assigneeUserId))) {
+    delete wanted.assigneeUserId
+  }
+
+  const statusStillHolds = async (locked: typeof conversation.$inferSelect, tx: Tx) =>
+    (hold.startStatus
+      ? locked.status === hold.startStatus ||
+        (hold.startStatus === 'snoozed' && locked.status === 'open' && (await wokeBySnooze(tx, locked.id)))
+      : (ACTIVE_STATUSES as readonly string[]).includes(locked.status)) &&
+    !(wanted.status === 'resolved' && ['resolved', 'closed'].includes(locked.status)) &&
+    locked.status === fresh.status &&
+    (!expectedBehaviour || locked.behaviour === expectedBehaviour) &&
+    !(await customerWroteSince(tx, locked.id, hold, message.createdAt))
+
+  const { assignedTo } = await updateConversation({
     existing: fresh,
-    patch: { status: 'resolved' },
-    actor: actor ?? { id: message.senderUserId },
-    guard: async (locked, tx) =>
-      (hold.startStatus
-        ? locked.status === hold.startStatus ||
-          (hold.startStatus === 'snoozed' && locked.status === 'open' && (await wokeBySnooze(tx, locked.id)))
-        : (ACTIVE_STATUSES as readonly string[]).includes(locked.status)) &&
-      !['resolved', 'closed'].includes(locked.status) &&
-      locked.status === fresh.status &&
-      !locked.spamAt &&
-      !locked.deletedAt &&
-      (!expectedBehaviour || locked.behaviour === expectedBehaviour) &&
-      (await canWorkInbox(tx, locked.inboxId, message.senderUserId)) &&
-      !(await customerWroteSince(tx, locked.id, hold, message.createdAt)),
+    patch: wanted,
+    actor,
+    notifyAssignee: false,
+    ...(hold.macro ? { macro: hold.macro, tags: { add: hold.macro.addTagIds } } : {}),
+    guard: async (locked, tx) => {
+      if (locked.spamAt || locked.deletedAt || !(await canWorkInbox(tx, locked.inboxId, message.senderUserId))) {
+        return false
+      }
+      const patch = { ...wanted }
+      if (patch.status !== undefined && !(await statusStillHolds(locked, tx))) {
+        delete patch.status
+        delete patch.snoozedUntil
+      }
+      if (locked.priority !== (hold.startPriority ?? null)) delete patch.priority
+      if (locked.assigneeUserId !== (hold.startAssigneeUserId ?? null)) delete patch.assigneeUserId
+      return patch
+    },
   })
+  return assignedTo ? { conversation: fresh, assignedTo, actor } : null
 }
 
 /**
  * Run released replies' follow-ups, in their own pass (they never hold up sending): the type switch's
- * `conversation_updated` rules, the reply's `message_created` rules (for that message, once per rule), then "send and
- * resolve" when it still applies. A step that fails unexpectedly keeps the rest for a later attempt, up to
+ * `conversation_updated` rules, the reply's `message_created` rules (for that message, once per rule), then its
+ * macro and "send and resolve" as far as they still apply. A step that fails unexpectedly keeps the rest for a later attempt, up to
  * `HOLD_FOLLOW_UP_MAX_ATTEMPTS`; the last one runs every step it can and ends. Never throws.
  */
 export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {}): Promise<number> {
   let ran = 0
+  const assigned: NonNullable<Awaited<ReturnType<typeof applyAfterRelease>>>[] = []
   for (let i = 0; i < (options.maxBatch ?? RELEASE_BATCH); i++) {
     let row: Awaited<ReturnType<typeof claimFollowUp>>
     try {
       row = await claimFollowUp()
     } catch (error) {
       logger.error('Claiming a held reply follow-up failed', { error: error instanceof Error ? error.message : error })
-      return ran
+      break
     }
     if (!row) break
     const lease = holdFollowUpLease(row.id, row.lease)
@@ -450,8 +483,11 @@ export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {})
           )
         }
         const { senderUserId } = message
-        if (hold.resolve && senderUserId && (await lease.stillOwned())) {
-          await step('resolve', () => resolveAfterRelease({ ...message, senderUserId }, hold))
+        if ((hold.resolve || hold.macro) && senderUserId && (await lease.stillOwned())) {
+          await step(hold.macro ? 'macro' : 'resolve', async () => {
+            const given = await applyAfterRelease({ ...message, senderUserId }, hold)
+            if (given) assigned.push(given)
+          })
         }
       }
       if (await lease.finish()) ran++
@@ -465,6 +501,19 @@ export async function runHeldReplyFollowUps(options: { maxBatch?: number } = {})
     } finally {
       await lease.stop()
     }
+  }
+  // A macro sent to many conversations gives them to one person: tell them once.
+  const groups = new Map<string, typeof assigned>()
+  for (const given of assigned) {
+    const key = `${given.actor.id}:${given.assignedTo}`
+    groups.set(key, [...(groups.get(key) ?? []), given])
+  }
+  for (const group of groups.values()) {
+    notifyConversationsAssigned(
+      group.map((given) => given.conversation),
+      group[0]!.assignedTo,
+      group[0]!.actor
+    )
   }
   return ran
 }

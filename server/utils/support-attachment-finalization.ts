@@ -247,6 +247,8 @@ export interface CommitMessageWithAttachmentsInput {
    * with attachments.
    */
   holdForUndo?: { ms: number } & SupportReplyHold
+  /** Leave an unowned conversation unassigned: the macro sent with the reply (#41) decides who gets it. */
+  skipClaim?: boolean
 }
 
 /** How many customer messages a conversation has (`support-reply-hold.ts` compares it at release). */
@@ -338,11 +340,13 @@ export async function commitMessageWithAttachments(
         // caller's earlier conversation snapshot. Two agents may have the
         // same unassigned thread open; only the first transaction to change
         // NULL wins, and only that transaction records the claim activity.
-        const [claimed] = await tx
-          .update(conversation)
-          .set({ assigneeUserId: input.userId })
-          .where(and(eq(conversation.id, input.conversationId), isNull(conversation.assigneeUserId)))
-          .returning({ id: conversation.id })
+        const [claimed] = input.skipClaim
+          ? []
+          : await tx
+              .update(conversation)
+              .set({ assigneeUserId: input.userId })
+              .where(and(eq(conversation.id, input.conversationId), isNull(conversation.assigneeUserId)))
+              .returning({ id: conversation.id })
 
         if (claimed) {
           await recordConversationActivity(
@@ -383,6 +387,9 @@ export async function commitMessageWithAttachments(
                     incomingCount: await countIncoming(tx, input.conversationId),
                     startStatus: before.status,
                     startBehaviour: before.behaviour,
+                    ...(hold.macro
+                      ? { startPriority: before.priority, startAssigneeUserId: before.assigneeUserId }
+                      : {}),
                   },
                 }
               : {}),

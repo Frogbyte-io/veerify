@@ -40,6 +40,8 @@ import { notHeldForUndo } from '~/server/utils/support-held-replies'
 import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { isSenderAllowedForProject } from '~/server/utils/sender-enforcement'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
+import { assertMacroFits, loadMacro, macroPatch, resolveMacro } from '~/server/utils/support-macros'
+import type { ResolvedSupportMacro } from '~/lib/support-macros'
 import {
   commitMessageWithAttachments,
   markAttachmentCleanupRequired,
@@ -52,7 +54,31 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 /** Released replies' follow-ups (`support-reply-hold.ts`, imported lazily: it imports the conversation updates). */
 async function runReplyFollowUps() {
   const { runHeldReplyFollowUps } = await import('~/server/utils/support-reply-hold')
-  await runHeldReplyFollowUps()
+  return runHeldReplyFollowUps()
+}
+
+const RELEASE_PASSES = 5
+
+/**
+ * Send replies whose hold ends in `ms` right after it (the per-minute pass is the fallback), then run their follow-ups
+ * (rules, a macro, a resolve) in their own pass, never ahead of sending. `count`: how many replies wait, as one pass
+ * takes a limited number.
+ */
+export function scheduleReplyRelease(ms: number, count = 1): void {
+  const run = async () => {
+    for (let pass = 0; pass < (count > 1 ? RELEASE_PASSES : 1); pass++) {
+      const { processed } = await runOutboundDeliveryWorker()
+      if (!processed) break
+    }
+    for (let pass = 0; pass < (count > 1 ? RELEASE_PASSES : 1); pass++) {
+      if (!(await runReplyFollowUps())) break
+    }
+  }
+  setTimeout(() => {
+    void run().catch((error) => {
+      logger.error('Sending held replies failed', { error: error instanceof Error ? error.message : error })
+    })
+  }, ms + 1000).unref?.()
 }
 
 const logger = createConsola().withTag('veerify').withTag('support-outbound')
@@ -74,11 +100,13 @@ export const conversationReplySchema = z
     fromAddressId: z.string().min(1).optional(),
     behaviour: z.enum(['mail', 'helpdesk']).optional(),
     resolve: z.boolean().optional(),
+    /** The macro this reply came from (#41): its other changes are made once the reply is sent. */
+    macroId: z.string().min(1).optional(),
   })
   .superRefine((value, ctx) => {
     // These only mean something for a reply a customer receives.
     if (value.kind === 'note') {
-      for (const field of ['fromAddressId', 'behaviour', 'resolve'] as const) {
+      for (const field of ['fromAddressId', 'behaviour', 'resolve', 'macroId'] as const) {
         if (value[field] !== undefined) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -131,6 +159,11 @@ export interface CreateConversationReplyParams {
   skipAutomation?: boolean
   /** Hold the reply for Undo (#38): only a person replying in the Inbox can undo, so only that route sets it. */
   holdForUndo?: boolean
+  /**
+   * One of many replies sent by a macro (#41), which the caller already worked out: the caller schedules the release
+   * (`scheduleReplyRelease`) and tells new assignees (`assignedTo`), once for all of them.
+   */
+  bulkMacro?: ResolvedSupportMacro
 }
 
 async function recordAppMessageActivity(
@@ -160,6 +193,8 @@ export async function createConversationReply(params: CreateConversationReplyPar
   /** A reply held for Undo (#38): when its hold ends (database clock) and how long that was from the commit. */
   undoUntil?: string
   undoMs?: number
+  /** Who the macro gave the conversation to, when it did so at once (not held). */
+  assignedTo?: string | null
 }> {
   const { actor, body, existing, sentVia } = params
   const session = { user: actor }
@@ -167,6 +202,12 @@ export async function createConversationReply(params: CreateConversationReplyPar
 
   const isPrivate = body.kind === 'note'
   const isOutgoing = body.kind === 'outgoing'
+  let macro = params.bulkMacro ?? null
+  if (!macro && isOutgoing && body.macroId) {
+    const row = await loadMacro(body.macroId)
+    assertMacroFits(row, existing)
+    macro = await resolveMacro(row, actor.id)
+  }
   const newMessageId = randomUUID()
   let reservation: AttachmentFinalizationReservation[] = []
 
@@ -343,8 +384,10 @@ export async function createConversationReply(params: CreateConversationReplyPar
             resolve: Boolean(body.resolve),
             automation: !params.skipAutomation,
             ...(deferredBehaviour ? { behaviour: deferredBehaviour } : {}),
+            ...(macro ? { macro } : {}),
           }
         : undefined,
+    skipClaim: macro !== null && 'assigneeUserId' in macro.patch,
     message: {
       id: newMessageId,
       kind: body.kind,
@@ -396,20 +439,24 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // an error a client would answer by sending the reply again.
   let resolved = false
   let previous: PreviousConversationStatus | null = null
-  if (isOutgoing && body.resolve && !held) {
+  let assignedTo: string | null = null
+  if (isOutgoing && (body.resolve || macro) && !held) {
     try {
       const [fresh] = await db.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1)
       if (fresh) {
         const result = await updateConversation({
           existing: fresh,
-          patch: { status: 'resolved' },
+          patch: macroPatch(macro, body.resolve),
           actor: session.user,
+          notifyAssignee: !params.bulkMacro,
+          ...(macro ? { macro, tags: { add: macro.addTagIds } } : {}),
         })
-        resolved = result.changed
+        resolved = Boolean(body.resolve) && result.changed && result.previous.status !== 'resolved'
         previous = result.previous
+        assignedTo = result.assignedTo
       }
     } catch (error) {
-      logger.error('Resolving the conversation after a reply failed', {
+      logger.error('Changing the conversation after a reply failed', {
         error: error instanceof Error ? error.message : error,
       })
     }
@@ -420,21 +467,13 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // finishes, the row is still there, `pending`, for the scheduler's next
   // recurring pass to claim.
   if (isOutgoing) {
-    const runWorker = () =>
+    if (!undo) {
       runOutboundDeliveryWorker().catch((error) => {
         logger.error('Outbound delivery worker pass failed', {
           error: error instanceof Error ? error.message : error,
         })
       })
-    // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
-    // Its follow-ups (rules, a resolve) run in their own pass after it, never ahead of sending.
-    if (undo) {
-      setTimeout(() => {
-        void runWorker()
-          .then(() => runReplyFollowUps())
-          .catch(() => {})
-      }, undo.undoMs + 1000).unref?.()
-    } else runWorker()
+    } else if (!params.bulkMacro) scheduleReplyRelease(undo.undoMs)
   }
 
   return {
@@ -442,6 +481,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
     resolved,
     // What the resolve replaced, for its Undo.
     ...(resolved && previous ? { previous } : {}),
+    ...(params.bulkMacro ? { assignedTo } : {}),
     ...(undo ? { undoUntil: undo.undoUntil.toISOString(), undoMs: undo.undoMs } : {}),
   }
 }

@@ -17643,7 +17643,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Write an agent reply or an internal note to a conversation",
-      "description": "Only `outgoing` (customer-visible reply) and `note` (internal-only) kinds may be created here - `incoming` is written by the mail pipeline and `activity` by the system, never by an agent directly. `isPrivate` is derived from `kind` server-side and is never taken from the request body, since a private note rendered as a public reply is the worst failure mode in a support tool. An `outgoing` message atomically claims an unassigned conversation for the replying agent, writes the matching activity, and enqueues the durable outbox delivery in the same transaction; a `note` never claims or dispatches mail.\nThree optional fields apply to `outgoing` messages only (400 for a note). `fromAddressId` sends the reply from one of the inbox's own addresses instead of the default (see `canSendFrom` on `GET /api/support/inboxes/{id}/addresses`); the project sender policy still applies. `behaviour` turns the conversation into plain mail or a support case in the same transaction as the message, with the effects of `PATCH /api/support/conversations/{id}`; if the reply is rejected the type is not changed. `resolve` sets the status to `resolved` after the message is committed, as that PATCH would. The response carries `resolved: true` when it did, and `false` when `resolve` was not requested, the conversation was already resolved, or resolving failed (the message is sent either way). A reply sent with a browser session and no attachments is held for Undo: `undoUntil` and `undoMs` say when the hold ends, and until then the reply changes nothing else on the conversation; its resolve (`resolved` is then false) and its reply times, auto-claim and rules apply when the hold ends.\n",
+      "description": "Only `outgoing` (customer-visible reply) and `note` (internal-only) kinds may be created here - `incoming` is written by the mail pipeline and `activity` by the system, never by an agent directly. `isPrivate` is derived from `kind` server-side and is never taken from the request body, since a private note rendered as a public reply is the worst failure mode in a support tool. An `outgoing` message atomically claims an unassigned conversation for the replying agent, writes the matching activity, and enqueues the durable outbox delivery in the same transaction; a `note` never claims or dispatches mail.\nFour optional fields apply to `outgoing` messages only (400 for a note). `fromAddressId` sends the reply from one of the inbox's own addresses instead of the default (see `canSendFrom` on `GET /api/support/inboxes/{id}/addresses`); the project sender policy still applies. `behaviour` turns the conversation into plain mail or a support case in the same transaction as the message, with the effects of `PATCH /api/support/conversations/{id}`; if the reply is rejected the type is not changed. `resolve` sets the status to `resolved` after the message is committed, as that PATCH would. The response carries `resolved: true` when it did, and `false` when `resolve` was not requested, the conversation was already resolved, or resolving failed (the message is sent either way). A reply sent with a browser session and no attachments is held for Undo: `undoUntil` and `undoMs` say when the hold ends, and until then the reply changes nothing else on the conversation; its resolve (`resolved` is then false) and its reply times, auto-claim and rules apply when the hold ends. `macroId` names the Inbox macro the reply came from: its changes (status, priority, assignee, tags) are made once the reply is sent, together and with one activity message. The text is `body` as sent, not the macro's.\n",
       "operationId": "createSupportConversationMessage",
       "parameters": [
         {
@@ -17711,6 +17711,10 @@ export const openapiPaths = {
                 "resolve": {
                   "type": "boolean",
                   "description": "Resolve the conversation after sending; outgoing only"
+                },
+                "macroId": {
+                  "type": "string",
+                  "description": "A macro of the conversation's project, whose changes go with this reply; outgoing only"
                 }
               }
             }
@@ -17722,13 +17726,13 @@ export const openapiPaths = {
           "description": "Message created: `{ message, resolved, previous?, undoUntil?, undoMs? }`; `previous` is the status and snoozedUntil the resolve replaced"
         },
         "400": {
-          "description": "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note"
+          "description": "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour`, `resolve` or `macroId` on a note"
         },
         "403": {
           "description": "Not a member of this inbox or a project admin"
         },
         "404": {
-          "description": "Conversation not found"
+          "description": "Conversation or macro not found"
         },
         "409": {
           "description": "The inbox has no sending address, the contact has no email address, or (project sender policy) the inbox's From address is on a domain the project has not verified (SENDER_NOT_VERIFIED)"
@@ -18069,7 +18073,7 @@ export const openapiPaths = {
         "Support"
       ],
       "summary": "Change many conversations at once",
-      "description": "Applies one change to up to 100 conversations, which may be in different inboxes and projects: `patch` (status, snooze, priority, assignee, Spam, Trash), `addTagId` or `removeTagId`; send exactly one of the three. Each conversation is checked and written on its own exactly like the single-conversation routes (inbox access, activity, SLA, automation, realtime), and a failing one does not stop the others. An item's own `patch` overrides the shared one. Someone who is assigned several conversations by one request gets one notification. For Undo, each result carries `previous` (what the change replaced), and an item may carry `expect`: the conversation is skipped with 409 unless it still has those values, and no assignment notification is sent. Works with a session cookie or a personal API key.\n",
+      "description": "Applies one change to up to 100 conversations, which may be in different inboxes and projects: `patch` (status, snooze, priority, assignee, Spam, Trash), `addTagId`, `removeTagId` or `macroId`; send exactly one of them. Each conversation is checked and written on its own exactly like the single-conversation routes (inbox access, activity, SLA, automation, realtime), and a failing one does not stop the others. An item's own `patch` overrides the shared one. Someone who is assigned several conversations by one request gets one notification. For Undo, each result carries `previous` (what the change replaced), and an item may carry `expect`: the conversation is skipped with 409 unless it still has those values, and no assignment notification is sent. `macroId` runs an Inbox macro (`GET /api/support/macros`) on conversations of its project: its changes are made together, with one activity message, and each result carries `addedTagIds` (undo with the item's `patch` and `removeTagIds`). A macro with a reply needs `sendReply`: true emails the reply to every conversation's customer, false makes only the other changes. Sent with a browser session, the replies are held for Undo (`undoMs`; take them back with `POST /api/support/conversations/bulk/undo-replies`) and the macro's other changes are made when they go out; with an API key both happen at once. Works with a session cookie or a personal API key.\n",
       "operationId": "bulkUpdateSupportConversations",
       "security": [
         {
@@ -18105,6 +18109,14 @@ export const openapiPaths = {
                       "patch": {
                         "type": "object",
                         "description": "This conversation's own values, over the shared patch"
+                      },
+                      "removeTagIds": {
+                        "type": "array",
+                        "maxItems": 10,
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Tags to take off this conversation, with or without a patch (Undo of a macro)"
                       },
                       "expect": {
                         "type": "object",
@@ -18185,6 +18197,18 @@ export const openapiPaths = {
                 },
                 "removeTagId": {
                   "type": "string"
+                },
+                "macroId": {
+                  "type": "string"
+                },
+                "sendReply": {
+                  "type": "boolean",
+                  "description": "Required with a macro that has a reply"
+                },
+                "macroUpdatedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "The macro's updatedAt as you read it: 409 when it was edited since"
                 }
               }
             }
@@ -18193,10 +18217,83 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "`{ results: [{ conversationId, ok, changed?, previous?, error? }], succeeded, failed }`; `changed` is false when the conversation already was that way"
+          "description": "`{ results: [{ conversationId, ok, changed?, previous?, addedTagIds?, messageId?, undoMs?, error? }], succeeded, failed, macro? }`; `macro` is what a macro set (`{ id, name, patch, addTagIds }`); `changed` is false when the conversation already was that way"
         },
         "400": {
-          "description": "Validation failed (more than 100 items, a conversation listed twice, not exactly one kind of change)"
+          "description": "Validation failed (more than 100 items, a conversation listed twice, not exactly one kind of change, a macro with a reply without `sendReply`)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of the macro's project"
+        },
+        "404": {
+          "description": "Macro not found"
+        },
+        "409": {
+          "description": "The macro was edited since `macroUpdatedAt`"
+        }
+      }
+    }
+  },
+  "/api/support/conversations/bulk/undo-replies": {
+    "post": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Undo several replies that are still waiting to be sent",
+      "description": "Takes back up to 100 held replies, e.g. the ones a macro sent to several conversations (`messageId` of each result of `POST /api/support/conversations/bulk`). Each one is checked like `POST /api/support/conversations/{id}/messages/{messageId}/undo`: only its author, only before its hold ends.\n",
+      "operationId": "undoSupportReplies",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "items"
+              ],
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "conversationId",
+                      "messageId"
+                    ],
+                    "properties": {
+                      "conversationId": {
+                        "type": "string"
+                      },
+                      "messageId": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ results: [{ conversationId, ok, error? }], succeeded, failed }`; error code `ALREADY_SENT` when it was too late"
+        },
+        "400": {
+          "description": "Validation failed"
         },
         "401": {
           "description": "Not authenticated"
@@ -19179,6 +19276,247 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Inbox not found"
+        }
+      }
+    }
+  },
+  "/api/support/macros": {
+    "get": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "List a project's Inbox macros",
+      "description": "A macro bundles changes to a conversation (`actions`) with an optional `reply`. Run one through `POST /api/support/conversations/bulk` (`macroId`), or send an edited reply with `POST /api/support/conversations/{id}/messages` (`macroId`).\n",
+      "operationId": "listSupportMacros",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ macros: [{ id, projectId, name, actions, reply, assigneeName, tags, updatedAt }] }`"
+        },
+        "403": {
+          "description": "Not a member of the project"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Create an Inbox macro",
+      "description": "Anyone who can open the project can create, edit and delete its macros. A macro needs a reply or at least one change.",
+      "operationId": "createSupportMacro",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "projectId",
+                "name",
+                "actions"
+              ],
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "actions": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "pending",
+                        "snoozed",
+                        "resolved",
+                        "closed"
+                      ],
+                      "description": "snoozed: until the customer replies"
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "low",
+                        "normal",
+                        "high",
+                        "urgent"
+                      ],
+                      "nullable": true,
+                      "description": "null clears it"
+                    },
+                    "assignTo": {
+                      "type": "string",
+                      "description": "`me` (whoever runs the macro), `none` (unassign) or a user id"
+                    },
+                    "addTagIds": {
+                      "type": "array",
+                      "maxItems": 10,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "reply": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 50000,
+                  "description": "Emailed to the customer; `{{contact.name}}` and `{{agent.name}}` are filled in"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ macro }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Not a member of the project"
+        },
+        "409": {
+          "description": "A macro with this name already exists in the project"
+        }
+      }
+    }
+  },
+  "/api/support/macros/{id}": {
+    "delete": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Delete an Inbox macro",
+      "description": "Conversations it was run on stay as they are.",
+      "operationId": "deleteSupportMacro",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Macro deleted"
+        },
+        "403": {
+          "description": "Not a member of the project"
+        },
+        "404": {
+          "description": "Macro not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Update an Inbox macro",
+      "description": "Replaces the fields sent; `actions` is replaced as a whole. Same body as creating one, without `projectId`.",
+      "operationId": "updateSupportMacro",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "actions": {
+                  "type": "object",
+                  "description": "`status`, `priority`, `assignTo`, `addTagIds`"
+                },
+                "reply": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 50000
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ macro }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Not a member of the project"
+        },
+        "404": {
+          "description": "Macro not found"
+        },
+        "409": {
+          "description": "A macro with this name already exists in the project"
         }
       }
     }

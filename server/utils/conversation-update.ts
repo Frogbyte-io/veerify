@@ -4,14 +4,22 @@
  * can switch the type before a reply is committed and resolve the conversation
  * after it.
  */
-import { eq } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
-import { contact, conversation, conversationTag } from '~/server/database/schema/support'
+import {
+  contact,
+  conversation,
+  conversationMessage,
+  conversationTag,
+  supportTag,
+} from '~/server/database/schema/support'
 import {
   diffConversationPatch,
   recordConversationActivity,
   recordConversationStatusEvent,
+  recordMacroActivity,
   type ConversationChange,
   type ConversationPatch,
 } from '~/server/utils/conversation-activity'
@@ -174,6 +182,7 @@ async function slaColumnsForUpdate(
   locked: ConversationRow,
   updates: Record<string, unknown>,
   folderChanges: { to: unknown }[],
+  tagsChanged: boolean,
   now: Date
 ): Promise<Record<string, unknown>> {
   // Behaviour and folders after this patch, which decide whether an SLA applies.
@@ -191,6 +200,10 @@ async function slaColumnsForUpdate(
   // (or Trash) without one assigns it now.
   const assignSlaOnRestore =
     folderChanges.some((change) => !change.to) && !locked.slaPolicyId && helpdeskAppliesTo(next)
+  // SLA policies can match on tags. Only a reply someone still waits for gets a new next-reply deadline.
+  if (tagsChanged && !assignSlaOnRestore) {
+    return resolveSlaColumns(locked, next, now, Boolean(locked.nextResponseDueAt), tx)
+  }
   if (updates.priority === undefined && !assignSlaOnRestore) return {}
   return resolveSlaColumns(locked, next, now, assignSlaOnRestore ? Boolean(locked.firstResponseAt) : undefined, tx)
 }
@@ -216,6 +229,64 @@ export function notifyConversationAssigned(
   })
 }
 
+/** The same for several conversations given to one person at once: one notification, not one each. */
+export function notifyConversationsAssigned(
+  rows: ConversationRow[],
+  assigneeUserId: string,
+  actor: { id: string; name?: string | null }
+): void {
+  if (rows.length === 1) return notifyConversationAssigned(rows[0]!, assigneeUserId, actor)
+  void notifyUser(assigneeUserId, {
+    type: 'conversation_assigned',
+    title: `${rows.length} conversations were assigned to you`,
+    link: '/inbox?view=assigned-to-me',
+    actorUserId: actor.id,
+    actorName: actor.name ?? undefined,
+  })
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Add and remove tags of the locked conversation; returns the ones that changed. `tags` are the locked tag rows, so a
+ * tag that was deleted, or belongs to another project, is skipped.
+ */
+async function changeTags(
+  tx: Tx,
+  conversationId: string,
+  tags: { id: string; name: string }[],
+  change: { add?: string[]; remove?: string[] }
+) {
+  const pick = (ids: string[] = []) => tags.filter((tag) => ids.includes(tag.id))
+  const add = pick(change.add)
+  const remove = pick(change.remove)
+  const inserted = add.length
+    ? await tx
+        .insert(conversationTag)
+        .values(add.map((tag) => ({ id: randomUUID(), conversationId, tagId: tag.id, createdAt: new Date() })))
+        .onConflictDoNothing()
+        .returning({ tagId: conversationTag.tagId })
+    : []
+  const deleted = remove.length
+    ? await tx
+        .delete(conversationTag)
+        .where(
+          and(
+            eq(conversationTag.conversationId, conversationId),
+            inArray(
+              conversationTag.tagId,
+              remove.map((tag) => tag.id)
+            )
+          )
+        )
+        .returning({ tagId: conversationTag.tagId })
+    : []
+  return {
+    added: add.filter((tag) => inserted.some((row) => row.tagId === tag.id)),
+    removed: remove.filter((tag) => deleted.some((row) => row.tagId === tag.id)),
+  }
+}
+
 /** The status a change replaced, read under its lock: what Undo puts back (#241). */
 export type PreviousConversationStatus = Pick<ConversationRow, 'status' | 'snoozedUntil'>
 
@@ -233,15 +304,38 @@ export async function updateConversation(input: {
   notifyAssignee?: boolean
   /**
    * Checked with the conversation row locked, in the update's transaction: false changes nothing (a deferred change
-   * whose intent went stale, e.g. a held reply's "send and resolve", #38).
+   * whose intent went stale, e.g. a held reply's "send and resolve", #38). A patch replaces the one asked for: the
+   * part of it that still holds.
    */
-  guard?: (locked: ConversationRow, tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<boolean>
-}): Promise<{ conversation: ConversationRow; changed: boolean; previous: PreviousConversationStatus }> {
-  const { existing, patch, actor } = input
+  guard?: (locked: ConversationRow, tx: Tx) => Promise<boolean | ConversationUpdatePatch>
+  /** Tags changed in the same transaction. */
+  tags?: { add?: string[]; remove?: string[] }
+  /** The macro these changes come from (#41): one activity message for all of them. */
+  macro?: { id: string; name: string }
+}): Promise<{
+  conversation: ConversationRow
+  changed: boolean
+  previous: PreviousConversationStatus
+  /** The tags this added. */
+  addedTagIds: string[]
+  /** Who was given the conversation by this change, unless they did it themselves. */
+  assignedTo: string | null
+}> {
+  const { existing, actor } = input
   const conversationId = existing.id
 
   const now = new Date()
   const result = await db.transaction(async (tx) => {
+    // Tags before the conversation, the order deleting a tag takes them in.
+    const tagIds = [...(input.tags?.add ?? []), ...(input.tags?.remove ?? [])]
+    const tags = tagIds.length
+      ? await tx
+          .select({ id: supportTag.id, name: supportTag.name })
+          .from(supportTag)
+          .where(and(inArray(supportTag.id, tagIds), eq(supportTag.projectId, existing.projectId)))
+          .orderBy(asc(supportTag.id))
+          .for('key share')
+      : []
     // `existing` was read before this transaction. A customer reply or the snooze wake may have changed the status
     // since (#39), so the row is locked and everything is worked out from it, "nothing to change" included (#241): a
     // reopen that already happened is not recorded twice, and a new wake time never lands on a conversation that is
@@ -254,19 +348,21 @@ export async function updateConversation(input: {
         data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
       })
     }
-    if (input.guard && !(await input.guard(locked, tx)))
-      return { row: locked, previous: locked, changes: [], changed: false }
+    const unchanged = { row: locked, previous: locked, changes: [], changed: false, addedTagIds: [] }
+    const guarded = input.guard ? await input.guard(locked, tx) : true
+    if (!guarded) return unchanged
+    const patch = guarded === true ? input.patch : guarded
     if ('snoozedUntil' in patch && !('status' in patch) && locked.status !== 'snoozed') {
       throw snoozeEndedError()
     }
     const fresh = diffConversationPatch(locked, patch, now)
     const freshFolders = diffFolderPatch(locked, patch, now)
     const rowUpdates = { ...fresh.updates, ...freshFolders.updates }
-    if (Object.keys(rowUpdates).length === 0) {
-      return { row: locked, previous: locked, changes: [], changed: false }
-    }
+    const { added, removed } = await changeTags(tx, conversationId, tags, input.tags ?? {})
+    const tagsChanged = added.length + removed.length > 0
+    if (Object.keys(rowUpdates).length === 0 && !tagsChanged) return unchanged
 
-    const slaColumns = await slaColumnsForUpdate(tx, locked, rowUpdates, freshFolders.changes, now)
+    const slaColumns = await slaColumnsForUpdate(tx, locked, rowUpdates, freshFolders.changes, tagsChanged, now)
 
     const slaPause = rowUpdates.status === 'pending' && locked.status !== 'pending' ? { slaPausedAt: now } : {}
     const [row] = await tx
@@ -283,7 +379,35 @@ export async function updateConversation(input: {
 
     // Same transaction as the update it describes, so the two can never
     // diverge.
-    await recordConversationActivity(tx, conversationId, fresh.changes, actor.id)
+    if (input.macro) {
+      await recordMacroActivity(tx, {
+        conversationId,
+        macro: input.macro,
+        changes: fresh.changes,
+        addedTags: added.map((tag) => tag.name),
+        actorUserId: actor.id,
+      })
+    } else {
+      await recordConversationActivity(tx, conversationId, fresh.changes, actor.id)
+      const tagLines = [
+        ...added.map((tag) => `Added the tag ${tag.name}.`),
+        ...removed.map((tag) => `Removed the tag ${tag.name}.`),
+      ]
+      if (tagLines.length) {
+        await tx.insert(conversationMessage).values(
+          tagLines.map((body) => ({
+            id: randomUUID(),
+            conversationId,
+            kind: 'activity',
+            body,
+            senderKind: 'system',
+            senderUserId: actor.id,
+            isPrivate: true,
+            createdAt: new Date(),
+          }))
+        )
+      }
+    }
     await recordFolderActivity(tx, conversationId, freshFolders.changes, actor.id)
 
     const statusChange = fresh.changes.find((change) => change.field === 'status')
@@ -299,19 +423,26 @@ export async function updateConversation(input: {
       })
     }
 
-    return { row, previous: locked, changes: fresh.changes, changed: true }
+    return {
+      row,
+      previous: locked,
+      changes: fresh.changes,
+      changed: true,
+      addedTagIds: added.map((tag) => tag.id),
+    }
   })
   const previous = { status: result.previous.status, snoozedUntil: result.previous.snoozedUntil }
-  if (!result.changed) return { conversation: result.row, changed: false, previous }
+  if (!result.changed) {
+    return { conversation: result.row, changed: false, previous, addedTagIds: [], assignedTo: null }
+  }
   const updated = result.row
   const changes = result.changes
 
   await announceConversationUpdated(existing, actor.id)
 
   const assigneeChange = changes.find((change) => change.field === 'assigneeUserId')
-  if (assigneeChange?.to && assigneeChange.to !== actor.id && input.notifyAssignee !== false) {
-    notifyConversationAssigned(existing, assigneeChange.to, actor)
-  }
+  const assignedTo = assigneeChange?.to && assigneeChange.to !== actor.id ? assigneeChange.to : null
+  if (assignedTo && input.notifyAssignee !== false) notifyConversationAssigned(existing, assignedTo, actor)
 
-  return { conversation: updated, changed: true, previous }
+  return { conversation: updated, changed: true, previous, addedTagIds: result.addedTagIds, assignedTo }
 }

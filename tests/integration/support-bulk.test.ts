@@ -34,6 +34,7 @@ vi.stubGlobal('createError', (input: Record<string, unknown>) =>
 )
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireAuth: async () => ({ user: { id: state.userId, name: 'Agent' } }),
+  isCredentialPrincipal: () => false,
 }))
 vi.mock('~/server/utils/support-realtime', () => ({
   publishConversationEvent: async (event: { conversationId: string }) => void state.events.push(event),
