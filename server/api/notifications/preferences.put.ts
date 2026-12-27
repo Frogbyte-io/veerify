@@ -34,7 +34,7 @@
  *               orderUpdates: { type: boolean, description: "Parcels of things you asked for or ordered" }
  *               taskReminderHour: { type: integer, minimum: 0, maximum: 23, description: "Local hour due-date reminders are sent at (default 9)" }
  *               taskReminderTimeZone: { type: string, description: "IANA timezone of due-date reminders, e.g. Europe/Oslo" }
- *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email (team admins only receive it)" }
+ *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email, with the week's recommended actions on Mondays (team admins only receive it)" }
  *             additionalProperties:
  *               type: boolean
  *               description: "Delivery channel of a row: <preference>Push or <preference>Email, e.g. taskAssignedEmail. Push is offered on every row with a switch; Email on taskAssigned and taskDueReminders. Emails are collected for 10 minutes and sent as one message."

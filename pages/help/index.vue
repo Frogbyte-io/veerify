@@ -225,6 +225,21 @@
             </div>
 
             <div class="flex items-start gap-3">
+              <Icon name="lucide:list-checks" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+              <div>
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Recommendations</h4>
+                <p class="text-[13px] text-muted-foreground">
+                  A short list of what to do next, worked out from your AI visibility, site audit, mentions, launch kit
+                  and search data. The most useful come first. Mark them done, snooze or dismiss them; they close by
+                  themselves when the problem is gone. The Marketing digest has the week's list on Mondays.
+                  <NuxtLink to="/marketing/recommendations" class="text-primary hover:underline">
+                    Open recommendations
+                  </NuxtLink>
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-start gap-3">
               <Icon name="lucide:sparkles" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
                 <h4 class="mb-0.5 text-sm font-medium text-card-foreground">AI visibility</h4>

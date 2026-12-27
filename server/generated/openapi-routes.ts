@@ -5337,6 +5337,168 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/marketing/projects/{projectId}/recommendations": {
+    "get": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "What to do next to be found more, ranked",
+      "description": "Worked out from the data Marketing already has: AI visibility, the site audit, unanswered opportunities, the launch kit and Search Console. `open` is ranked by impact and how sure the data is; `thisWeek` holds the ids of the few to start with. A recommendation closes by itself when the data shows the problem is gone (`closedBy: data`). `impact` and `effort` are 1 (low) to 3 (high); `actionUrl` is a path in the dashboard. `evidence` was written by your own AI key when `reworded` is true, and only when `aiWording` is on.\n",
+      "operationId": "listMarketingRecommendations",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ open, thisWeek, snoozed, closed (latest 20), aiWording, canManage }"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Marketing is not enabled": null
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/recommendations/{recommendationId}": {
+    "patch": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Mark a recommendation done, dismiss, snooze or reopen it",
+      "description": "A dismissed one returns only when the problem at least doubles or something new joins it. A done one returns only when data measured well after that still shows the problem. Snooze with `status: open` and `snoozeDays`; `status: open` alone reopens it or ends the snooze.\n",
+      "operationId": "updateMarketingRecommendation",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "recommendationId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "done",
+                    "dismissed"
+                  ]
+                },
+                "snoozeDays": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 90
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The recommendation"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Marketing is not enabled": null
+        },
+        "404": {
+          "description": "Recommendation or marketing site not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/recommendations/settings": {
+    "put": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Turn AI wording of recommendations on or off",
+      "description": "Off by default. When on, the workspace's own AI key rewords the evidence of this week's recommendations, now and before the Monday email, within its monthly budget. The recommendations and their order never depend on it.\n",
+      "operationId": "updateMarketingRecommendationSettings",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "aiWording"
+              ],
+              "properties": {
+                "aiWording": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ aiWording }"
+        },
+        "403": {
+          "description": "Project admin required",
+          "or Marketing is not enabled": null
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        },
+        "409": {
+          "description": "No usable AI key, or its budget is reached; the setting stays off"
+        },
+        "429": {
+          "description": "Too many attempts"
+        },
+        "502": {
+          "description": "The AI provider failed; the setting stays off"
+        }
+      }
+    }
+  },
   "/api/marketing/projects/{projectId}/reviews/requests": {
     "get": {
       "tags": [
@@ -8073,7 +8235,7 @@ export const openapiPaths = {
                 },
                 "marketingDigest": {
                   "type": "boolean",
-                  "description": "Daily Marketing mentions digest email (team admins only receive it)"
+                  "description": "Daily Marketing mentions digest email, with the week's recommended actions on Mondays (team admins only receive it)"
                 }
               },
               "additionalProperties": {

@@ -84,6 +84,8 @@ export const marketingSite = pgTable(
     // Consecutive failed re-checks; the site is unverified at 2
     verificationFailures: integer('verification_failures').default(0).notNull(),
     lastVerificationError: text('last_verification_error'),
+    // The workspace's own AI key may reword recommendations (#61); off unless someone turns it on
+    aiRecommendations: boolean('ai_recommendations').default(false).notNull(),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
   },
@@ -761,5 +763,50 @@ export const competitorChange = pgTable(
     siteUnseenIdx: index('competitor_change_site_unseen_idx')
       .on(table.siteId)
       .where(sql`${table.seenAt} IS NULL`),
+  })
+)
+
+export type RecommendationStatus = 'open' | 'done' | 'dismissed'
+
+// What to do next for a site (#61). Written by `syncRecommendations` from rules over the other tables; people only
+// decide its status.
+export const marketingRecommendation = pgTable(
+  'marketing_recommendation',
+  {
+    id: text('id').primaryKey(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => marketingSite.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    rule: text('rule').notNull(),
+    title: text('title').notNull(),
+    evidence: text('evidence').notNull(),
+    impact: integer('impact').notNull(),
+    effort: integer('effort').notNull(),
+    confidence: doublePrecision('confidence').notNull(),
+    actionUrl: text('action_url').notNull(),
+    weight: doublePrecision('weight').notNull(),
+    subjects: text('subjects')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    dataAt: timestamp('data_at').notNull(),
+    // Reworded evidence, shown only while `ai_evidence_for` is still the evidence
+    aiEvidence: text('ai_evidence'),
+    aiEvidenceFor: text('ai_evidence_for'),
+    status: text('status').$type<RecommendationStatus>().default('open').notNull(),
+    snoozedUntil: timestamp('snoozed_until'),
+    // Size and subjects when someone dismissed it: it returns only when they grow
+    decidedWeight: doublePrecision('decided_weight'),
+    decidedSubjects: text('decided_subjects').array(),
+    closedAt: timestamp('closed_at'),
+    // 'data': the problem was gone; 'user': someone decided
+    closedBy: text('closed_by').$type<'data' | 'user'>(),
+    updatedByUserId: text('updated_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => ({
+    uniqueKey: uniqueIndex('marketing_recommendation_site_key_idx').on(table.siteId, table.key),
   })
 )

@@ -642,6 +642,9 @@ interface MarketingMentionsDigestOptions {
     url: string
   }>
   mentionsUrl: string
+  /** The week's recommended actions, on Mondays (#61) */
+  actions?: Array<{ title: string; evidence: string; url: string }>
+  actionsUrl?: string
 }
 
 const MENTION_KIND_LABELS = {
@@ -665,9 +668,13 @@ export function marketingMentionsDigestTemplate({
   counts,
   items,
   mentionsUrl,
+  actions = [],
+  actionsUrl = mentionsUrl,
 }: MarketingMentionsDigestOptions) {
   const total = counts.mention + counts.competitor + counts.opportunity
-  const subject = `${total} new ${total === 1 ? 'mention' : 'mentions'} for ${productName}`
+  const actionsLabel = `${actions.length} ${actions.length === 1 ? 'thing' : 'things'} to do this week`
+  const mentionsLabel = `${total} new ${total === 1 ? 'mention' : 'mentions'}`
+  const subject = `${[...(total > 0 ? [mentionsLabel] : []), ...(actions.length ? [actionsLabel] : [])].join(', ')} for ${productName}`
 
   const countKinds = (Object.keys(MENTION_KIND_LABELS) as Array<keyof typeof MENTION_KIND_LABELS>).filter(
     (kind) => counts[kind] > 0
@@ -689,18 +696,35 @@ export function marketingMentionsDigestTemplate({
     })
     .join('')
 
-  const html = `
-    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
-      <h2 style="color:#1a1a1a">New mentions for ${escapeHtml(productName)}</h2>
+  const actionsHtml = actions
+    .map((action) => {
+      const href = safeHttpUrl(action.url)
+      const title = escapeHtml(action.title)
+      return `<li style="margin:0 0 14px 0">
+        <div style="font-weight:600;color:#1a1a1a">${href ? `<a href="${escapeHtml(href)}" style="color:#6366f1;text-decoration:none">${title}</a>` : title}</div>
+        <div style="color:#555;font-size:14px">${escapeHtml(action.evidence)}</div>
+      </li>`
+    })
+    .join('')
+
+  const mentionsPart = `<h2 style="color:#1a1a1a">New mentions for ${escapeHtml(productName)}</h2>
       <p style="color:#444">${countKinds.map((kind) => `${counts[kind]} ${MENTION_KIND_LABELS[kind].toLowerCase()}`).join(' &middot; ')}</p>
       <ul style="padding-left:18px;margin:16px 0">${itemsHtml}</ul>
-      <p><a href="${escapeHtml(mentionsUrl)}" style="color:#6366f1">Open the mentions inbox</a></p>
+      <p><a href="${escapeHtml(mentionsUrl)}" style="color:#6366f1">Open the mentions inbox</a></p>`
+  const actionsPart = `<h2 style="color:#1a1a1a">To do this week for ${escapeHtml(productName)}</h2>
+      <ol style="padding-left:18px;margin:16px 0">${actionsHtml}</ol>
+      <p><a href="${escapeHtml(actionsUrl)}" style="color:#6366f1">See all recommendations</a></p>`
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      ${actions.length ? actionsPart : ''}
+      ${total > 0 ? mentionsPart : ''}
       <hr style="border:none;border-top:1px solid #eee;margin:24px 0"/>
       <p style="color:#999;font-size:12px">Powered by Veerify</p>
     </div>
   `
 
-  const text = `New mentions for ${productName}
+  const mentionsText = `New mentions for ${productName}
 
 ${countKinds.map((kind) => `${counts[kind]} ${MENTION_KIND_LABELS[kind].toLowerCase()}`).join(', ')}
 
@@ -711,7 +735,14 @@ ${items
   )
   .join('\n')}
 
-Open the mentions inbox: ${mentionsUrl}
+Open the mentions inbox: ${mentionsUrl}`
+  const actionsText = `To do this week for ${productName}
+
+${actions.map((action, index) => `${index + 1}. ${action.title}\n   ${action.evidence}\n   ${action.url}`).join('\n')}
+
+See all recommendations: ${actionsUrl}`
+
+  const text = `${[...(actions.length ? [actionsText] : []), ...(total > 0 ? [mentionsText] : [])].join('\n\n')}
 `
 
   return { subject, html, text }

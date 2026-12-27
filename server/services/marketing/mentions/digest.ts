@@ -5,6 +5,10 @@ import { member, user } from '~/server/database/schema/auth'
 import { projectMember } from '~/server/database/schema/feedback'
 import { marketingUsage, mention, type MentionKind } from '~/server/database/schema/marketing'
 import { SOCIAL_SOURCES } from '~/server/services/social-sources'
+import {
+  loadWeeklyRecommendations,
+  type DigestRecommendation,
+} from '~/server/services/marketing/recommendations/digest'
 import { currentPeriod } from '~/server/utils/marketing-usage'
 import { sqlTimestamp } from '~/server/utils/sql-timestamp'
 import { createLogger } from '~/server/utils/logger'
@@ -59,6 +63,11 @@ export interface DigestDeps {
   /** Sites with at least one new mention since `since` (a cheap prefilter) */
   loadSitesWithNewMentions?: (since: Date) => Promise<Set<string>>
   loadDigestContents?: (siteIds: string[], since: Date) => Promise<Map<string, DigestContent>>
+  /** This week's recommended actions per site; asked on Mondays only */
+  loadRecommendations?: (
+    sites: { siteId: string; organizationId: string }[],
+    now: Date
+  ) => Promise<Map<string, DigestRecommendation[]>>
   loadAdminEmailsForProjects?: (targets: DigestTarget[]) => Promise<Map<string, string[]>>
   sendEmail?: typeof sendMarketingMentionsDigestEmail
   baseUrl?: string
@@ -85,6 +94,11 @@ export function digestDate(now: Date): string {
 
 export function digestMetric(date: string, projectId?: string): string {
   return projectId ? `digest:${date}:${projectId}` : `digest:${date}`
+}
+
+/** Mondays (UTC) the digest also has the week's recommended actions, with or without new mentions (#61). */
+export function hasWeeklyActions(now: Date): boolean {
+  return now.getUTCDay() === 1
 }
 
 /** End of the 24 h window: 07:00 UTC of the run's date (or `now` before that), stable across resumed runs. */
@@ -252,7 +266,8 @@ export async function loadAdminEmailsForProjects(targets: DigestTarget[]): Promi
 }
 
 /**
- * Emails each project's admins the mentions that arrived in the last 24 hours.
+ * Emails each project's admins the mentions that arrived in the last 24 hours, and on Mondays the week's
+ * recommended actions.
  *
  * Multi-replica safe and resumable. Each (project, UTC date) is claimed in `marketing_usage`
  * (`digest:<date>`, INSERT ... ON CONFLICT DO NOTHING RETURNING) before anything is sent, so two
@@ -277,6 +292,7 @@ export async function sendMentionsDigests(
   const ledger = deps.ledger ?? dbLedger
   const loadSitesWithMentions = deps.loadSitesWithNewMentions ?? loadSitesWithNewMentions
   const loadContents = deps.loadDigestContents ?? loadDigestContents
+  const loadRecommendations = deps.loadRecommendations ?? loadWeeklyRecommendations
   const loadEmails = deps.loadAdminEmailsForProjects ?? loadAdminEmailsForProjects
   const send = deps.sendEmail ?? sendMarketingMentionsDigestEmail
   const baseUrl = (deps.baseUrl ?? process.env.BETTER_AUTH_URL ?? 'http://localhost:3000').replace(/\/+$/, '')
@@ -290,7 +306,10 @@ export async function sendMentionsDigests(
   }
 
   const withMentions = await loadSitesWithMentions(since)
-  const sites = (await store.loadVerifiedSites()).filter((site) => isMarketingOn(site) && withMentions.has(site.siteId))
+  const weekly = hasWeeklyActions(now)
+  const sites = (await store.loadVerifiedSites()).filter(
+    (site) => isMarketingOn(site) && (weekly || withMentions.has(site.siteId))
+  )
   // One site per project, so claiming per project is claiming per site
   const sitesByProject = new Map<string, typeof sites>()
   for (const site of sites) sitesByProject.set(site.projectId, [...(sitesByProject.get(site.projectId) ?? []), site])
@@ -319,11 +338,18 @@ export async function sendMentionsDigests(
     const failedProjects: string[] = []
     try {
       const batchSites = claimedProjects.flatMap((projectId) => sitesByProject.get(projectId) ?? [])
-      const [contents, emails] = await Promise.all([
+      const [contents, recommendations, emails] = await Promise.all([
         loadContents(
           batchSites.map((site) => site.siteId),
           since
         ),
+        weekly
+          ? loadRecommendations(batchSites, now).catch((error) => {
+              // The mentions still go out
+              logger.error('Weekly actions failed', { error: error instanceof Error ? error.message : 'unknown' })
+              return new Map<string, DigestRecommendation[]>()
+            })
+          : new Map<string, DigestRecommendation[]>(),
         loadEmails(claimedProjects.map(targetOf)),
       ])
 
@@ -331,16 +357,36 @@ export async function sendMentionsDigests(
       const jobs: Job[] = []
       for (const projectId of claimedProjects) {
         for (const site of sitesByProject.get(projectId) ?? []) {
-          const content = contents.get(site.siteId)
-          if (!content) continue
+          const content = contents.get(site.siteId) ?? {
+            counts: { mention: 0, competitor: 0, opportunity: 0 },
+            items: [],
+          }
           const total = content.counts.mention + content.counts.competitor + content.counts.opportunity
-          if (total === 0) continue
-          const mentionsUrl = `${baseUrl}/marketing/mentions?project=${encodeURIComponent(site.projectSlug)}`
+          const actions = recommendations.get(site.siteId) ?? []
+          if (total === 0 && actions.length === 0) continue
+          const inProject = (path: string) => {
+            const url = new URL(path, `${baseUrl}/`)
+            url.searchParams.set('project', site.projectSlug)
+            return url.toString()
+          }
+          const mentionsUrl = inProject('/marketing/mentions')
           for (const to of emails.get(projectId) ?? []) {
             jobs.push({
               projectId,
               siteId: site.siteId,
-              payload: { to, productName: site.projectName, counts: content.counts, items: content.items, mentionsUrl },
+              payload: {
+                to,
+                productName: site.projectName,
+                counts: content.counts,
+                items: content.items,
+                mentionsUrl,
+                actions: actions.map(({ title, evidence, actionUrl }) => ({
+                  title,
+                  evidence,
+                  url: inProject(actionUrl),
+                })),
+                actionsUrl: inProject('/marketing/recommendations'),
+              },
             })
           }
         }

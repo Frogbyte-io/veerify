@@ -456,6 +456,8 @@ interface MarketingMentionsDigestEmailOptions {
     url: string
   }>
   mentionsUrl: string
+  actions?: Array<{ title: string; evidence: string; url: string }>
+  actionsUrl?: string
 }
 
 export async function sendMarketingMentionsDigestEmail(options: MarketingMentionsDigestEmailOptions) {

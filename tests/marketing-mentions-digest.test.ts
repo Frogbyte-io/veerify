@@ -32,6 +32,22 @@ describe('marketingMentionsDigestTemplate', () => {
     expect(subject).toBe('3 new mentions for <b>Acme</b>')
   })
 
+  it('puts the week’s actions first and leaves out empty mentions', () => {
+    const { subject, html, text } = marketingMentionsDigestTemplate({
+      productName: 'Acme',
+      counts: { mention: 0, competitor: 0, opportunity: 0 },
+      items: [],
+      mentionsUrl: 'https://app.test/marketing/mentions',
+      actions: [{ title: 'Answer <b>this</b>', evidence: 'Cited & missed', url: 'https://app.test/marketing/launch' }],
+      actionsUrl: 'https://app.test/marketing/recommendations',
+    })
+    expect(subject).toBe('1 thing to do this week for Acme')
+    expect(html).toContain('Answer &lt;b&gt;this&lt;/b&gt;')
+    expect(html).toContain('Cited &amp; missed')
+    expect(html + text).not.toContain('New mentions')
+    expect(text).toContain('See all recommendations: https://app.test/marketing/recommendations')
+  })
+
   it('does not link non-http urls', () => {
     const { html } = marketingMentionsDigestTemplate({
       productName: 'Acme',
