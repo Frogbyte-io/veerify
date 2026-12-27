@@ -26,20 +26,34 @@
  *       - in: query
  *         name: cursor
  *         schema: { type: string }
+ *       - in: query
+ *         name: provider
+ *         schema: { type: string, enum: [anthropic, openai, gemini, perplexity] }
+ *       - in: query
+ *         name: tag
+ *         description: Only answers to prompts with this tag (ignoring case)
+ *         schema: { type: string, maxLength: 40 }
+ *       - in: query
+ *         name: locale
+ *         description: Only answers to prompts in this language, e.g. `en`
+ *         schema: { type: string }
  *     responses:
  *       200: { description: Answers with citations and analysis }
+ *       400: { description: A filter or the cursor is not valid }
  *       403: { description: Marketing is not enabled or no project access }
  *       404: { description: Run or prompt not found for this product }
  */
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { aiVisibilityAnswer } from '~/server/database/schema/marketing'
+import { aiVisibilityAnswer, aiVisibilityPrompt } from '~/server/database/schema/marketing'
 import {
   requireSitePrompt,
   requireSiteRun,
   requireVisibilityRequest,
 } from '~/server/services/marketing/visibility/access'
+import { filterPrompts, visibilityFilterSchema } from '~/server/services/marketing/visibility/filters'
 import { createSuccessResponse } from '~/server/utils/response'
+import { validateQuery } from '~/server/utils/validation'
 
 const METADATA_PAGE_SIZE = 100
 const PROMPT_ANSWERS_LIMIT = 100
@@ -72,6 +86,21 @@ export default defineEventHandler(async (event) => {
 
   const conditions = [eq(aiVisibilityAnswer.runId, run.id)]
   if (promptId) conditions.push(eq(aiVisibilityAnswer.promptId, promptId))
+
+  const filters = validateQuery(event, visibilityFilterSchema)
+  if (filters.provider) conditions.push(eq(aiVisibilityAnswer.provider, filters.provider))
+  if (filters.tag || filters.locale) {
+    const prompts = await db
+      .select({ id: aiVisibilityPrompt.id, tags: aiVisibilityPrompt.tags, locale: aiVisibilityPrompt.locale })
+      .from(aiVisibilityPrompt)
+      .where(eq(aiVisibilityPrompt.siteId, site.id))
+    conditions.push(
+      inArray(
+        aiVisibilityAnswer.promptId,
+        filterPrompts(prompts, filters).map((prompt) => prompt.id)
+      )
+    )
+  }
 
   const columns = {
     id: aiVisibilityAnswer.id,

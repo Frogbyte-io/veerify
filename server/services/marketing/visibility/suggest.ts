@@ -9,20 +9,26 @@ import { db } from '~/server/database/drizzle'
 import { aiVisibilityPrompt } from '~/server/database/schema/marketing'
 import { feedbackCategory } from '~/server/database/schema/feedback'
 import { callOrgLlm } from '~/server/services/marketing/llm-call'
-import { buildSuggestionInput, buildSuggestionSystemPrompt, normalizeSuggestions, SUGGESTION_SCHEMA } from './prompts'
+import {
+  buildSuggestionInput,
+  buildSuggestionSystemPrompt,
+  normalizeSuggestions,
+  SUGGESTION_SCHEMA,
+  type PromptSuggestion,
+} from './prompts'
 
 export async function suggestPrompts(input: {
   organizationId: string
   siteId: string
   project: { id: string; name: string; description: string | null }
-}): Promise<{ suggestions: string[]; provider: string }> {
+}): Promise<{ suggestions: PromptSuggestion[]; provider: string }> {
   const [categories, existing] = await Promise.all([
     db
       .select({ name: feedbackCategory.name })
       .from(feedbackCategory)
       .where(eq(feedbackCategory.projectId, input.project.id)),
     db
-      .select({ text: aiVisibilityPrompt.text })
+      .select({ text: aiVisibilityPrompt.text, tags: aiVisibilityPrompt.tags })
       .from(aiVisibilityPrompt)
       .where(eq(aiVisibilityPrompt.siteId, input.siteId)),
   ])
@@ -49,7 +55,8 @@ export async function suggestPrompts(input: {
     suggestions: normalizeSuggestions(
       result.data?.prompts,
       existing.map((p) => p.text),
-      input.project.name
+      input.project.name,
+      existing.flatMap((p) => p.tags)
     ),
     provider: result.provider,
   }

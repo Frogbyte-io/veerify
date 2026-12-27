@@ -6,6 +6,15 @@
         <DialogDescription>{{ promptText }}</DialogDescription>
       </DialogHeader>
 
+      <Select v-if="runs.length > 1" v-model="shownRunId">
+        <SelectTrigger aria-label="Run" data-testid="visibility-answers-run"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem v-for="run in runs" :key="run.runId" :value="run.runId"
+            >Run of {{ formatDate(run.at) }}</SelectItem
+          >
+        </SelectContent>
+      </Select>
+
       <div v-if="isLoading" class="space-y-3">
         <Skeleton class="h-24 w-full" />
         <Skeleton class="h-24 w-full" />
@@ -16,7 +25,9 @@
         <Button variant="outline" size="sm" @click="load">Retry</Button>
       </div>
 
-      <p v-else-if="answers.length === 0" class="text-sm text-muted-foreground">No answers stored for this prompt.</p>
+      <p v-else-if="answers.length === 0" class="text-sm text-muted-foreground">
+        No answers stored for this prompt in this run.
+      </p>
 
       <div v-else class="divide-y rounded-lg border">
         <article v-for="answer in answers" :key="answer.id" class="p-3" data-testid="visibility-answer">
@@ -69,8 +80,7 @@
 
 <script>
 import { apiErrorMessage } from '~/lib/api-error'
-
-const PROVIDER_LABELS = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Google Gemini', perplexity: 'Perplexity' }
+import { engineLabel } from '~/lib/visibility-filters'
 
 export default {
   name: 'VisibilityAnswersDialog',
@@ -78,7 +88,12 @@ export default {
   props: {
     open: { type: Boolean, default: false },
     projectId: { type: String, required: true },
+    /** The run shown first */
     runId: { type: String, default: null },
+    /** [{ runId, at }], newest first: the runs to choose from */
+    runs: { type: Array, default: () => [] },
+    /** Only answers of this engine */
+    provider: { type: String, default: '' },
     promptId: { type: String, default: null },
     promptText: { type: String, default: '' },
   },
@@ -86,18 +101,27 @@ export default {
   emits: ['update:open'],
 
   data() {
-    return { answers: [], isLoading: false, error: null }
+    return { answers: [], isLoading: false, error: null, shownRunId: null, request: 0 }
   },
 
   watch: {
     open(value) {
-      if (value) this.load()
+      if (!value) return
+      if (this.shownRunId === this.runId) this.load()
+      else this.shownRunId = this.runId
+    },
+    shownRunId() {
+      if (this.open) this.load()
     },
   },
 
   methods: {
     providerLabel(id) {
-      return PROVIDER_LABELS[id] || id
+      return engineLabel(id)
+    },
+
+    formatDate(value) {
+      return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     },
 
     // Only http(s) links are clickable; anything else renders as text
@@ -111,19 +135,20 @@ export default {
     },
 
     async load() {
-      if (!this.runId || !this.promptId) return
+      if (!this.shownRunId || !this.promptId) return
+      const request = ++this.request
       this.isLoading = true
       this.error = null
       try {
         const response = await $fetch(
-          `/api/marketing/projects/${this.projectId}/visibility/runs/${this.runId}/answers`,
-          { query: { promptId: this.promptId } }
+          `/api/marketing/projects/${this.projectId}/visibility/runs/${this.shownRunId}/answers`,
+          { query: { promptId: this.promptId, ...(this.provider ? { provider: this.provider } : {}) } }
         )
-        this.answers = response.data.answers
+        if (request === this.request) this.answers = response.data.answers
       } catch (err) {
-        this.error = apiErrorMessage(err, 'Failed to load answers')
+        if (request === this.request) this.error = apiErrorMessage(err, 'Failed to load answers')
       } finally {
-        this.isLoading = false
+        if (request === this.request) this.isLoading = false
       }
     },
   },

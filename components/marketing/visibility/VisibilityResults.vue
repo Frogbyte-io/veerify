@@ -1,15 +1,34 @@
 <template>
   <div class="space-y-5" data-testid="visibility-results">
     <div v-if="!data.run" class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-      No finished run yet. Results appear here once the first run completes.
+      <template v-if="ranged">No run finished in this time.</template>
+      <template v-else>No finished run yet. Results appear here once the first run completes.</template>
+    </div>
+
+    <div
+      v-else-if="filtered && summary.prompts.length === 0"
+      class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground"
+      data-testid="visibility-no-match"
+    >
+      No answers match these filters.
     </div>
 
     <template v-else>
       <p class="text-xs text-muted-foreground" data-testid="visibility-approximation-note">
         Results come from the providers' APIs with web search enabled. They approximate, but do not replicate, what the
         consumer apps (ChatGPT, Claude, Gemini, Perplexity) show, and each prompt is sampled several times because
-        answers vary. Run finished {{ formatDateTime(data.run.finishedAt || data.run.createdAt)
-        }}<span v-if="data.run.status === 'partial'"> (partial: some answers failed)</span>.
+        answers vary.
+        <span v-if="ranged" data-testid="visibility-run-count"
+          >{{ data.runCount }} finished {{ data.runCount === 1 ? 'run' : 'runs' }} in this time, added together<span
+            v-if="data.truncated"
+          >
+            (the newest {{ data.runCount }}; choose a shorter time to see older ones)</span
+          >.</span
+        >
+        <span v-else
+          >Run finished {{ formatDateTime(data.run.finishedAt || data.run.createdAt)
+          }}<span v-if="data.run.status === 'partial'"> (partial: some answers failed)</span>.</span
+        >
       </p>
 
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -22,7 +41,7 @@
             {{ summary.overall.mentioned }} of {{ summary.overall.total }} answers
           </p>
         </Card>
-        <Card v-for="provider in data.run.providers" :key="provider" class="gap-1 px-4">
+        <Card v-for="provider in data.providers" :key="provider" class="gap-1 px-4">
           <p class="text-[13px] text-muted-foreground">{{ providerLabel(provider) }}</p>
           <template v-if="summary.byProvider[provider]">
             <p class="text-2xl font-semibold tabular-nums">{{ percent(summary.byProvider[provider].rate) }}</p>
@@ -47,22 +66,27 @@
       >
         <div
           class="hidden grid-cols-[1fr_repeat(var(--cols),5rem)] gap-2 bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:grid"
-          :style="{ '--cols': data.run.providers.length }"
+          :style="{ '--cols': data.providers.length }"
         >
           <span>Prompt</span>
-          <span v-for="provider in data.run.providers" :key="provider">{{ providerLabel(provider) }}</span>
+          <span v-for="provider in data.providers" :key="provider">{{ providerLabel(provider) }}</span>
         </div>
         <button
           v-for="row in summary.prompts"
           :key="row.promptId"
           type="button"
           class="grid w-full grid-cols-1 items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/50 sm:grid-cols-[1fr_repeat(var(--cols),5rem)]"
-          :style="{ '--cols': data.run.providers.length }"
+          :style="{ '--cols': data.providers.length }"
           data-testid="visibility-prompt-result"
-          @click="$emit('select-prompt', { id: row.promptId, text: row.text })"
+          @click="$emit('select-prompt', { id: row.promptId, text: row.text, runId: row.latestRunId })"
         >
-          <span>{{ row.text }}</span>
-          <span v-for="provider in data.run.providers" :key="provider" class="tabular-nums">
+          <span class="min-w-0">
+            {{ row.text }}
+            <span v-if="row.tags.length" class="mt-1 flex flex-wrap gap-1">
+              <TaskLabelChip v-for="tag in row.tags" :key="tag" :label="{ name: tag, color: tagColor(tag) }" />
+            </span>
+          </span>
+          <span v-for="provider in data.providers" :key="provider" class="tabular-nums">
             <span class="sm:hidden text-xs text-muted-foreground">{{ providerLabel(provider) }}: </span>
             {{ row.byProvider[provider] ? percent(row.byProvider[provider].rate) : '-' }}
           </span>
@@ -103,7 +127,7 @@
           padded
         >
           <p v-if="summary.topCitedDomains.length === 0" class="text-sm text-muted-foreground">
-            No citations in this run.
+            No citations in these answers.
           </p>
           <ul v-else class="space-y-1 text-sm">
             <li v-for="entry in summary.topCitedDomains" :key="entry.domain" class="flex justify-between">
@@ -114,7 +138,7 @@
         </SettingsSection>
       </div>
 
-      <SettingsSection title="Trend" description="Mention rate across your last 12 finished runs." padded>
+      <SettingsSection title="Trend" :description="trendDescription" padded>
         <VisibilitySparkline :points="data.trend" />
       </SettingsSection>
     </template>
@@ -122,7 +146,8 @@
 </template>
 
 <script>
-const PROVIDER_LABELS = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Google Gemini', perplexity: 'Perplexity' }
+import { engineLabel } from '~/lib/visibility-filters'
+import { tagColor } from '~/lib/visibility-prompts'
 
 export default {
   name: 'VisibilityResults',
@@ -130,6 +155,10 @@ export default {
   props: {
     /** Response data of GET .../visibility/summary */
     data: { type: Object, required: true },
+    /** The results add up the runs of a time range instead of showing the latest one */
+    ranged: { type: Boolean, default: false },
+    /** A tag, engine or language filter is on */
+    filtered: { type: Boolean, default: false },
   },
 
   emits: ['select-prompt'],
@@ -138,11 +167,17 @@ export default {
     summary() {
       return this.data.summary
     },
+    trendDescription() {
+      return this.ranged
+        ? 'Mention rate of each finished run in this time.'
+        : 'Mention rate across your last 12 finished runs.'
+    },
   },
 
   methods: {
+    tagColor,
     providerLabel(id) {
-      return PROVIDER_LABELS[id] || id
+      return engineLabel(id)
     },
     percent(rate) {
       return `${Math.round(rate * 100)}%`

@@ -1009,6 +1009,13 @@
       "when": 1798372998841,
       "tag": "0143_order_shipments",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1798394875878,
+      "tag": "0144_visibility_prompt_tags",
+      "breakpoints": true
     }
   ]
 }

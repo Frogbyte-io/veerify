@@ -1,0 +1,1 @@
+ALTER TABLE "ai_visibility_prompt" ADD COLUMN "tags" text[] DEFAULT '{}'::text[] NOT NULL;

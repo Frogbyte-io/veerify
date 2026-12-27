@@ -90,11 +90,24 @@ describe('prompt helpers', () => {
       ...Array.from({ length: 12 }, (_, i) => `Alternative question number ${i} for a SaaS?`),
     ]
     const out = normalizeSuggestions(raw, ['Alternative question number 0 for a SaaS?'], 'Acme')
-    expect(out[0]).toBe('What is the best tool for collecting feedback?')
+    expect(out[0]).toEqual({ text: 'What is the best tool for collecting feedback?', tags: [] })
     expect(out).toHaveLength(8)
-    expect(out).not.toContain('Alternative question number 0 for a SaaS?')
-    expect(out.some((t) => t.includes('Acme'))).toBe(false)
+    expect(out.some((s) => s.text === 'Alternative question number 0 for a SaaS?')).toBe(false)
+    expect(out.some((s) => s.text.includes('Acme'))).toBe(false)
     expect(normalizeSuggestions('nope', [])).toEqual([])
+  })
+
+  it('keeps up to 3 suggested tags in the spelling the site already uses', () => {
+    const raw = [
+      { text: 'What is the best tool for feedback?', tags: ['seo', 'SEO ', 'Pricing', 'x'.repeat(41), 'a', 'b'] },
+      { text: 'Which tool compares best on pricing?', tags: ['pricing', 7] },
+      { text: 'Which tool should I choose today?', tags: 'nope' },
+    ]
+    expect(normalizeSuggestions(raw, [], undefined, ['SEO']).map((s) => s.tags)).toEqual([
+      ['SEO', 'Pricing', 'a'],
+      ['Pricing'],
+      [],
+    ])
   })
 
   it('sends only name, description and category names', () => {

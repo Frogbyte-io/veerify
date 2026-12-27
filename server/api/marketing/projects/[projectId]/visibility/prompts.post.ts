@@ -11,6 +11,23 @@
  *         name: projectId
  *         required: true
  *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [text]
+ *             properties:
+ *               text: { type: string, minLength: 10, maxLength: 300 }
+ *               active: { type: boolean }
+ *               tags:
+ *                 type: array
+ *                 maxItems: 10
+ *                 description: Free-form tags; a tag in use keeps its spelling
+ *                 items: { type: string, maxLength: 40 }
+ *               locale: { type: string, description: 'Language of the prompt, e.g. `en` or `pt-BR`' }
+ *               source: { type: string, enum: [user, suggested] }
  *     responses:
  *       200: { description: Prompt created }
  *       400: { description: Validation failed }
@@ -28,13 +45,16 @@ import {
   requireVisibilityRequest,
   withPromptCapLock,
 } from '~/server/services/marketing/visibility/access'
-import { promptTextSchema } from '~/server/services/marketing/visibility/prompts'
+import { promptLocaleSchema, promptTagsSchema, promptTextSchema } from '~/server/services/marketing/visibility/prompts'
+import { siteTagSpelling } from '~/server/services/marketing/visibility/prompt-tags'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z.object({
   text: promptTextSchema,
   active: z.boolean().optional(),
+  tags: promptTagsSchema.optional(),
+  locale: promptLocaleSchema.optional(),
   source: z.enum(['user', 'suggested']).optional(),
 })
 
@@ -63,7 +83,15 @@ export default defineEventHandler(async (event) => {
     if (active) await assertPromptCapacity(site.id, undefined, tx)
     const [inserted] = await tx
       .insert(aiVisibilityPrompt)
-      .values({ id: randomUUID(), siteId: site.id, text: body.text, active, source: body.source ?? 'user' })
+      .values({
+        id: randomUUID(),
+        siteId: site.id,
+        text: body.text,
+        active,
+        tags: await siteTagSpelling(site.id, body.tags ?? [], tx),
+        ...(body.locale ? { locale: body.locale } : {}),
+        source: body.source ?? 'user',
+      })
       .returning()
     return inserted
   })

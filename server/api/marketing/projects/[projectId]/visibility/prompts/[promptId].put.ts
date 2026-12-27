@@ -3,7 +3,7 @@
  * /api/marketing/projects/{projectId}/visibility/prompts/{promptId}:
  *   put:
  *     tags: [Marketing]
- *     summary: Update an AI visibility prompt (text and/or active flag)
+ *     summary: Update an AI visibility prompt (text, active flag, tags, language)
  *     operationId: updateVisibilityPrompt
  *     parameters:
  *       - in: path
@@ -14,6 +14,21 @@
  *         name: promptId
  *         required: true
  *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               text: { type: string, minLength: 10, maxLength: 300 }
+ *               active: { type: boolean }
+ *               tags:
+ *                 type: array
+ *                 maxItems: 10
+ *                 description: The prompt's whole new set of tags
+ *                 items: { type: string, maxLength: 40 }
+ *               locale: { type: string, description: 'Language of the prompt, e.g. `en` or `pt-BR`' }
  *     responses:
  *       200: { description: Prompt updated }
  *       400: { description: Validation failed }
@@ -30,13 +45,19 @@ import {
   requireVisibilityRequest,
   withPromptCapLock,
 } from '~/server/services/marketing/visibility/access'
-import { promptTextSchema } from '~/server/services/marketing/visibility/prompts'
+import { promptLocaleSchema, promptTagsSchema, promptTextSchema } from '~/server/services/marketing/visibility/prompts'
+import { siteTagSpelling } from '~/server/services/marketing/visibility/prompt-tags'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z
-  .object({ text: promptTextSchema.optional(), active: z.boolean().optional() })
-  .refine((value) => value.text !== undefined || value.active !== undefined, 'Nothing to update')
+  .object({
+    text: promptTextSchema.optional(),
+    active: z.boolean().optional(),
+    tags: promptTagsSchema.optional(),
+    locale: promptLocaleSchema.optional(),
+  })
+  .refine((value) => Object.values(value).some((item) => item !== undefined), 'Nothing to update')
 
 export default defineEventHandler(async (event) => {
   const { site } = await requireVisibilityRequest(event)
@@ -59,6 +80,8 @@ export default defineEventHandler(async (event) => {
       .set({
         ...(body.text !== undefined ? { text: body.text } : {}),
         ...(body.active !== undefined ? { active: body.active } : {}),
+        ...(body.tags !== undefined ? { tags: await siteTagSpelling(site.id, body.tags, tx) } : {}),
+        ...(body.locale !== undefined ? { locale: body.locale } : {}),
       })
       .where(eq(aiVisibilityPrompt.id, existing.id))
       .returning()

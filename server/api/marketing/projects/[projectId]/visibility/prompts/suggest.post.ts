@@ -14,7 +14,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: Up to 8 suggested prompts }
+ *       200: { description: 'Up to 8 suggestions, each with `text` and `tags`' }
  *       403: { description: Marketing is not enabled or no project access }
  *       409: { description: No usable LLM key or monthly budget reached or provider out of credit }
  *       429: { description: Rate limit (10 per hour and 40 per day per site) or provider rate limit }

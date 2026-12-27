@@ -232,7 +232,9 @@
                   Asks AI assistants the questions your customers ask, such as "best tool for collecting feedback", and
                   checks whether they mention your product and your competitors. Each prompt runs several times, so
                   results show a mention rate and share of voice rather than a single yes or no. Results come from the
-                  provider APIs, so they approximate what people see in the consumer apps.
+                  provider APIs, so they approximate what people see in the consumer apps. Tag your prompts by topic,
+                  market or product line, and filter the results by tag, engine, language and time. You can also import
+                  prompts from a CSV file.
                   <NuxtLink to="/marketing/ai-visibility" class="text-primary hover:underline">
                     Open AI visibility
                   </NuxtLink>
