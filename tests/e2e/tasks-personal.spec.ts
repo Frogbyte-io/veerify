@@ -362,6 +362,15 @@ test('on a phone, Tasks follows the Tasks tool switch', async ({ browser }) => {
     await page.keyboard.press('Escape')
     await tasksSwitch.click()
     await expect(tasksSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
+    // The "Tasks is on" message leaves the tab bar free to tap
+    const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Tasks is on' })
+    const bar = await page.getByTestId('mobile-tab-bar').boundingBox()
+    await expect
+      .poll(async () => {
+        const box = await toast.boundingBox()
+        return box ? box.y + box.height <= bar!.y : null
+      })
+      .toBe(true)
     await openMore()
     await expect(myTasks).toBeVisible({ timeout: 15_000 })
 
