@@ -55,6 +55,7 @@ Use this as the fast path for task context before editing code.
 
 - `.env.example`: required runtime configuration keys.
 - `docker-compose-dev.yml`: local PostgreSQL and Mailpit setup.
+- `ops/trmnl/`: publisher and plugin for the TRMNL e-ink display (tasks and inbox counts).
 - `README.md`: bootstrap and high-level repository usage.
 
 ## Planning + Decisions

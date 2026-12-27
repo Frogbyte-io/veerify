@@ -1,0 +1,22 @@
+#
+# Changes to this file will be overwritten by `trmnlp pull`.
+#
+# Docs: https://help.trmnl.com/en/articles/10542599-importing-and-exporting-private-plugins#h_581fb988f0
+#
+---
+strategy: webhook
+no_screen_padding: 'no'
+dark_mode: 'no'
+static_data: ''
+polling_verb: get
+framework_version: latest
+polling_url: ''
+polling_headers: ''
+name: Veerify
+description: Your tasks and inbox in Veerify
+refresh_interval: 15
+custom_fields:
+  - keyname: webhook_url
+    field_type: copyable_webhook_url
+    name: Webhook URL
+    description: Store this URL in the file TRMNL_WEBHOOK_URL_FILE names. Anyone who has it can write to this screen.

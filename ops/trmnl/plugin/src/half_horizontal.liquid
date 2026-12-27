@@ -1,0 +1,12 @@
+{% if updated == blank or reachable == false or clear %}
+  {% render "message", updated: updated, reachable: reachable, errors: errors, inbox: inbox %}
+{% else %}
+  <div class="layout layout--col layout--top layout--stretch-x gap--small">
+    {% render "stats", tasks: tasks, inbox: inbox, size: "value--xsmall lg:value--large" %}
+    <div class="vf-split">
+      {% render "next_tasks", tasks: tasks, max: 3 %}
+      {% render "inbox_line", inbox: inbox, errors: errors %}
+    </div>
+  </div>
+{% endif %}
+{% render "title", updated: updated %}

@@ -1,0 +1,19 @@
+# Local preview only, not uploaded. Written by `node ../sample.mjs` with made-up data.
+---
+watch:
+  - .trmnlp.yml
+  - src
+
+time_zone: Europe/Oslo
+
+# A private plugin needs no recipe author contact.
+ignored_lint_rules:
+  - author_contact_method
+
+variables:
+  updated: "05 Nov, 11:21"
+  reachable: true
+  errors: []
+  tasks: {"open":9,"overdue":2,"today":3,"week":8,"days":[{"label":"Late","n":2,"h":67},{"label":"Today","n":3,"h":100},{"label":"Fri","n":1,"h":33},{"label":"Sat","n":0,"h":0},{"label":"Sun","n":0,"h":0},{"label":"Mon","n":2,"h":67},{"label":"Tue","n":0,"h":0},{"label":"Wed","n":0,"h":0}],"next":[{"title":"Renew the staging certificate","when":"2 d late"},{"title":"Send the October invoices","when":"1 d late"},{"title":"Write release notes for 2.4","when":"today"},{"title":"Review the onboarding copy","when":"today"},{"title":"Fix the export button on small screens","when":"today"},{"title":"Prepare the planning meeting","when":"Fri"}]}
+  inbox: {"enabled":true,"open":7,"unassigned":3,"waiting":4,"oldest":"3 d"}
+  clear: false
