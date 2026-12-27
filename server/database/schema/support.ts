@@ -44,6 +44,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { user } from './auth'
 import { project, feedback, product, projectApiKey } from './feedback'
+import type { ResolvedSupportMacro, SupportMacroActions } from '../../../lib/support-macros'
 import type { SendingDomainDnsRecord } from '../../../lib/support-sending-domains'
 import type { FormField, FormFieldMapping } from '../../../lib/support-forms'
 
@@ -868,6 +869,13 @@ export interface SupportReplyHold {
   startBehaviour?: string
   /** "Send as plain mail / support case": the type switch the reply asked for, applied at release. */
   behaviour?: 'mail' | 'helpdesk'
+  /**
+   * A macro sent with the reply (#41): its changes are a follow-up, each only while the conversation still has the
+   * value it had when the reply was accepted (`startStatus`, `startPriority`, `startAssigneeUserId`).
+   */
+  macro?: ResolvedSupportMacro
+  startPriority?: string | null
+  startAssigneeUserId?: string | null
   /** Set at release when that switch changed the type: its `conversation_updated` rules are a follow-up. */
   switched?: boolean
   /** Set at release: the conversation's behaviour once released, so a later "send and resolve" can tell a switch. */
@@ -1089,6 +1097,32 @@ export const cannedResponse = pgTable(
   },
   (table) => ({
     uniqueProjectShortcode: uniqueIndex('canned_response_project_shortcode_idx').on(table.projectId, table.shortcode),
+  })
+)
+
+/** Inbox macros (#41): several changes to a conversation under one name, with an optional reply. */
+export const supportMacro = pgTable(
+  'support_macro',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** Tag and user ids are plain values: a deleted tag is skipped, a person without access stops the macro. */
+    actions: jsonb('actions').$type<SupportMacroActions>().notNull(),
+    /** Same variables as a canned response (`{{contact.name}}`, `{{agent.name}}`). */
+    reply: text('reply'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    uniqueProjectName: uniqueIndex('support_macro_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
   })
 )
 

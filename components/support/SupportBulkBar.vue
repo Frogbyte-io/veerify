@@ -219,7 +219,9 @@
               <Icon name="lucide:ellipsis" class="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" side="top" class="max-h-96 overflow-y-auto">
+          <DropdownMenuContent align="end" side="top" class="max-h-96 max-w-72 overflow-y-auto">
+            <SupportMacroItems :project-id="projectId" @run="$emit('run-macro', $event)" />
+            <DropdownMenuSeparator />
             <DropdownMenuLabel>Status</DropdownMenuLabel>
             <DropdownMenuItem
               v-for="option in statuses"
@@ -258,7 +260,7 @@ const emptyList = () => ({ key: '', items: [], loading: false, error: '' })
 
 /**
  * What to do with the selected Inbox conversations (#44), at the foot of the list. It only emits `change`
- * (`{ change, name }`, see `lib/support-bulk.ts`); the page sends it and offers Undo.
+ * (`{ change, name }`, see `lib/support-bulk.ts`) or `run-macro` (#41); the page sends it and offers Undo.
  */
 export default {
   name: 'SupportBulkBar',
@@ -271,7 +273,7 @@ export default {
     busy: { type: Boolean, default: false },
   },
 
-  emits: ['change', 'toggle-all', 'clear'],
+  emits: ['change', 'run-macro', 'toggle-all', 'clear'],
 
   data() {
     return {

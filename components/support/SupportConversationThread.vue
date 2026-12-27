@@ -160,6 +160,25 @@
               >This conversation is handled by another agent. Only its assignee can mark it unread.</span
             >
 
+            <DropdownMenu v-if="projectId && !isInTrash && !isInSpam">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="support-thread-macros"
+                  class="h-8 w-8"
+                  :disabled="isUpdating"
+                  title="Run a macro"
+                  aria-label="Run a macro"
+                >
+                  <Icon name="lucide:square-play" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" class="max-h-96 w-64 overflow-y-auto">
+                <SupportMacroItems :project-id="projectId" @run="$emit('run-macro', $event)" />
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             <Icon
               v-if="isUpdating"
               name="lucide:loader-2"
@@ -377,6 +396,8 @@ export default {
     isUpdating: { type: Boolean, default: false },
     detailsOpen: { type: Boolean, default: false },
     receivingAddress: { type: String, default: '' },
+    // Whose macros the header offers.
+    projectId: { type: String, default: '' },
     // All projects: the project this conversation belongs to (scope project with `identity`), else null.
     project: { type: Object, default: null },
   },
@@ -387,6 +408,7 @@ export default {
     'update-conversation',
     'claim-conversation',
     'mark-unread',
+    'run-macro',
     'toggle-details',
     'open-in-project',
     'back',

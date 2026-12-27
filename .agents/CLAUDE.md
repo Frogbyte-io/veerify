@@ -494,6 +494,11 @@ feedback reaches GitHub only through the App.
 - A field that can be changed in bulk also needs its Undo in `supportBulkUndo` (`lib/support-bulk.ts`): the previous
   value plus `expect`, so Undo skips a conversation that changed since. The selection lives in `pages/inbox/index.vue`
   and ends when the inbox, view or a filter changes (`listScope`); the actions are in `SupportBulkBar`.
+- Macros (#41, `support_macro`, `server/utils/support-macros.ts`, `lib/support-macros.ts`, Inbox settings → Macros) run
+  through the bulk route (`macroId`), as one `updateConversation` with `macro` and `tags`: one activity message for
+  everything. Its reply goes into the editor on one conversation (`macroId` on the messages route) and needs
+  `sendReply` in bulk (confirmed in `SupportMacroSendDialog`). With a held reply the changes wait in its hold and are
+  made by `applyAfterRelease` (`support-reply-hold.ts`); `POST …/bulk/undo-replies` takes several replies back.
 
 ### Status monitors
 

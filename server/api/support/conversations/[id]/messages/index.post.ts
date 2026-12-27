@@ -16,7 +16,7 @@
  *       delivery in the same transaction; a `note` never claims or dispatches
  *       mail.
  *
- *       Three optional fields apply to `outgoing` messages only (400 for a
+ *       Four optional fields apply to `outgoing` messages only (400 for a
  *       note). `fromAddressId` sends the reply from one of the inbox's own
  *       addresses instead of the default (see `canSendFrom` on
  *       `GET /api/support/inboxes/{id}/addresses`); the project sender policy
@@ -31,7 +31,9 @@
  *       and no attachments is held for Undo: `undoUntil` and `undoMs` say when
  *       the hold ends, and until then the reply changes nothing else on the
  *       conversation; its resolve (`resolved` is then false) and its reply
- *       times, auto-claim and rules apply when the hold ends.
+ *       times, auto-claim and rules apply when the hold ends. `macroId` names the Inbox macro the reply came from:
+ *       its changes (status, priority, assignee, tags) are made once the reply is sent, together and with one activity
+ *       message. The text is `body` as sent, not the macro's.
  *     operationId: createSupportConversationMessage
  *     parameters:
  *       - in: path
@@ -59,11 +61,12 @@
  *               fromAddressId: { type: string, description: "A custom, non-catch-all address of this inbox on a verified project email domain; outgoing only" }
  *               behaviour: { type: string, enum: [mail, helpdesk], description: "Turn the conversation into plain mail or a support case with this reply; outgoing only" }
  *               resolve: { type: boolean, description: "Resolve the conversation after sending; outgoing only" }
+ *               macroId: { type: string, description: "A macro of the conversation's project, whose changes go with this reply; outgoing only" }
  *     responses:
  *       200: { description: "Message created: `{ message, resolved, previous?, undoUntil?, undoMs? }`; `previous` is the status and snoozedUntil the resolve replaced" }
- *       400: { description: "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour` or `resolve` on a note" }
+ *       400: { description: "Validation failed, `fromAddressId` cannot be used to send from, or `fromAddressId`, `behaviour`, `resolve` or `macroId` on a note" }
  *       403: { description: Not a member of this inbox or a project admin }
- *       404: { description: Conversation not found }
+ *       404: { description: Conversation or macro not found }
  *       409: { description: "The inbox has no sending address, the contact has no email address, or (project sender policy) the inbox's From address is on a domain the project has not verified (SENDER_NOT_VERIFIED)" }
  */
 import { createConversationReply, conversationReplySchema } from '~/server/utils/conversation-reply'

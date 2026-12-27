@@ -209,6 +209,7 @@
             @toggle-selection="toggleSelection"
             @toggle-all="toggleAllSelected"
             @bulk-change="({ change, name }) => applyBulk(change, name)"
+            @run-macro="runMacroOnSelection"
             @search="handleConversationSearch"
             @clear-search="clearConversationSearch"
             @csat-filter="handleCsatFilter"
@@ -250,7 +251,8 @@
             :detail-error="detailError"
             :is-loading-messages="isLoadingMessages"
             :messages-error="messagesError"
-            :is-updating="isUpdatingConversation"
+            :is-updating="isUpdatingConversation || bulkBusy"
+            :project-id="threadProjectId"
             :details-open="showDetails"
             :receiving-address="receivingAddress"
             :project="threadScopeProject"
@@ -260,6 +262,7 @@
             @update-conversation="patchConversation"
             @claim-conversation="claimConversation"
             @mark-unread="markConversationUnread"
+            @run-macro="runMacroHere"
             @toggle-details="toggleDetails"
             @back="closeConversation"
           >
@@ -366,6 +369,14 @@
       @link="linkExistingFeedback"
     />
 
+    <SupportMacroSendDialog
+      :macro="macroToSend"
+      :conversations="macroRecipients"
+      :current-user-name="currentUserName"
+      @confirm="sendMacro"
+      @close="macroToSend = null"
+    />
+
     <div
       v-if="showShortcutHelp"
       data-testid="support-shortcut-help"
@@ -428,6 +439,7 @@ import {
 } from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { undoStatusPatch } from '~/lib/support-snooze'
+import { supportMacroPatch } from '~/lib/support-macros'
 import { conversationCount, idRange, SUPPORT_BULK_LIMIT, supportBulkMessage, supportBulkUndo } from '~/lib/support-bulk'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
@@ -552,6 +564,9 @@ export default {
       selectedIds: [],
       selectionAnchor: null,
       bulkBusy: false,
+      // A macro with a reply waiting for its confirmation, and the conversations it was started on (#41).
+      macroToSend: null,
+      macroRecipients: [],
       reloadTimer: null,
       hasMoreConversations: false,
       conversationsNextCursor: null,
@@ -1004,28 +1019,17 @@ export default {
     /** Change every selected conversation and offer Undo. `name`: the assignee or tag, for the message. */
     async applyBulk(change, name = '') {
       if (this.bulkBusy || !this.selectedIds.length) return
-      const items = this.selectedIds.map((conversationId) => ({ conversationId }))
-      const scope = this.listScope
-      const results = await this.sendBulk({ ...change, items }, (answers) => {
-        // Conversations that failed stay selected, unless the list has moved on to something else.
-        if (scope !== this.listScope) return
-        const failedIds = answers.filter((result) => !result.ok).map((result) => result.conversationId)
-        this.setSelection(this.selectedIds.filter((id) => failedIds.includes(id)))
-      })
+      const request = { ...change, items: this.bulkItems(this.selectedIds) }
+      const results = await this.sendBulk(request, this.keepFailedSelected())
       if (!results) return
       const changed = results.filter((result) => result.ok && result.changed)
-      const failed = results.filter((result) => !result.ok)
       const undo = supportBulkUndo(change, results)
       if (undo) {
         toast(supportBulkMessage(change, changed.length, name), {
           action: { label: 'Undo', onClick: () => void this.undoBulk(undo) },
         })
-      } else if (!failed.length) {
-        toast('Nothing to change: the selected conversations already were that way.')
       }
-      if (failed.length) {
-        toast.error(`Could not change ${conversationCount(failed.length)}: ${failed[0].error.message}`)
-      }
+      this.reportBulkFailures(results, undo)
     },
 
     async undoBulk(request) {
@@ -1044,11 +1048,124 @@ export default {
       }
     },
 
+    /** Run a macro on the open conversation: a reply goes into the editor, anything else is done at once (#41). */
+    async runMacroHere(macro) {
+      const id = this.selectedConversationId
+      if (!id || this.bulkBusy) return
+      if (macro.reply) {
+        this.$refs.composer?.startMacro?.(macro)
+        return
+      }
+      await this.applyMacro(macro, [id], { advance: true })
+    },
+
+    /** Run a macro on the selected conversations; one that emails customers asks first. */
+    async runMacroOnSelection(macro) {
+      if (this.bulkBusy || !this.selectedIds.length) return
+      if (macro.reply) {
+        this.macroRecipients = this.conversationsEnriched.filter((item) => this.selectedIds.includes(item.id))
+        this.macroToSend = macro
+        return
+      }
+      await this.applyMacro(macro, this.selectedIds)
+    },
+
+    async applyMacro(macro, ids, { advance = false } = {}) {
+      const request = { macroId: macro.id, macroUpdatedAt: macro.updatedAt, items: this.bulkItems(ids) }
+      const results = await this.sendBulk(request, this.keepFailedSelected(), { advance })
+      if (!results) return
+      const undo = supportBulkUndo({ patch: supportMacroPatch(macro.actions, this.currentUserId) }, results)
+      const changed = results.filter((result) => result.ok && result.changed)
+      if (undo) {
+        toast(`Ran ${macro.name} on ${conversationCount(changed.length)}`, {
+          action: { label: 'Undo', onClick: () => void this.undoBulk(undo) },
+        })
+      }
+      this.reportBulkFailures(results, undo)
+    },
+
+    /** Confirmed: email the macro's reply in every conversation it was started on, with Undo while it is held. */
+    async sendMacro() {
+      const macro = this.macroToSend
+      const ids = this.macroRecipients.map((item) => item.id)
+      this.macroToSend = null
+      if (!macro || !ids.length || this.bulkBusy) return
+      const request = {
+        macroId: macro.id,
+        macroUpdatedAt: macro.updatedAt,
+        sendReply: true,
+        items: this.bulkItems(ids),
+      }
+      const startedAt = Date.now()
+      const results = await this.sendBulk(request, this.keepFailedSelected(), {
+        onAnswer: (answers) => {
+          const held = answers.filter((result) => result.ok && result.messageId && result.undoMs)
+          if (!held.length) return
+          this.offerUndoSend({
+            message: held.length === 1 ? '1 reply sent' : `${held.length} replies sent`,
+            // The first hold to end closes the offer: Undo takes back all of them or is not offered.
+            undoDeadline: startedAt + Math.min(...held.map((result) => result.undoMs)),
+            undo: () => this.undoMacroReplies(held),
+          })
+        },
+      })
+      if (results) this.reportBulkFailures(results, true, 'Could not send in')
+    },
+
+    async undoMacroReplies(held) {
+      const items = held.map(({ conversationId, messageId }) => ({ conversationId, messageId }))
+      let results
+      try {
+        const response = await $fetch('/api/support/conversations/bulk/undo-replies', {
+          method: 'POST',
+          body: { items },
+        })
+        results = response?.data?.results || []
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not undo the replies'))
+        return
+      }
+      const undone = results.filter((result) => result.ok).length
+      if (undone) toast(undone === 1 ? '1 reply not sent' : `${undone} replies not sent`)
+      if (undone < results.length) {
+        toast.error(`Too late for ${conversationCount(results.length - undone)}: already sent.`)
+      }
+      await this.reloadAfterUndo(items.map((item) => item.conversationId))
+    },
+
+    bulkItems(ids) {
+      return ids.map((conversationId) => ({ conversationId }))
+    },
+
+    /** Conversations that failed stay selected, unless the list has moved on to something else. */
+    keepFailedSelected() {
+      const scope = this.listScope
+      return (answers) => {
+        if (scope !== this.listScope) return
+        const doneIds = answers.filter((result) => result.ok).map((result) => result.conversationId)
+        if (this.selectedIds.length) this.setSelection(this.selectedIds.filter((id) => !doneIds.includes(id)))
+      }
+    },
+
+    reportBulkFailures(results, didSomething, what = 'Could not change') {
+      const failed = results.filter((result) => !result.ok)
+      if (failed.length) {
+        toast.error(`${what} ${conversationCount(failed.length)}: ${failed[0].error.message}`)
+      } else if (!didSomething) {
+        toast(
+          results.length === 1
+            ? 'Nothing to change: the conversation already was that way.'
+            : 'Nothing to change: the selected conversations already were that way.'
+        )
+      }
+    },
+
     /**
      * Send a bulk request, then show the list and the open conversation as they are now. `onDone` gets the results
-     * before that reload. Returns the per-conversation results, or null when the request itself failed.
+     * before that reload, `onAnswer` even when the page has moved on. `advance`: when the open conversation leaves the
+     * view, open the next one. Returns the per-conversation results, or null when the request itself failed.
      */
-    async sendBulk(request, onDone = null) {
+    async sendBulk(request, onDone = null, { advance = false, onAnswer = null } = {}) {
       const context = {
         generation: this.contextGeneration,
         projectId: this.activeProjectId,
@@ -1066,16 +1183,19 @@ export default {
       } finally {
         this.bulkBusy = false
       }
+      onAnswer?.(results)
       if (!current()) return results
 
       onDone?.(results)
       const openId = this.selectedConversationId
+      const nextId = this.neighbourConversationId(openId)
       const reloads = [this.loadConversations(true, context)]
       if (openId && results.some((result) => result.conversationId === openId && result.changed)) {
         const open = { ...context, conversationId: openId }
         await this.loadConversationDetail(open)
         if (this.selectedConversationId === openId && this.leavesView(this.conversationDetail)) {
-          this.closeConversation()
+          if (advance) await this.advanceFrom(openId, nextId, context)
+          else this.closeConversation()
         } else {
           reloads.push(this.loadMessages(open), this.loadConversationTags(open))
         }
@@ -2254,8 +2374,9 @@ export default {
      * changed (a resolve sent with it too) and returns its text to the composer as a draft.
      */
     handleReplyHeldEvent(event) {
-      const { conversationId, messageId, undoDeadline } = event?.detail || {}
-      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId, undoDeadline })
+      const { conversationId, messageId, undoDeadline, macro = null } = event?.detail || {}
+      if (!conversationId || !messageId) return
+      this.offerUndoSend({ undoDeadline, undo: () => this.undoSend(conversationId, messageId, macro) })
     },
 
     /**
@@ -2263,7 +2384,7 @@ export default {
      * back, so never later than the server's), less a margin. Sonner pauses a toast on hover and in a hidden tab, so
      * the expiry is enforced here: a timer and a tab resume dismiss it, and a late click does nothing.
      */
-    offerUndoSend({ conversationId, messageId, undoDeadline }) {
+    offerUndoSend({ message = 'Reply sent', undoDeadline, undo }) {
       const expiresAt = (Number.isFinite(undoDeadline) ? undoDeadline : Date.now() + UNDO_SEND_MS) - UNDO_SEND_MARGIN_MS
       const remaining = expiresAt - Date.now()
       if (remaining <= 0) return
@@ -2273,7 +2394,7 @@ export default {
         if (offer.toastId !== null) toast.dismiss(offer.toastId)
         this.undoOffers = this.undoOffers.filter((entry) => entry !== offer)
       }
-      offer.toastId = toast('Reply sent', {
+      offer.toastId = toast(message, {
         duration: remaining,
         action: {
           label: 'Undo',
@@ -2281,7 +2402,7 @@ export default {
             const late = Date.now() >= offer.expiresAt
             expire()
             if (late) toast.error('Too late: the reply was already sent.')
-            else void this.undoSend(conversationId, messageId)
+            else void undo()
           },
         },
       })
@@ -2296,7 +2417,7 @@ export default {
       for (const offer of this.undoOffers) if (Date.now() >= offer.expiresAt) offer.expire()
     },
 
-    async undoSend(conversationId, messageId) {
+    async undoSend(conversationId, messageId, macro = null) {
       try {
         const response = await $fetch(
           `/api/support/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/undo`,
@@ -2304,8 +2425,8 @@ export default {
         )
         const text = response?.data?.body || ''
         // Back in the composer showing that conversation, or stored as its reply draft for the next one to open with.
-        if (!this.$refs.composer?.restoreUndoneReply?.(conversationId, text))
-          storeUndoneReplyDraft(conversationId, text)
+        if (!this.$refs.composer?.restoreUndoneReply?.(conversationId, text, macro))
+          storeUndoneReplyDraft(conversationId, text, macro)
         this.setConversationDraftIndicator(conversationId, true)
         toast('Reply not sent. It is back in the editor.')
       } catch (error) {
@@ -2316,12 +2437,18 @@ export default {
         )
         return
       }
+      await this.reloadAfterUndo([conversationId])
+    },
+
+    /** The list, and the open conversation when it is one of these, as they are after replies were taken back. */
+    async reloadAfterUndo(conversationIds) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
+      const conversationId = this.selectedConversationId
       await Promise.all([
         this.loadConversations(true, { generation, projectId, inboxId }),
-        ...(this.selectedConversationId === conversationId
+        ...(conversationIds.includes(conversationId)
           ? [
               this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
               this.loadMessages({ generation, projectId, inboxId, conversationId }),
@@ -2522,7 +2649,13 @@ export default {
       }
     },
 
-    async handleMessagePosted({ resolved = false, previous = null, behaviour = null, heldMessageId = null } = {}) {
+    async handleMessagePosted({
+      resolved = false,
+      macroStatus = null,
+      previous = null,
+      behaviour = null,
+      heldMessageId = null,
+    } = {}) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
@@ -2533,10 +2666,11 @@ export default {
       if (behaviour) {
         toast(behaviour === 'helpdesk' ? `Sent · now support case #${before?.displayId}` : 'Sent · now plain mail')
       }
-      if (resolved && this.leavesView({ ...before, status: 'resolved' })) {
+      const status = resolved ? 'resolved' : macroStatus
+      if (status && this.leavesView({ ...before, status })) {
         const nextId = this.neighbourConversationId(conversationId)
         // This reply is held: its Undo (#38) takes back the reply and the resolve together.
-        if (!heldMessageId) {
+        if (resolved && !heldMessageId) {
           this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' }, previous)
         }
         await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })
