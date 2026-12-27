@@ -1,0 +1,70 @@
+name: Android release
+
+# Builds the signed app bundle for Google Play. Started by hand, from main only (docs/android-app.md, Releases).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+
+jobs:
+  bundle:
+    name: Signed app bundle
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds the upload key; only main may use it.
+    environment: android-release
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - run: npm ci
+
+      - run: npx cap sync android
+
+      - name: Add the Firebase config and the upload key
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+        run: |
+          : "${GOOGLE_SERVICES_JSON:?secret is missing}" "${ANDROID_UPLOAD_KEYSTORE:?secret is missing}"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+
+      - run: ./gradlew bundleRelease lintRelease
+        working-directory: mobile/android
+        env:
+          VEERIFY_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.keystore
+          VEERIFY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+
+      - name: Check the signature
+        run: jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab | grep -q '^jar verified'
+
+      # The bundle carries the R8 mapping, so Play shows readable crash reports.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veerify-release-bundle
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore"

@@ -150,5 +150,31 @@ They are vector drawables in `mobile/android/app/src/main/res/drawable/`, made f
 
 ## Releases
 
-Signing, the app bundle and the Play listing are stage 4 of the plan. `./gradlew assembleRelease` currently produces an
-unsigned APK.
+Google Play gets a signed app bundle. Play App Signing holds the key that signs what users install; we only hold the
+**upload key**, which Google can replace if it is lost.
+
+- The key is `CN=Veerify`, alias `upload`, SHA-256 `15:F0:AB:CA:05:37:A6:C0:58:42:13:0C:6B:7B:54:A7:6C:76:1A:C7:F1:92:31:C3:80:ED:5A:43:0D:87:9C:F7`.
+- CI reads it from the GitHub environment `android-release` (secrets `ANDROID_UPLOAD_KEYSTORE`, base64 of the keystore,
+  and `ANDROID_UPLOAD_KEYSTORE_PASSWORD`), which only `main` can use.
+- Locally, set `VEERIFY_UPLOAD_KEYSTORE` (path) and `VEERIFY_UPLOAD_KEYSTORE_PASSWORD`, then run
+  `./gradlew bundleRelease` in `mobile/android`. Without them the build is unsigned.
+
+### Make a release
+
+1. Raise `version` in `mobile/package.json` (and `npm install --package-lock-only`). `versionCode` comes from it, and Play
+   refuses a code it has seen before.
+2. Merge, then run the **Android release** workflow on `main` and download `veerify-release-bundle`.
+3. In Play Console, upload the `.aab` to the internal testing track. Promote it from there when it has been tried.
+
+Most changes need no release: the app shows the server's pages. Release when something under `mobile/` changes.
+
+### The first release
+
+1. Create the app in Play Console (name Veerify, app, free) and accept Play App Signing on the first upload.
+2. Internal testing needs no review, privacy policy or completed forms: add up to 100 testers by email and send them the
+   link.
+3. Copy the **app signing key** SHA-256 (Play Console → App integrity, not the upload key) into `ANDROID_APP_LINKS` as
+   `io.veerify.app=<SHA-256>` on the server. Then emailed links open the app.
+4. For a public release, fill in the listing, app content and data safety from `mobile/play/listing.md`. Google requires
+   a privacy policy, a way to delete an account that is linked in the app and on the web, and a review account.
+   A personal developer account created after November 13, 2023 also needs a closed test with 12 testers for 14 days in a row first.

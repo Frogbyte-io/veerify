@@ -11,6 +11,9 @@ if (!capacitorConfigFile.exists()) {
 }
 def serverUrl = new URI(new groovy.json.JsonSlurper().parse(capacitorConfigFile).server.url)
 
+// The Play upload key (docs/android-app.md, Releases). Without it a release build stays unsigned.
+def uploadKeystore = System.getenv('VEERIFY_UPLOAD_KEYSTORE')
+
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
@@ -35,11 +38,22 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    signingConfigs {
+        if (uploadKeystore) {
+            upload {
+                storeFile = file(uploadKeystore)
+                storePassword = System.getenv('VEERIFY_UPLOAD_KEYSTORE_PASSWORD')
+                keyAlias = 'upload'
+                keyPassword = System.getenv('VEERIFY_UPLOAD_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
         }
         release {
+            signingConfig = uploadKeystore ? signingConfigs.upload : null
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

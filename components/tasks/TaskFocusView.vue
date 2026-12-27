@@ -79,8 +79,10 @@
           >
             {{ group.empty }}
           </p>
+          <!-- mx-0: this list already runs edge to edge on phones. -->
           <TaskGroupedList
             v-else
+            class="max-sm:mx-0!"
             v-bind="listProps"
             :groups="[{ id: group.id, label: '', tasks: group.tasks }]"
             v-on="listEvents"
@@ -120,6 +122,7 @@
         />
         <TaskGroupedList
           v-if="!collapsed[group.id]"
+          class="max-sm:mx-0!"
           v-bind="listProps"
           :groups="[{ id: group.id, label: '', tasks: group.tasks }]"
           v-on="listEvents"
