@@ -531,6 +531,17 @@ Details and the provider choice: `docs/orders-tracking.md`.
   `SOURCE_TYPES_VERSION` with them). `?item=` on the launch kit and `?source=` on Mentions are its deep links.
 - Never send tags to a provider: suggested tags are matched to existing ones on our side.
 
+### Marketing recommendations (#61)
+
+"What to do next" per site: `server/services/marketing/recommendations/`, table `marketing_recommendation`.
+
+- A new recommendation is a rule in `RECOMMENDATION_RULES` (`rules.ts`): pure, no LLM, one stable `key` per problem.
+  Its data comes from `inputs.ts`; an input that is null means "not measured", never "solved".
+- Rows are written only by `syncRecommendations` (on read and before the Monday digest) and `decideRecommendation`;
+  when closed ones return is decided in `plan.ts` (`weight`, `subjects`, `settleDays`).
+- AI wording (`marketing_site.ai_recommendations`, off by default) only changes `ai_evidence`, never what is shown or
+  its order. It may call the LLM only when that switch is turned on and in the Monday digest.
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,

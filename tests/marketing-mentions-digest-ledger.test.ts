@@ -34,7 +34,8 @@ type Digests = Parameters<typeof sendMentionsDigests>[1]
 type DigestTarget = { projectId: string; organizationId: string }
 
 const counts = { mention: 2, competitor: 0, opportunity: 0 }
-const NOW = new Date('2026-10-12T08:00:00Z')
+// A Tuesday: Mondays also have the week's actions, tested below
+const NOW = new Date('2026-10-13T08:00:00Z')
 
 const siteFor = (siteId: string, projectId: string) => ({
   siteId,
@@ -108,7 +109,7 @@ describe('mentions digest ledger', () => {
       projectsProcessed: 2,
       projectsDeferred: 0,
     })
-    expect(rows).toEqual(new Set(['t1|2026-10-12', 't2|2026-10-12']))
+    expect(rows).toEqual(new Set(['t1|2026-10-13', 't2|2026-10-13']))
     expect(w.send.mock.calls[0][0]).toMatchObject({
       to: 't1@x.test',
       productName: 'Product s1',
@@ -139,9 +140,43 @@ describe('mentions digest ledger', () => {
     const first = makeWorker(ledger, sites)
     await sendMentionsDigests({ now: NOW }, first.deps)
     const second = makeWorker(ledger, sites)
-    const summary = await sendMentionsDigests({ now: new Date('2026-10-12T09:00:00Z') }, second.deps)
+    const summary = await sendMentionsDigests({ now: new Date('2026-10-13T09:00:00Z') }, second.deps)
     expect(second.send).not.toHaveBeenCalled()
     expect(summary).toMatchObject({ emailsSent: 0, projectsProcessed: 0, projectsAlreadyClaimed: 1 })
+  })
+
+  it('adds the week’s actions on Mondays, also without new mentions', async () => {
+    const monday = new Date('2026-10-12T08:00:00Z')
+    const { ledger } = sharedLedger()
+    const action = { title: 'List it', evidence: 'Cited twice.', actionUrl: '/marketing/launch?item=g2' }
+    const loadRecommendations = vi.fn(async () => new Map([['s1', [action]]]))
+    const quiet = {
+      loadSitesWithNewMentions: async () => new Set<string>(),
+      loadDigestContents: async () => new Map(),
+      loadRecommendations,
+    }
+    const w = makeWorker(ledger, [siteFor('s1', 't1'), siteFor('s2', 't2')], undefined, quiet)
+    expect(await sendMentionsDigests({ now: monday }, w.deps)).toMatchObject({ emailsSent: 1, projectsProcessed: 2 })
+    expect(w.send.mock.calls[0][0]).toMatchObject({
+      to: 't1@x.test',
+      counts: { mention: 0, competitor: 0, opportunity: 0 },
+      actions: [{ title: 'List it', url: 'https://app.test/marketing/launch?item=g2&project=s1' }],
+      actionsUrl: 'https://app.test/marketing/recommendations?project=s1',
+    })
+
+    const tuesday = makeWorker(ledger, [siteFor('s1', 't1')], undefined, quiet)
+    expect((await sendMentionsDigests({ now: NOW }, tuesday.deps)).emailsSent).toBe(0)
+    expect(loadRecommendations).toHaveBeenCalledTimes(1)
+  })
+
+  it('still sends mentions on Mondays when the actions fail', async () => {
+    const w = makeWorker(sharedLedger().ledger, [siteFor('s1', 't1')], undefined, {
+      loadRecommendations: async () => {
+        throw new Error('database')
+      },
+    })
+    const summary = await sendMentionsDigests({ now: new Date('2026-10-12T08:00:00Z') }, w.deps)
+    expect(summary).toMatchObject({ emailsSent: 1, errors: 0 })
   })
 
   it('claims the next day again', async () => {
@@ -149,7 +184,7 @@ describe('mentions digest ledger', () => {
     const sites = [siteFor('s1', 't1')]
     const w = makeWorker(ledger, sites)
     await sendMentionsDigests({ now: NOW }, w.deps)
-    await sendMentionsDigests({ now: new Date('2026-10-13T08:00:00Z') }, w.deps)
+    await sendMentionsDigests({ now: new Date('2026-10-14T08:00:00Z') }, w.deps)
     expect(w.send).toHaveBeenCalledTimes(2)
   })
 
@@ -168,7 +203,7 @@ describe('mentions digest ledger', () => {
     expect(first.projectsDeferred).toBe(3)
 
     const w2 = makeWorker(ledger, sites, send)
-    const second = await sendMentionsDigests({ now: new Date('2026-10-12T09:00:00Z') }, w2.deps)
+    const second = await sendMentionsDigests({ now: new Date('2026-10-13T09:00:00Z') }, w2.deps)
     expect(second.projectsProcessed).toBe(3)
     expect(second.projectsAlreadyClaimed).toBe(3)
     const recipients = send.mock.calls.map((c) => c[0].to)
@@ -223,7 +258,7 @@ describe('mentions digest ledger', () => {
     // t0 started before the deadline, so all 3 of its recipients are mailed; t1 never started and is released
     expect(send.mock.calls.map((c) => c[0].to)).toEqual(['a@t0.test', 'b@t0.test', 'c@t0.test'])
     expect(summary).toMatchObject({ emailsSent: 3, projectsProcessed: 1, projectsDeferred: 1 })
-    expect(rows).toEqual(new Set(['t0|2026-10-12']))
+    expect(rows).toEqual(new Set(['t0|2026-10-13']))
   })
 
   it('releases the claim when every email of a team fails so the next hourly run retries', async () => {
@@ -235,7 +270,7 @@ describe('mentions digest ledger', () => {
     const w = makeWorker(ledger, sites, send)
     const summary = await sendMentionsDigests({ now: NOW }, w.deps)
     expect(summary).toMatchObject({ emailsSent: 1, errors: 1 })
-    expect(rows).toEqual(new Set(['t2|2026-10-12']))
+    expect(rows).toEqual(new Set(['t2|2026-10-13']))
   })
 
   it('releases the claims when loading content fails for the batch', async () => {
@@ -280,10 +315,10 @@ describe('mentions digest ledger', () => {
   })
 
   it('anchors the 24 h window at 07:00 UTC so a resumed run covers the same window', () => {
-    expect(digestWindowEnd(new Date('2026-10-12T10:00:00Z')).toISOString()).toBe('2026-10-12T07:00:00.000Z')
-    expect(digestWindowEnd(new Date('2026-10-12T07:00:00Z')).toISOString()).toBe('2026-10-12T07:00:00.000Z')
-    expect(digestMetric('2026-10-12')).toBe('digest:2026-10-12')
-    expect(digestMetric('2026-10-12', 'p1')).toBe('digest:2026-10-12:p1')
+    expect(digestWindowEnd(new Date('2026-10-13T10:00:00Z')).toISOString()).toBe('2026-10-13T07:00:00.000Z')
+    expect(digestWindowEnd(new Date('2026-10-13T07:00:00Z')).toISOString()).toBe('2026-10-13T07:00:00.000Z')
+    expect(digestMetric('2026-10-13')).toBe('digest:2026-10-13')
+    expect(digestMetric('2026-10-13', 'p1')).toBe('digest:2026-10-13:p1')
   })
 })
 

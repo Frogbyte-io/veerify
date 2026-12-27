@@ -250,8 +250,8 @@ export default {
       counts: { new: 0, seen: 0, dismissed: 0, escalated: 0 },
       nextCursor: null,
       status: 'new',
-      kind: 'all',
-      // `?source=reddit` (from AI visibility) starts with that filter
+      // `?kind=opportunity` (from a recommendation) and `?source=reddit` (from AI visibility) start with that filter
+      kind: ['mention', 'competitor', 'opportunity'].includes(this.$route.query.kind) ? this.$route.query.kind : 'all',
       source: Object.hasOwn(SOURCE_LABELS, this.$route.query.source) ? this.$route.query.source : 'all',
       selected: [],
       busyIds: [],
@@ -483,16 +483,21 @@ export default {
 
     setKind(value) {
       this.kind = value || 'all'
+      this.dropQuery('kind')
       this.reload()
     },
 
     setSource(value) {
       this.source = value || 'all'
-      if (this.$route.query.source) {
-        const { source: _source, ...query } = this.$route.query
-        this.$router.replace({ query }).catch(() => {})
-      }
+      this.dropQuery('source')
       this.reload()
+    },
+
+    /** The address no longer says what the filter shows. */
+    dropQuery(name) {
+      if (!(name in this.$route.query)) return
+      const { [name]: _dropped, ...query } = this.$route.query
+      this.$router.replace({ query }).catch(() => {})
     },
 
     toggleSelected(id) {

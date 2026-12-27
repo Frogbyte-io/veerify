@@ -261,7 +261,10 @@
         </template>
         <template v-if="showsGroup('marketingEnabled')">
           <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
-          <SettingsRow label="Marketing digest" description="Daily email with new mentions of your products">
+          <SettingsRow
+            label="Marketing digest"
+            description="Daily email with new mentions of your products, and what to do next on Mondays"
+          >
             <Switch
               :model-value="preferences.marketingDigest"
               data-testid="pref-marketing-digest"

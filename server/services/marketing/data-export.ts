@@ -12,6 +12,7 @@ import {
   gscDailyMetric,
   launchKitItem,
   marketingAnnouncementDraft,
+  marketingRecommendation,
   marketingSite,
   marketingTerm,
   mention,
@@ -187,6 +188,21 @@ export async function exportProductMarketingData(projectId: string, productSlug:
     .where(eq(mention.siteId, siteId))
     .orderBy(desc(mention.publishedAt))
     .limit(EXPORT_ROW_LIMIT)
+
+  exported.recommendations = await db
+    .select({
+      rule: marketingRecommendation.rule,
+      title: marketingRecommendation.title,
+      evidence: marketingRecommendation.evidence,
+      status: marketingRecommendation.status,
+      snoozedUntil: marketingRecommendation.snoozedUntil,
+      closedAt: marketingRecommendation.closedAt,
+      closedBy: marketingRecommendation.closedBy,
+      createdAt: marketingRecommendation.createdAt,
+    })
+    .from(marketingRecommendation)
+    .where(eq(marketingRecommendation.siteId, siteId))
+    .orderBy(asc(marketingRecommendation.createdAt))
 
   exported.competitors = {
     watches: await db

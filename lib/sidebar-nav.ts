@@ -188,6 +188,12 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     testId: 'sidebar-marketing-group',
     items: [
       { title: 'Overview', commandTitle: 'Marketing overview', url: '/marketing', icon: 'lucide:megaphone' },
+      {
+        title: 'Recommendations',
+        commandTitle: 'Marketing recommendations',
+        url: '/marketing/recommendations',
+        icon: 'lucide:list-checks',
+      },
       { title: 'Site audit', url: '/marketing/audit', icon: 'lucide:search-check' },
       { title: 'AI visibility', url: '/marketing/ai-visibility', icon: 'lucide:sparkles' },
       { title: 'Search', commandTitle: 'Search performance', url: '/marketing/search', icon: 'lucide:chart-line' },
