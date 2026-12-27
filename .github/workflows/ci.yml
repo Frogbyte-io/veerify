@@ -52,6 +52,9 @@ jobs:
         # postinstall runs `nuxt prepare`, which generates .nuxt/tsconfig.json
 
       - run: yarn typecheck
+        env:
+          # vue-tsc over the whole app no longer fits in Node's default heap
+          NODE_OPTIONS: --max-old-space-size=8192
 
   # ── Unit tests (Vitest) ───────────────────────────────────────────
   test:
