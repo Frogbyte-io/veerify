@@ -519,6 +519,15 @@ Details and the provider choice: `docs/orders-tracking.md`.
   transaction: it only adds parcels to one clearly matching order and resolves the conversation. Its conversations are
   `mail`. Never let an email mark anything received.
 
+### AI visibility prompts, tags and filters (#59)
+
+- Tags are a `text[]` on `ai_visibility_prompt`, the same ignoring case (`lib/visibility-prompts.ts`); there is no tag
+  table. Write them under `withPromptCapLock`, in the spelling the site already uses (`siteTagSpelling`, `prompt-tags.ts`).
+- Results come only from `loadVisibilityResults` (`server/services/marketing/visibility/results.ts`): the latest finished
+  run, or all finished runs between `from` and `to` (newest 60). A new view of the answers takes the same filters
+  (`visibilityFilterSchema`). The page keeps them in the address (`lib/visibility-filters.ts`).
+- Never send tags to a provider: suggested tags are matched to existing ones on our side.
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,

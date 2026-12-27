@@ -209,7 +209,7 @@ describe('writes to several prompts', () => {
       reason: 'active_cap',
     })
     const ten = Array.from({ length: 10 }, (_, i) => `t${i}`)
-    await bulkUpdatePrompts(writeSite, { promptIds: [promptIds[0]!], action: 'tag', tags: ten })
+    await bulkUpdatePrompts(writeSite, { promptIds: [promptIds.at(-1)!], action: 'tag', tags: ten })
     expect(await bulkUpdatePrompts(writeSite, { promptIds, action: 'tag', tags: ['more'] })).toEqual({
       ok: false,
       reason: 'tag_cap',
