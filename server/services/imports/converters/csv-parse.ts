@@ -6,7 +6,7 @@ export function normalizeCsvHeader(header: string): string {
     .replace(/^_+|_+$/g, '')
 }
 
-export function parseCsv(content: string): string[][] {
+export function parseCsv(content: string, delimiter = ','): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let value = ''
@@ -27,7 +27,7 @@ export function parseCsv(content: string): string[][] {
       continue
     }
 
-    if (char === ',' && !inQuotes) {
+    if (char === delimiter && !inQuotes) {
       row.push(value)
       value = ''
       continue

@@ -69,7 +69,7 @@
           </div>
         </SettingsSection>
 
-        <VisibilityPrompts v-if="setup.hasSite" :project-id="project.id" @changed="loadSetup(true)" />
+        <VisibilityPrompts v-if="setup.hasSite" :project-id="project.id" @changed="onPromptsChanged" />
 
         <!-- Run -->
         <SettingsSection
@@ -117,6 +117,14 @@
 
         <!-- Results -->
         <SettingsSection v-if="setup.hasSite" title="Results" bare>
+          <VisibilityFilterBar
+            v-if="summary && (summary.run || hasFilters)"
+            class="mb-5"
+            :filters="filters"
+            :options="summary.options"
+            @change="setFilters"
+            @clear="setFilters(defaultFilters)"
+          />
           <div v-if="summaryLoading" class="space-y-3">
             <Skeleton class="h-24 w-full" />
             <Skeleton class="h-48 w-full" />
@@ -125,7 +133,13 @@
             <span>{{ summaryError }}</span>
             <Button variant="outline" size="sm" @click="loadSummary">Retry</Button>
           </div>
-          <VisibilityResults v-else-if="summary" :data="summary" @select-prompt="openPrompt" />
+          <VisibilityResults
+            v-else-if="summary"
+            :data="summary"
+            :ranged="ranged"
+            :filtered="Boolean(filters.tag || filters.provider || filters.locale)"
+            @select-prompt="openPrompt"
+          />
         </SettingsSection>
 
         <VisibilityLlmsTxt v-if="setup.hasSite" :project-id="project.id" />
@@ -133,7 +147,9 @@
         <VisibilityAnswersDialog
           v-model:open="dialogOpen"
           :project-id="project.id"
-          :run-id="summary && summary.run ? summary.run.id : null"
+          :run-id="dialogPrompt ? dialogPrompt.runId : null"
+          :runs="dialogRuns"
+          :provider="filters.provider"
           :prompt-id="dialogPrompt ? dialogPrompt.id : null"
           :prompt-text="dialogPrompt ? dialogPrompt.text : ''"
         />
@@ -145,6 +161,13 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import {
+  DEFAULT_VISIBILITY_FILTERS,
+  hasVisibilityFilters,
+  readVisibilityFilters,
+  visibilityApiQuery,
+  visibilityFiltersQuery,
+} from '~/lib/visibility-filters'
 
 const POLL_MS = 5000
 
@@ -174,6 +197,8 @@ export default {
       summary: null,
       summaryLoading: false,
       summaryError: null,
+      summaryRequest: 0,
+      defaultFilters: DEFAULT_VISIBILITY_FILTERS,
       dialogOpen: false,
       dialogPrompt: null,
       pollTimer: null,
@@ -183,6 +208,24 @@ export default {
   computed: {
     base() {
       return `/api/marketing/projects/${this.project.id}/visibility`
+    },
+    /** The address holds the filters, so a reload, a shared link and Back all keep them. */
+    filters() {
+      return readVisibilityFilters(this.$route.query)
+    },
+    filtersKey() {
+      return JSON.stringify(visibilityFiltersQuery({}, this.filters))
+    },
+    hasFilters() {
+      return hasVisibilityFilters(this.filters)
+    },
+    ranged() {
+      const { from, to } = visibilityApiQuery(this.filters)
+      return Boolean(from || to)
+    },
+    /** Runs whose answers the dialog can show, newest first. */
+    dialogRuns() {
+      return this.summary ? [...this.summary.trend].reverse() : []
     },
     settingsLink() {
       return this.project ? `/marketing/settings` : '/marketing/settings'
@@ -221,6 +264,13 @@ export default {
     },
   },
 
+  watch: {
+    filtersKey() {
+      if (this.$route.path !== '/marketing/ai-visibility' || !this.project || this.initialLoading) return
+      this.loadSummary()
+    },
+  },
+
   beforeUnmount() {
     this.stopPolling()
   },
@@ -245,6 +295,8 @@ export default {
       this.pickerSettled = true
       this.pickerError = false
       this.stopPolling()
+      // Tags belong to a project: another project starts without the filters.
+      if (this.project && project && this.project.id !== project.id) this.setFilters(DEFAULT_VISIBILITY_FILTERS)
       this.project = project
       this.setup = null
       this.setupError = null
@@ -253,6 +305,7 @@ export default {
       this.runsError = null
       this.runsLoading = false
       this.summary = null
+      this.summaryRequest++
       this.summaryError = null
       this.summaryLoading = false
       this.runError = null
@@ -327,20 +380,34 @@ export default {
       }
     },
 
+    setFilters(filters) {
+      this.$router.replace({ query: visibilityFiltersQuery(this.$route.query, filters) }).catch(() => {})
+    },
+
+    onPromptsChanged() {
+      this.loadSetup(true)
+      this.loadSummary()
+    },
+
     async loadSummary() {
       if (!this.project) return
-      const projectId = this.project.id
+      const request = ++this.summaryRequest
+      const key = this.filtersKey
       this.summaryLoading = this.summary === null
       this.summaryError = null
       try {
-        const response = await $fetch(`${this.base}/summary`)
-        if (!this.isCurrent(projectId)) return
+        const response = await $fetch(`${this.base}/summary`, { query: visibilityApiQuery(this.filters) })
+        if (request !== this.summaryRequest) return
         this.summary = response.data
       } catch (err) {
-        if (!this.isCurrent(projectId)) return
+        if (request !== this.summaryRequest) return
         this.summaryError = this.errorMessage(err, 'Failed to load results')
       } finally {
-        if (this.isCurrent(projectId)) this.summaryLoading = false
+        if (request === this.summaryRequest) {
+          this.summaryLoading = false
+          // The filters changed during the page's first load, which ignores filter changes.
+          if (key !== this.filtersKey) this.loadSummary()
+        }
       }
     },
 

@@ -6378,6 +6378,49 @@ export const openapiPaths = {
           }
         }
       ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 10,
+                  "maxLength": 300
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "description": "Free-form tags; a tag in use keeps its spelling",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "locale": {
+                  "type": "string",
+                  "description": "Language of the prompt, e.g. `en` or `pt-BR`"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "suggested"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "Prompt created"
@@ -6435,7 +6478,7 @@ export const openapiPaths = {
       "tags": [
         "Marketing"
       ],
-      "summary": "Update an AI visibility prompt (text and/or active flag)",
+      "summary": "Update an AI visibility prompt (text, active flag, tags, language)",
       "operationId": "updateVisibilityPrompt",
       "parameters": [
         {
@@ -6455,6 +6498,39 @@ export const openapiPaths = {
           }
         }
       ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 10,
+                  "maxLength": 300
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "description": "The prompt's whole new set of tags",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "locale": {
+                  "type": "string",
+                  "description": "Language of the prompt, e.g. `en` or `pt-BR`"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "Prompt updated"
@@ -6470,6 +6546,139 @@ export const openapiPaths = {
         },
         "409": {
           "description": "Active-prompt cap reached"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/prompts/bulk": {
+    "post": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Tag, untag, activate, pause or delete several AI visibility prompts",
+      "description": "All or nothing. Deleting a prompt also deletes its collected answers. Ids that are not prompts of this project come back in `missing`.\n",
+      "operationId": "bulkUpdateVisibilityPrompts",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "promptIds",
+                "action"
+              ],
+              "properties": {
+                "promptIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "tag",
+                    "untag",
+                    "activate",
+                    "pause",
+                    "delete"
+                  ]
+                },
+                "tags": {
+                  "type": "array",
+                  "description": "The tags to add or remove; required for `tag` and `untag`",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Every prompt of the project after the change"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        },
+        "409": {
+          "description": "More than 25 active prompts",
+          "or more than 10 tags on a prompt": null
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/prompts/import": {
+    "post": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Import AI visibility prompts from CSV",
+      "description": "With a header row the columns are `prompt`, `tags` (separated by `;`, `,` or `|`), `locale` and `active`; only `prompt` is required and columns may be separated by commas, semicolons or tabs. Without a header every line is one prompt. Rows that are not valid, already exist or go over 100 prompts are skipped with a reason. Rows over 25 active prompts are added paused.\n",
+      "operationId": "importVisibilityPrompts",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "csv"
+              ],
+              "properties": {
+                "csv": {
+                  "type": "string",
+                  "maxLength": 500000
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Every prompt of the project, how many were added and paused, and the skipped rows"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
         }
       }
     }
@@ -6494,7 +6703,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Up to 8 suggested prompts"
+          "description": "Up to 8 suggestions, each with `text` and `tags`"
         },
         "403": {
           "description": "Marketing is not enabled or no project access"
@@ -6526,11 +6735,30 @@ export const openapiPaths = {
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "in": "query",
+          "name": "from",
+          "description": "Only runs started from this date (UTC) or ISO date-time",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "to",
+          "description": "Only runs started up to this date (UTC, included) or ISO date-time",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "responses": {
         "200": {
           "description": "Recent runs"
+        },
+        "400": {
+          "description": "A date is not valid"
         },
         "403": {
           "description": "Marketing is not enabled or no project access"
@@ -6649,11 +6877,44 @@ export const openapiPaths = {
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "in": "query",
+          "name": "provider",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "anthropic",
+              "openai",
+              "gemini",
+              "perplexity"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "tag",
+          "description": "Only answers to prompts with this tag (ignoring case)",
+          "schema": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        {
+          "in": "query",
+          "name": "locale",
+          "description": "Only answers to prompts in this language, e.g. `en`",
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "responses": {
         "200": {
           "description": "Answers with citations and analysis"
+        },
+        "400": {
+          "description": "A filter or the cursor is not valid"
         },
         "403": {
           "description": "Marketing is not enabled or no project access"
@@ -6746,8 +7007,8 @@ export const openapiPaths = {
       "tags": [
         "Marketing"
       ],
-      "summary": "AI visibility results for a run (latest finished run by default)",
-      "description": "Mention rate overall, per provider and per prompt x provider, average rank, share of voice, top cited domains and the mention-rate trend over the last 12 finished runs. Results come from provider APIs with web search and approximate, not replicate, the consumer apps.\n",
+      "summary": "AI visibility results of the latest finished run, or of a time range",
+      "description": "Mention rate overall, per provider and per prompt x provider, average rank, share of voice, top cited domains and the mention-rate trend. Without `from` and `to` the results are those of the latest finished run and the trend covers the last 12 finished runs. With them, the results add up every finished run started in that time (the newest 60; `truncated` is true when there were more). All filters combine. `options` lists the tags, languages and providers there are to filter on. Results come from provider APIs with web search and approximate, not replicate, the consumer apps.\n",
       "operationId": "getVisibilitySummary",
       "parameters": [
         {
@@ -6761,6 +7022,53 @@ export const openapiPaths = {
         {
           "in": "query",
           "name": "runId",
+          "description": "One run; `from` and `to` are ignored then",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "tag",
+          "description": "Only prompts with this tag (ignoring case)",
+          "schema": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        {
+          "in": "query",
+          "name": "provider",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "anthropic",
+              "openai",
+              "gemini",
+              "perplexity"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "locale",
+          "description": "Only prompts in this language, e.g. `en`",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "from",
+          "description": "A date (UTC) or an ISO date-time",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "to",
+          "description": "A date (UTC, included) or an ISO date-time",
           "schema": {
             "type": "string"
           }
@@ -6768,13 +7076,149 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Summary; `run` is null when no run has finished yet"
+          "description": "Summary; `run` is null when no run has finished in that time"
+        },
+        "400": {
+          "description": "A filter is not valid"
         },
         "403": {
           "description": "Marketing is not enabled or no project access"
         },
         "404": {
           "description": "Run not found for this product"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/tags": {
+    "get": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "List the tags on AI visibility prompts",
+      "description": "Tags exist while a prompt has them. Set them when you create, update or import prompts.",
+      "operationId": "listVisibilityTags",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Tags by name",
+          "each with its number of prompts": null
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/tags/{tag}": {
+    "delete": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Remove a tag from every AI visibility prompt",
+      "description": "The prompts and their answers stay.",
+      "operationId": "deleteVisibilityTag",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "tag",
+          "required": true,
+          "description": "The tag's name, URL-encoded (ignoring case)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "How many prompts were changed"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "No prompt has this tag"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Rename a tag on every AI visibility prompt",
+      "description": "Renaming to a tag that is already in use merges the two.",
+      "operationId": "renameVisibilityTag",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "tag",
+          "required": true,
+          "description": "The tag's name, URL-encoded (ignoring case)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "How many prompts were changed"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "No prompt has this tag"
         }
       }
     }

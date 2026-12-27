@@ -249,6 +249,11 @@ export const aiVisibilityPrompt = pgTable(
       .references(() => marketingSite.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
     locale: text('locale').default('en').notNull(),
+    /** Free-form tags (#59), unique per prompt ignoring case. Rules in `lib/visibility-prompts.ts`. */
+    tags: text('tags')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     active: boolean('active').default(true).notNull(),
     source: text('source').$type<AiVisibilityPromptSource>().default('user').notNull(),
     createdAt: createdAtColumn(),
