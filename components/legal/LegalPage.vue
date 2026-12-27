@@ -43,7 +43,7 @@ export default {
     if (onPublicSite || !hasLegalPages(useRuntimeConfig().public.dashboardDomain)) {
       throw createError({ statusCode: 404, statusMessage: 'Not Found', fatal: true })
     }
-    useHead({ title: `${this.title} · Veerify` })
+    useHead({ title: this.title })
   },
 }
 </script>
