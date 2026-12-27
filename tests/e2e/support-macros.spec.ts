@@ -12,6 +12,7 @@ import {
 } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage, signInAndGetSessionCookie, withAuthHeaders } from './helpers/auth'
 import { db } from './helpers/db'
+import { ensureVerifiedSendingDomain } from './helpers/sending-domains'
 import { enableProjectSupport } from './helpers/support-project'
 
 /** Inbox macros (#41): make one in settings, run it on one conversation and on several. */
@@ -35,6 +36,7 @@ async function withInbox(page: Page, request: APIRequestContext, run: (seed: See
   const session = await request.get('/api/auth/session', { headers })
   const userId = (await session.json()).data.user.id as string
 
+  await ensureVerifiedSendingDomain(projectId, 'example.com')
   const suffix = randomUUID().slice(0, 8)
   const inboxId = `macro-e2e-inbox-${suffix}`
   const tagId = `macro-e2e-tag-${suffix}`
