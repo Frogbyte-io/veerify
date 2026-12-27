@@ -201,6 +201,7 @@ function item(partial: Partial<OrderItem>): OrderItem {
     orderedByUserId: null,
     orderedAt: null,
     orderNumber: null,
+    orderId: null,
     receivedAt: null,
     createdByUserId: null,
     createdAt: '2026-12-01T10:00:00.000Z',

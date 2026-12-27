@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, taskPlanSuggestions, orderUpdates, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -46,6 +46,8 @@ const DEFAULT_PREFERENCES = {
   githubSync: true,
   // Plan changes an agent or a teammate proposed in a project the user administers (Stage 12I).
   taskPlanSuggestions: true,
+  // Parcels of things the user asked for or ordered (#302).
+  orderUpdates: true,
   // The local hour (0-23) due-date reminders are sent at, in `taskReminderTimeZone` (UTC until a browser sets it).
   taskReminderHour: 9,
   taskReminderTimeZone: null as string | null,

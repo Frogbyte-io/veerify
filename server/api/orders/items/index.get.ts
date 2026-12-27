@@ -8,7 +8,8 @@
  *       Every order item of the projects in the caller's scope that have the Orders tool on: the active project, or
  *       every project they can open in All projects. Narrow it with `projects` (comma-separated project ids; an id
  *       outside the scope is 403). Also returns the workspace's delivery addresses, payers and people, and each
- *       project's default address and payer. Prices are in minor units (øre, cents) per piece. Requires
+ *       project's default address and payer. `orders` are the orders those items were bought in (`item.orderId`), each
+ *       with its `shipments`; `liveTracking` tells whether their status is kept up to date. Prices are in minor units (øre, cents) per piece. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listOrderItems
  *     security:
@@ -20,7 +21,7 @@
  *         description: Comma-separated project ids to narrow the scope to
  *         schema: { type: string }
  *     responses:
- *       200: { description: "`{ organizationId, items, projects, addresses, payers, people, defaults }`" }
+ *       200: { description: "`{ organizationId, items, orders, liveTracking, projects, addresses, payers, people, defaults }`" }
  *       401: { description: Not authenticated }
  *       403: { description: A requested project is outside the caller's scope }
  */
@@ -34,6 +35,8 @@ import {
   listWorkspacePayers,
   listWorkspacePeople,
 } from '~/server/services/orders/items'
+import { listPurchases } from '~/server/services/orders/shipments'
+import { trackingApiKey } from '~/server/services/orders/track17'
 
 export default defineEventHandler(async (event) => {
   const { projects, activeProject } = await requireScopedProjects(event, { module: 'ordersEnabled' })
@@ -50,6 +53,8 @@ export default defineEventHandler(async (event) => {
   return createSuccessResponse({
     organizationId,
     items,
+    orders: await listPurchases(items),
+    liveTracking: Boolean(trackingApiKey()),
     projects: projects.map((p) => ({
       id: p.id,
       name: p.name,

@@ -31,7 +31,7 @@
  *           schema:
  *             type: object
  *             properties:
- *               behaviour: { type: string, enum: [mail, helpdesk] }
+ *               behaviour: { type: string, enum: [mail, helpdesk, orders] }
  *               productId: { type: string, nullable: true }
  *               isPrimary: { type: boolean }
  *               inboxId: { type: string, description: Another inbox of the same project to move the address to }
@@ -81,7 +81,7 @@ import {
 } from '~/server/utils/inbox-address-rules'
 
 const bodySchema = z.object({
-  behaviour: z.enum(['mail', 'helpdesk']).optional(),
+  behaviour: z.enum(['mail', 'helpdesk', 'orders']).optional(),
   productId: z.string().min(1).nullable().optional(),
   isPrimary: z.boolean().optional(),
   inboxId: z.string().min(1).optional(),

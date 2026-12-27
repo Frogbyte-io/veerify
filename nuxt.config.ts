@@ -120,6 +120,7 @@ export default defineNuxtConfig({
         'support:automation-rules',
         'support:csat-dispatch',
         'support:sending-domains-poll',
+        'orders:tracking',
         'support:sla-breach',
         'marketing:review-requests',
         'tasks:due-reminders',

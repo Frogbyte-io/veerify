@@ -40,6 +40,8 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { getChannelDriver, type InboundMessage } from '~/server/services/support-channels'
 import { resolveInboxForRecipients } from '~/server/utils/support-access'
 import { DEFAULT_MAIL_ADDRESS_BEHAVIOUR, isMailAddressBehaviour, type MailAddressBehaviour } from '~/lib/mail-address'
+import { fileOrderMail } from '~/server/services/orders/mail'
+import { kickOrderTracking } from '~/server/services/orders/tracking'
 import { stripQuotedReply } from '~/server/utils/inbound-content'
 import { sanitizeInboundHtml } from '~/server/utils/inbound-sanitize'
 import { isAutoResponse } from '~/server/utils/inbound-autoresponse'
@@ -262,7 +264,9 @@ export default defineEventHandler(async (event) => {
 
     // Auto-responses are recorded and dropped: replying to a vacation
     // responder is how mail loops start.
-    if (isAutoResponse(message.rawHeaders)) {
+    // Shipping emails are machine-sent and nothing answers them, so an orders address takes them.
+    const readsOrders = addressBehaviour === 'orders' && isModuleEnabled(owningProject.settings, 'ordersEnabled')
+    if (!readsOrders && isAutoResponse(message.rawHeaders)) {
       if (!(await rejectInboundEvent(claimToken, 'Auto-response detected'))) {
         throw new Error('Inbound claim lost before rejection')
       }
@@ -327,7 +331,7 @@ export default defineEventHandler(async (event) => {
       const filed = await fileInboundMessage(tx, {
         inbox,
         mailAddressId: matchedAddress.id,
-        behaviour: addressBehaviour,
+        behaviour: addressBehaviour === 'orders' ? 'mail' : addressBehaviour,
         message,
         body: stripped.body,
         bodyHtml: safeHtml,
@@ -343,12 +347,22 @@ export default defineEventHandler(async (event) => {
         logContext: { provider: driver.name },
       })
 
+      const orderMail =
+        readsOrders && !message.isSpam
+          ? await fileOrderMail(tx, {
+              organizationId: owningProject.organizationId,
+              conversationId: filed.conversationId,
+              message,
+            })
+          : false
+
       const completed = await completeInboundEvent(claimToken, filed.conversationId, tx)
       if (!completed) {
         throw new Error('Inbound claim lost before terminal completion')
       }
 
-      return filed
+      // Filed with its order: nobody needs to hear about the email itself.
+      return orderMail ? { ...filed, quiet: true, orderMail } : filed
     })
 
     if ('duplicateOfConversationId' in result) {
@@ -369,6 +383,7 @@ export default defineEventHandler(async (event) => {
     }
 
     await announceInboundMessage(inbox, result)
+    if ('orderMail' in result) kickOrderTracking()
 
     setResponseStatus(event, 200)
     return createSuccessResponse({

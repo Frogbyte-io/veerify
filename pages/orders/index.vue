@@ -469,11 +469,15 @@
             :payers="payers"
             :defaults="defaults"
             :me-id="meId"
+            :order="selectedOrder"
+            :siblings="selectedSiblings"
+            :live-tracking="liveTracking"
             :on-save="saveItem"
             @close="selectedId = null"
             @step="stepSelection"
             @action="paneAction"
             @refreshed="replaceItem"
+            @changed="refresh"
           />
         </aside>
       </div>
@@ -497,11 +501,15 @@
           :payers="payers"
           :defaults="defaults"
           :me-id="meId"
+          :order="selectedOrder"
+          :siblings="selectedSiblings"
+          :live-tracking="liveTracking"
           :on-save="saveItem"
           @close="selectedId = null"
           @step="stepSelection"
           @action="paneAction"
           @refreshed="replaceItem"
+          @changed="refresh"
         />
       </SheetContent>
     </Sheet>
@@ -530,6 +538,7 @@ import { loadActiveProject } from '~/lib/active-project'
 import { COMPACT_MEDIA_QUERY } from '~/lib/mobile-shell'
 import { isAllProjects, scopeProjectsWithModule } from '~/lib/project-scope'
 import { isTypingTarget } from '~/lib/task-pane'
+import { itemShipmentStatus, SHIPMENT_STATUS_LABELS, SHIPMENT_STATUS_VARIANTS } from '~/lib/order-tracking'
 import {
   ORDER_COLUMNS,
   ORDER_SORTS,
@@ -562,6 +571,8 @@ export default {
       context: null,
       meId: null,
       items: [],
+      orders: [],
+      liveTracking: false,
       projects: [],
       addresses: [],
       payers: [],
@@ -719,6 +730,15 @@ export default {
     selectedItem() {
       return this.items.find((item) => item.id === this.selectedId) || null
     },
+    orderById() {
+      return Object.fromEntries(this.orders.map((order) => [order.id, order]))
+    },
+    selectedOrder() {
+      return this.orderById[this.selectedItem?.orderId] || null
+    },
+    selectedSiblings() {
+      return this.selectedOrder ? this.items.filter((item) => item.orderId === this.selectedOrder.id) : []
+    },
     paneOpen() {
       return Boolean(this.selectedItem && this.prefs.pane && !this.isCompact)
     },
@@ -732,6 +752,9 @@ export default {
     },
   },
   watch: {
+    '$route.query.item'() {
+      this.openLinkedItem()
+    },
     filter: {
       deep: true,
       handler() {
@@ -810,8 +833,12 @@ export default {
             : `${this.personLabel(item.claimedByUserId)} is ordering`
         return { label: who, variant: 'info' }
       }
-      if (status === 'ordered')
+      if (status === 'ordered') {
+        const parcel = itemShipmentStatus(this.orderById[item.orderId]?.shipments || [], item.id)
+        if (parcel && parcel !== 'pending')
+          return { label: SHIPMENT_STATUS_LABELS[parcel], variant: SHIPMENT_STATUS_VARIANTS[parcel] }
         return { label: item.orderNumber ? `Ordered ${item.orderNumber}` : 'Ordered', variant: 'success' }
+      }
       if (status === 'received') return { label: 'Received', variant: 'muted' }
       return { label: 'Wanted', variant: null }
     },
@@ -842,11 +869,19 @@ export default {
           return
         }
         await this.load({ initial: true })
+        this.openLinkedItem()
       } catch (err) {
         if (seq === this.loadSeq) this.error = apiErrorMessage(err, 'Could not load Orders')
       } finally {
         if (seq === this.loadSeq) this.isLoading = false
       }
+    },
+    /** Notifications link to `?item=<id>`. */
+    openLinkedItem() {
+      const item = this.items.find((row) => row.id === this.$route.query.item)
+      if (!item) return
+      this.filter = { tab: item.status, flag: 'all', projectIds: [], stores: [], query: '' }
+      this.openItem(item)
     },
     async load({ initial = false } = {}) {
       if (!initial) this.error = null
@@ -872,6 +907,8 @@ export default {
     },
     apply(data) {
       this.items = data.items || []
+      this.orders = data.orders || []
+      this.liveTracking = Boolean(data.liveTracking)
       this.projects = data.projects || []
       // A project filter from another scope would hide everything, with no control to clear it
       const loaded = new Set(this.projects.map((p) => p.id))
@@ -968,7 +1005,7 @@ export default {
       this.cartItems = []
       this.orderingItems = this.items.filter((item) => ids.includes(item.id))
     },
-    async confirmOrdered(orderNumber) {
+    async confirmOrdered({ orderNumber, tracking }) {
       this.markingOrdered = true
       try {
         await this.bulk(
@@ -976,9 +1013,22 @@ export default {
           'ordered',
           { orderNumber }
         )
+        const first = tracking && this.items.find((item) => item.orderId && item.id === this.orderingItems[0].id)
         this.orderingItems = []
+        if (first) await this.addTracking(first, tracking)
+        await this.refresh()
       } finally {
         this.markingOrdered = false
+      }
+    },
+    async addTracking(item, tracking) {
+      try {
+        await $fetch(`/api/orders/items/${encodeURIComponent(item.id)}/shipments`, {
+          method: 'POST',
+          body: { tracking },
+        })
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Marked ordered, but could not add the tracking number'))
       }
     },
     async paneAction(action) {

@@ -24,6 +24,7 @@ import {
 } from '~/lib/orders'
 import { ordersEnabled, ordersInvalid } from '~/server/utils/orders-access'
 import { fetchProductPreview } from './link-preview'
+import { deleteEmptyPurchases, purchasesForItems } from './shipments'
 
 type ItemRow = typeof orderItem.$inferSelect
 
@@ -53,6 +54,7 @@ export function toOrderItem(row: ItemRow): OrderItem {
     orderedByUserId: row.orderedByUserId,
     orderedAt: iso(row.orderedAt),
     orderNumber: row.orderNumber,
+    orderId: row.orderId,
     receivedAt: iso(row.receivedAt),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
@@ -261,11 +263,17 @@ export async function refreshOrderItemDetails(projectId: string, itemId: string)
 }
 
 export async function deleteOrderItem(projectId: string, itemId: string): Promise<boolean> {
-  const rows = await db
-    .delete(orderItem)
-    .where(and(eq(orderItem.id, itemId), eq(orderItem.projectId, projectId)))
-    .returning({ id: orderItem.id })
-  return rows.length > 0
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(orderItem)
+      .where(and(eq(orderItem.id, itemId), eq(orderItem.projectId, projectId)))
+      .returning({ id: orderItem.id, orderId: orderItem.orderId })
+    await deleteEmptyPurchases(
+      tx,
+      rows.map((row) => row.orderId)
+    )
+    return rows.length > 0
+  })
 }
 
 // Bulk: start ordering, mark ordered / received, back to wanted, delete
@@ -340,6 +348,7 @@ export async function applyOrderBulk(
           orderedByUserId: null,
           orderedAt: null,
           orderNumber: null,
+          orderId: null,
           receivedAt: null,
           claimedByUserId: null,
           claimedAt: null,
@@ -350,11 +359,23 @@ export async function applyOrderBulk(
         break
     }
     if (set) {
-      const updated = await db
-        .update(orderItem)
-        .set(set)
-        .where(and(inArray(orderItem.id, okIds), only))
-        .returning()
+      const values = set
+      const updated = await db.transaction(async (tx) => {
+        const changed = await tx
+          .update(orderItem)
+          .set(values)
+          .where(and(inArray(orderItem.id, okIds), only))
+          .returning()
+        if (input.action === 'wanted') {
+          await deleteEmptyPurchases(
+            tx,
+            rows.map((row) => row.orderId)
+          )
+        }
+        if (input.action !== 'ordered') return changed
+        const orderOf = await purchasesForItems(tx, changed)
+        return changed.map((row): ItemRow => ({ ...row, orderId: orderOf.get(row.id) ?? null }))
+      })
       const done = new Map(updated.map((row) => [row.id, row]))
       for (const id of okIds) {
         const row = done.get(id)
@@ -364,7 +385,13 @@ export async function applyOrderBulk(
         )
       }
     } else {
-      await db.delete(orderItem).where(inArray(orderItem.id, okIds))
+      await db.transaction(async (tx) => {
+        await tx.delete(orderItem).where(inArray(orderItem.id, okIds))
+        await deleteEmptyPurchases(
+          tx,
+          rows.map((row) => row.orderId)
+        )
+      })
       for (const id of okIds) results.set(id, { id, ok: true })
     }
   }

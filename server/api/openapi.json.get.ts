@@ -245,9 +245,9 @@ export default defineEventHandler(() => {
             isCatchAll: { type: 'boolean' },
             behaviour: {
               type: 'string',
-              enum: ['mail', 'helpdesk'],
+              enum: ['mail', 'helpdesk', 'orders'],
               description:
-                'helpdesk: auto-reply, SLA, CSAT and automation apply to new conversations; mail: none of them',
+                'helpdesk: auto-reply, SLA, CSAT and automation apply to new conversations; mail: none of them; orders: mail that also adds the tracking numbers in it to the order it is about',
             },
             productId: { type: 'string', nullable: true },
             domainId: {

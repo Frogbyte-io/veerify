@@ -115,7 +115,7 @@
         <!-- Behaviour -->
         <fieldset class="space-y-2" :disabled="isSaving">
           <legend class="text-sm font-medium leading-none">Behaviour</legend>
-          <div class="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Behaviour">
+          <div class="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Behaviour">
             <label
               v-for="option in behaviourOptions"
               :key="option.value"
@@ -371,6 +371,8 @@ export default {
     /** Project mail domains (sending-domain list rows). */
     domains: { type: Array, default: () => [] },
     inboxes: { type: Array, default: () => [] },
+    /** What a new address starts as. */
+    initialBehaviour: { type: String, default: DEFAULT_MAIL_ADDRESS_BEHAVIOUR },
     products: { type: Array, default: () => [] },
     /** Provider capability: false hides everything about forwarding. */
     forwarding: { type: Boolean, default: false },
@@ -419,6 +421,11 @@ export default {
           value: 'helpdesk',
           label: 'Helpdesk',
           description: 'Uses the inbox’s auto-replies, SLAs, CSAT and rules.',
+        },
+        {
+          value: 'orders',
+          label: 'Orders',
+          description: 'Mail that also adds the tracking numbers in it to your orders.',
         },
       ],
     }
@@ -538,7 +545,7 @@ export default {
       this.isCatchAll = false
       this.domainChoice = this.firstUsableDomain?.id || OTHER
       this.inboxId = this.inboxes[0]?.id || ''
-      this.behaviour = DEFAULT_MAIL_ADDRESS_BEHAVIOUR
+      this.behaviour = this.initialBehaviour
       this.productId = ''
       this.isPrimary = false
     },

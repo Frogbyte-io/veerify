@@ -7,15 +7,30 @@
 /**
  * `helpdesk`: the inbox's auto-reply, SLA, CSAT and automation rules apply.
  * `mail`: plain mail; none of those run for conversations started on the address.
+ * `orders`: plain mail that is also read for parcels of the workspace's orders (`server/services/orders/mail.ts`);
+ * a matched email is filed as resolved. Its conversations are `mail`.
  */
-export type MailAddressBehaviour = 'mail' | 'helpdesk'
+export type ConversationBehaviour = 'mail' | 'helpdesk'
+export type MailAddressBehaviour = ConversationBehaviour | 'orders'
 
-export const MAIL_ADDRESS_BEHAVIOURS: readonly MailAddressBehaviour[] = ['mail', 'helpdesk']
+export const MAIL_ADDRESS_BEHAVIOURS: readonly MailAddressBehaviour[] = ['mail', 'helpdesk', 'orders']
 
 export const DEFAULT_MAIL_ADDRESS_BEHAVIOUR: MailAddressBehaviour = 'helpdesk'
 
 /** Local part that marks a catch-all: `*@newsite.com` takes mail to any unlisted address on the domain. */
 export const CATCH_ALL_LOCAL_PART = '*'
+
+export const MAIL_ADDRESS_BEHAVIOUR_LABELS: Record<MailAddressBehaviour, string> = {
+  mail: 'Mail',
+  helpdesk: 'Helpdesk',
+  orders: 'Orders',
+}
+
+export const MAIL_ADDRESS_BEHAVIOUR_ICONS: Record<MailAddressBehaviour, string> = {
+  mail: 'lucide:mail',
+  helpdesk: 'lucide:life-buoy',
+  orders: 'lucide:package',
+}
 
 export function isMailAddressBehaviour(value: unknown): value is MailAddressBehaviour {
   return typeof value === 'string' && (MAIL_ADDRESS_BEHAVIOURS as readonly string[]).includes(value)

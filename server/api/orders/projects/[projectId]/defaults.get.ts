@@ -17,7 +17,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: "`{ addressId, payerId, canManage }`" }
+ *       200: { description: "`{ addressId, payerId, canManage, liveTracking }`" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Orders is off }
  *       404: { description: Project not found }
@@ -25,8 +25,13 @@
 import { requireOrdersProject } from '~/server/utils/orders-access'
 import { createSuccessResponse } from '~/server/utils/response'
 import { getProjectDefaults } from '~/server/services/orders/items'
+import { trackingApiKey } from '~/server/services/orders/track17'
 
 export default defineEventHandler(async (event) => {
   const { project, role } = await requireOrdersProject(event)
-  return createSuccessResponse({ ...(await getProjectDefaults(project.id)), canManage: role === 'admin' })
+  return createSuccessResponse({
+    ...(await getProjectDefaults(project.id)),
+    canManage: role === 'admin',
+    liveTracking: Boolean(trackingApiKey()),
+  })
 })
