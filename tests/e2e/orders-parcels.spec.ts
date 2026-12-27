@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { projectMailAddress } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage } from './helpers/auth'
+import { db } from './helpers/db'
 import { deleteProjectViaApi } from './helpers/projects'
 
 /**
@@ -10,6 +12,8 @@ const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const SHOTS = process.env.ORDERS_E2E_SHOTS || ''
 const SLUG = `e2e-parcels-${Date.now()}`
+
+test.setTimeout(120_000)
 
 test('parcels: tracking link at Mark ordered, second parcel, received when all are', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
@@ -57,13 +61,18 @@ test('parcels: tracking link at Mark ordered, second parcel, received when all a
 
     // The second parcel brings only the panel
     await pane.getByTestId('order-parcel-menu').nth(1).click()
-    await page.getByTestId('order-parcel-items').click()
     await page.getByRole('menuitemcheckbox', { name: 'Cable set' }).click()
     await expect(pane.getByTestId('order-parcel').nth(1)).toContainText('Dot matrix panel')
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/orders-parcel-menu.png` })
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
+
+    // A wrong carrier can be changed
+    await pane.getByTestId('order-parcel-menu').nth(1).click()
+    await page.getByTestId('order-parcel-change-carrier').click()
+    await pane.getByTestId('order-parcel-carrier').click()
+    await page.getByRole('option', { name: 'DHL' }).click()
+    await expect(pane.getByTestId('order-parcel-link').nth(1)).toContainText('DHL')
 
     await pane.getByTestId('order-pane-number').fill('EL-2002')
     await pane.getByTestId('order-pane-number').blur()
@@ -91,13 +100,27 @@ test('parcels: tracking link at Mark ordered, second parcel, received when all a
     await expect(page.getByTestId('orders-settings-live')).toContainText('Off', { timeout: 30_000 })
     await expect(page.getByTestId('orders-settings-email')).toContainText('Orders email')
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/orders-tracking-settings.png` })
-    const newAddress = page.getByTestId('orders-email-new')
-    await expect(newAddress.or(page.getByTestId('orders-email-no-inbox'))).toBeVisible()
-    if (await newAddress.isVisible()) {
-      await newAddress.click()
-      await expect(page.getByTestId('mail-address-behaviour-orders').getByRole('radio')).toBeChecked()
-      if (SHOTS) await page.screenshot({ path: `${SHOTS}/orders-email-dialog.png` })
-    }
+    await expect(page.getByTestId('orders-email-no-inbox')).toBeVisible()
+
+    const inbox = await page.request.post('/api/support/inboxes', {
+      data: { projectId, name: 'Front desk', slug: `front-${Date.now()}` },
+    })
+    expect(inbox.ok(), await inbox.text()).toBeTruthy()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByTestId('orders-email-new').click()
+    await expect(page.getByTestId('mail-address-behaviour-orders').getByRole('radio')).toBeChecked()
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/orders-email-dialog.png` })
+    await page.getByTestId('mail-address-full').fill(`${SLUG}@example.com`)
+    await page.getByTestId('mail-address-submit').click()
+    // Depending on the mail provider the domain must be verified first, so the list gets its address from the database
+    await expect(page.getByTestId('mail-address-error').or(page.getByTestId('orders-email-address'))).toBeVisible()
+    const inboxId = (await inbox.json()).data.inbox.id as string
+    await db
+      .insert(projectMailAddress)
+      .values({ id: SLUG, projectId, inboxId, address: `${SLUG}@example.com`, behaviour: 'orders' })
+      .onConflictDoNothing()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('orders-email-address')).toContainText(`${SLUG}@example.com`)
   } finally {
     await deleteProjectViaApi(page.request, SLUG)
   }

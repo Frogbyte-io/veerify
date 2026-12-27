@@ -280,9 +280,10 @@ export async function updateShipment(shipment: ShipmentRow, input: z.infer<typeo
         ...(newCarrier
           ? {
               carrier: input.carrier,
-              // Another carrier's news does not count: ask again
-              ...(shipment.providerCarrier !== null &&
-              shipment.providerCarrier === carrierCode(input.carrier, shipment.trackingNumber)
+              // Another carrier's news does not count: ask again, unless someone already has the parcel
+              ...(shipment.status === 'delivered' ||
+              (shipment.providerCarrier !== null &&
+                shipment.providerCarrier === carrierCode(input.carrier, shipment.trackingNumber))
                 ? {}
                 : {
                     trackingState: 'new',

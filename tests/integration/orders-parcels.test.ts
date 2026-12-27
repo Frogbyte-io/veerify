@@ -185,6 +185,11 @@ describe('orders: parcels, tracking and the orders email address (real Postgres)
     expect([await status(ids[0]!), await status(ids[1]!)]).toEqual(['received', 'ordered'])
     await updateShipment(second, { delivered: true })
     expect(await status(ids[1]!)).toBe('received')
+    // Relabelling a received parcel does not start it again
+    expect(await updateShipment((await parcels(orderId))[0]!, { carrier: 'dhl' })).toMatchObject({
+      carrier: 'dhl',
+      status: 'delivered',
+    })
     // Only the items the viewer sees
     const [seen] = await listPurchases([{ id: ids[0]!, orderId }])
     expect(seen!.shipments[1]!.itemIds).toEqual([])

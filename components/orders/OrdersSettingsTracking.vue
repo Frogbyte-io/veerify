@@ -36,9 +36,8 @@
           <Button variant="ghost" size="sm" @click="copy(address.address)">Copy</Button>
         </SettingsRow>
         <div v-if="!inboxes.length" class="px-4 py-3 text-sm text-muted-foreground" data-testid="orders-email-no-inbox">
-          The address lives in this project's Inbox.
-          <NuxtLink to="/project/settings?tab=tools" class="underline underline-offset-2">Switch the Inbox on</NuxtLink>
-          and give it an address on your domain first.
+          The address needs an inbox and a connected domain in this project.
+          <NuxtLink to="/project/settings?tab=email" class="underline underline-offset-2">Set them up</NuxtLink> first.
         </div>
         <div v-else-if="canManage" class="flex flex-wrap items-center gap-3 px-4 py-3">
           <Button size="sm" data-testid="orders-email-new" @click="dialogOpen = true">New address</Button>

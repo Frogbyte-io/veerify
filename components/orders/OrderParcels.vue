@@ -42,33 +42,27 @@
               >
                 Mark received
               </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Carrier</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup
-                    :model-value="shipment.carrier || ''"
-                    @update:model-value="change(shipment, { carrier: $event })"
-                  >
-                    <DropdownMenuRadioItem v-for="carrier in carriers" :key="carrier.key" :value="carrier.key">
-                      {{ carrier.name }}
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub v-if="siblings.length > 1">
-                <DropdownMenuSubTrigger data-testid="order-parcel-items">Items in it</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent class="max-w-72">
-                  <DropdownMenuCheckboxItem
-                    v-for="sibling in siblings"
-                    :key="sibling.id"
-                    :model-value="has(shipment, sibling.id)"
-                    @select.prevent
-                    @update:model-value="toggleItem(shipment, sibling.id)"
-                  >
-                    <span class="truncate">{{ sibling.name }}</span>
-                  </DropdownMenuCheckboxItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+              <DropdownMenuItem
+                v-if="shipment.carrier"
+                data-testid="order-parcel-change-carrier"
+                @select="pickingId = shipment.id"
+              >
+                Change carrier
+              </DropdownMenuItem>
+              <template v-if="siblings.length > 1">
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Items in it</DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  v-for="sibling in siblings"
+                  :key="sibling.id"
+                  :model-value="has(shipment, sibling.id)"
+                  :disabled="busy"
+                  @select.prevent
+                  @update:model-value="toggleItem(shipment, sibling.id)"
+                >
+                  <span class="truncate">{{ sibling.name }}</span>
+                </DropdownMenuCheckboxItem>
+              </template>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
@@ -80,6 +74,21 @@
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <Select
+          v-if="!shipment.carrier || pickingId === shipment.id"
+          :model-value="shipment.carrier || undefined"
+          :disabled="busy"
+          @update:model-value="pickCarrier(shipment, $event)"
+        >
+          <SelectTrigger class="h-7 w-full text-[13px]" aria-label="Carrier" data-testid="order-parcel-carrier">
+            <SelectValue placeholder="Pick the carrier" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="carrier in carriers" :key="carrier.key" :value="carrier.key">{{
+              carrier.name
+            }}</SelectItem>
+          </SelectContent>
+        </Select>
         <p v-if="contents(shipment)" class="truncate text-xs text-muted-foreground">{{ contents(shipment) }}</p>
         <p v-if="expected(shipment)" class="text-xs">Expected {{ expected(shipment) }}</p>
         <p v-if="shipment.trackingError" class="text-xs text-warning" data-testid="order-parcel-error">
@@ -136,6 +145,7 @@ export default {
     return {
       tracking: '',
       busy: false,
+      pickingId: null,
       carriers: ORDER_CARRIERS,
       labels: SHIPMENT_STATUS_LABELS,
       variants: SHIPMENT_STATUS_VARIANTS,
@@ -180,6 +190,10 @@ export default {
         return
       }
       this.change(shipment, { itemIds: ids })
+    },
+    pickCarrier(shipment, carrier) {
+      this.pickingId = null
+      if (carrier !== shipment.carrier) this.change(shipment, { carrier })
     },
     change(shipment, body) {
       return this.send(shipment, { method: 'PATCH', body })
