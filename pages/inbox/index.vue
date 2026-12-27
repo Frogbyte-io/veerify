@@ -200,7 +200,15 @@
             :show-project="combined"
             :scope-projects="scopeProjectList"
             :subtitle="listSubtitle"
+            :selecting="selecting"
+            :selected-ids="selectedIds"
+            :bulk-busy="bulkBusy"
             @select="selectConversation"
+            @start-selection="selecting = true"
+            @clear-selection="clearSelection"
+            @toggle-selection="toggleSelection"
+            @toggle-all="toggleAllSelected"
+            @bulk-change="({ change, name }) => applyBulk(change, name)"
             @search="handleConversationSearch"
             @clear-search="clearConversationSearch"
             @csat-filter="handleCsatFilter"
@@ -398,6 +406,8 @@
           <span>Delete conversation (move to Trash)</span>
           <kbd class="rounded border bg-muted px-1.5 py-1 text-center font-mono">!</kbd>
           <span>Mark conversation as spam</span>
+          <kbd class="rounded border bg-muted px-1.5 py-1 text-center font-mono">x</kbd>
+          <span>Select conversation; c, e, # and ! then apply to all selected</span>
           <kbd class="rounded border bg-muted px-1.5 py-1 text-center font-mono">/</kbd>
           <span>Focus conversation search</span>
           <kbd class="rounded border bg-muted px-1.5 py-1 text-center font-mono">?</kbd>
@@ -418,6 +428,7 @@ import {
 } from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { undoStatusPatch } from '~/lib/support-snooze'
+import { conversationCount, idRange, SUPPORT_BULK_LIMIT, supportBulkMessage, supportBulkUndo } from '~/lib/support-bulk'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
@@ -536,6 +547,12 @@ export default {
       isLoadingConversations: true,
       isLoadingMoreConversations: false,
       conversationsError: null,
+      // Selecting several conversations (#44). `selectionAnchor` is where a shift-click range starts.
+      selecting: false,
+      selectedIds: [],
+      selectionAnchor: null,
+      bulkBusy: false,
+      reloadTimer: null,
       hasMoreConversations: false,
       conversationsNextCursor: null,
       conversationSearch: '',
@@ -798,6 +815,20 @@ export default {
       }
     },
 
+    /** What the list shows. A selection belongs to it: another inbox, view or filter starts without one. */
+    listScope() {
+      return JSON.stringify([
+        this.contextGeneration,
+        this.activeInboxId,
+        this.activeView,
+        this.activeAddressId,
+        this.activeTagId,
+        this.conversationSearch,
+        this.csatFilter,
+        this.projectFilter,
+      ])
+    },
+
     conversationsEnriched() {
       return this.conversations.map((item) => {
         const cached = this.contactCache[item.contactId]
@@ -813,6 +844,9 @@ export default {
   },
 
   watch: {
+    listScope() {
+      this.clearSelection()
+    },
     phoneHeader: {
       immediate: true,
       handler(header) {
@@ -868,6 +902,7 @@ export default {
     if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()
     if (this.unsubscribeConversationChannel) this.unsubscribeConversationChannel()
     if (this.conversationSearchDebounceTimer) clearTimeout(this.conversationSearchDebounceTimer)
+    clearTimeout(this.reloadTimer)
   },
 
   methods: {
@@ -880,6 +915,11 @@ export default {
         this.showShortcutHelp = false
         return
       }
+      if (event.key === 'Escape' && this.selecting && !event.defaultPrevented) {
+        // Escape first closes the menu or dialog that is open over the list.
+        if (!document.querySelector('[role="menu"], [role="dialog"]')) this.clearSelection()
+        return
+      }
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isSupportShortcutEditableTarget(event.target)) return
 
@@ -887,7 +927,12 @@ export default {
       if (!action) return
       event.preventDefault()
 
-      if (action === 'next' || action === 'previous') {
+      const bulk = this.selectedIds.length ? this.bulkShortcut(action) : undefined
+      if (bulk !== undefined) {
+        if (bulk) void this.applyBulk(bulk, 'you')
+      } else if (action === 'select') {
+        if (this.selectedConversationId) this.toggleSelection({ id: this.selectedConversationId })
+      } else if (action === 'next' || action === 'previous') {
         this.navigateConversations(action === 'next' ? 1 : -1)
       } else if (action === 'reply' || action === 'note') {
         this.setComposerMode(action)
@@ -907,6 +952,136 @@ export default {
       } else if (action === 'help') {
         this.showShortcutHelp = !this.showShortcutHelp
       }
+    },
+
+    /** With conversations selected, these keys act on all of them; null where the view has no such action. */
+    bulkShortcut(action) {
+      const inFolder = this.activeView === 'trash' || this.activeView === 'spam'
+      if (action === 'claim') return inFolder ? null : { patch: { assigneeUserId: this.currentUserId } }
+      if (action === 'resolve') return inFolder ? null : { patch: { status: 'resolved' } }
+      if (action === 'spam') return inFolder ? null : { patch: { spam: true } }
+      if (action === 'delete') return this.activeView === 'trash' ? null : { patch: { deleted: true } }
+      return undefined
+    },
+
+    clearSelection() {
+      this.selecting = false
+      this.selectedIds = []
+      this.selectionAnchor = null
+    },
+
+    /** Tick or untick a row; with `range` (shift-click) everything from the last ticked row to this one. */
+    toggleSelection({ id, range = false }) {
+      const listed = this.conversations.map((conversation) => conversation.id)
+      if (this.bulkBusy || !listed.includes(id)) return
+      if (this.selectedIds.includes(id) && !range) {
+        this.setSelection(this.selectedIds.filter((selected) => selected !== id))
+      } else {
+        const added = range ? idRange(listed, this.selectionAnchor, id) : [id]
+        this.setSelection([...new Set([...this.selectedIds, ...added])])
+      }
+      this.selectionAnchor = id
+    },
+
+    toggleAllSelected() {
+      if (this.bulkBusy) return
+      const all = this.conversations.map((conversation) => conversation.id)
+      const allSelected = this.selectedIds.length >= Math.min(all.length, SUPPORT_BULK_LIMIT)
+      this.setSelection(allSelected ? [] : all)
+    },
+
+    /** Unticking the last conversation ends selecting. */
+    setSelection(ids) {
+      if (!ids.length) {
+        this.clearSelection()
+        return
+      }
+      if (ids.length > SUPPORT_BULK_LIMIT) toast(`You can select up to ${SUPPORT_BULK_LIMIT} conversations at once.`)
+      this.selecting = true
+      this.selectedIds = ids.slice(0, SUPPORT_BULK_LIMIT)
+    },
+
+    /** Change every selected conversation and offer Undo. `name`: the assignee or tag, for the message. */
+    async applyBulk(change, name = '') {
+      if (this.bulkBusy || !this.selectedIds.length) return
+      const items = this.selectedIds.map((conversationId) => ({ conversationId }))
+      const scope = this.listScope
+      const results = await this.sendBulk({ ...change, items }, (answers) => {
+        // Conversations that failed stay selected, unless the list has moved on to something else.
+        if (scope !== this.listScope) return
+        const failedIds = answers.filter((result) => !result.ok).map((result) => result.conversationId)
+        this.setSelection(this.selectedIds.filter((id) => failedIds.includes(id)))
+      })
+      if (!results) return
+      const changed = results.filter((result) => result.ok && result.changed)
+      const failed = results.filter((result) => !result.ok)
+      const undo = supportBulkUndo(change, results)
+      if (undo) {
+        toast(supportBulkMessage(change, changed.length, name), {
+          action: { label: 'Undo', onClick: () => void this.undoBulk(undo) },
+        })
+      } else if (!failed.length) {
+        toast('Nothing to change: the selected conversations already were that way.')
+      }
+      if (failed.length) {
+        toast.error(`Could not change ${conversationCount(failed.length)}: ${failed[0].error.message}`)
+      }
+    },
+
+    async undoBulk(request) {
+      const results = await this.sendBulk(request)
+      if (!results) return
+      const left = results.filter((result) => !result.ok)
+      const undone = results.length - left.length
+      if (undone) toast(`Undone for ${conversationCount(undone)}`)
+      if (left.length) {
+        const changedSince = left.every((result) => result.error.statusCode === 409)
+        toast.error(
+          changedSince
+            ? `${conversationCount(left.length)} changed since and stayed as it is now`
+            : `Could not undo ${conversationCount(left.length)}: ${left[0].error.message}`
+        )
+      }
+    },
+
+    /**
+     * Send a bulk request, then show the list and the open conversation as they are now. `onDone` gets the results
+     * before that reload. Returns the per-conversation results, or null when the request itself failed.
+     */
+    async sendBulk(request, onDone = null) {
+      const context = {
+        generation: this.contextGeneration,
+        projectId: this.activeProjectId,
+        inboxId: this.activeInboxId,
+      }
+      const current = () => this.isCurrentContext(context.generation, context.projectId, context.inboxId)
+      this.bulkBusy = true
+      let results
+      try {
+        const response = await $fetch('/api/support/conversations/bulk', { method: 'POST', body: request })
+        results = response?.data?.results || []
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Failed to update these conversations'))
+        return null
+      } finally {
+        this.bulkBusy = false
+      }
+      if (!current()) return results
+
+      onDone?.(results)
+      const openId = this.selectedConversationId
+      const reloads = [this.loadConversations(true, context)]
+      if (openId && results.some((result) => result.conversationId === openId && result.changed)) {
+        const open = { ...context, conversationId: openId }
+        await this.loadConversationDetail(open)
+        if (this.selectedConversationId === openId && this.leavesView(this.conversationDetail)) {
+          this.closeConversation()
+        } else {
+          reloads.push(this.loadMessages(open), this.loadConversationTags(open))
+        }
+      }
+      await Promise.all(reloads)
+      return results
     },
 
     navigateConversations(direction) {
@@ -1516,8 +1691,10 @@ export default {
     ) {
       if (!inboxId || !this.isCurrentContext(generation, projectId, inboxId)) return
 
+      // While selecting, the rows stay on screen (as many as are loaded) and the selection with them.
+      const keepRows = reset && this.selecting && this.conversations.length > 0
       if (reset) {
-        this.isLoadingConversations = true
+        this.isLoadingConversations = !keepRows
         this.conversationsNextCursor = null
       } else {
         this.isLoadingMoreConversations = true
@@ -1531,7 +1708,7 @@ export default {
           view: this.activeView,
           search: this.conversationSearch || undefined,
           csat: this.csatFilter === 'all' ? undefined : this.csatFilter,
-          limit: 25,
+          limit: keepRows ? Math.min(100, Math.max(25, this.conversations.length)) : 25,
           cursor: reset ? undefined : this.conversationsNextCursor || undefined,
         }
         const response = this.combined
@@ -1550,6 +1727,11 @@ export default {
         if (!this.isCurrentContext(generation, projectId, inboxId) || requestId !== this.conversationsRequestId) return
         const page = response?.data?.conversations || []
         this.conversations = reset ? page : [...this.conversations, ...page]
+        if (this.selectedIds.length) {
+          const listed = new Set(this.conversations.map((conversation) => conversation.id))
+          const kept = this.selectedIds.filter((id) => listed.has(id))
+          if (kept.length < this.selectedIds.length) this.setSelection(kept)
+        }
         this.unreadCounts = { ...EMPTY_UNREAD_COUNTS, ...(response?.data?.unreadCounts || {}) }
         this.hasMoreConversations = Boolean(response?.data?.hasMore)
         this.conversationsNextCursor = response?.data?.nextCursor || null
@@ -2640,12 +2822,20 @@ export default {
       }
     },
 
+    /** A bulk change sends one event per conversation: reload the list once for a burst of them. */
+    reloadConversationsSoon() {
+      if (this.reloadTimer) return
+      this.reloadTimer = setTimeout(() => {
+        this.reloadTimer = null
+        // The bulk change reloads the list itself when it is done.
+        if (!this.bulkBusy) void this.loadConversations(true)
+      }, 200)
+    },
+
     subscribeInbox() {
       if (!import.meta.client || !this.activeInboxId) return
       this.unsubscribeInboxChannel = this.$realtime.subscribe(`inbox:${this.activeInboxId}`, {
-        onEvent: () => {
-          this.loadConversations(true)
-        },
+        onEvent: () => this.reloadConversationsSoon(),
         // Not retried automatically (see lib/realtime-client.ts) - the list
         // pane still works via the direct fetch above, it just won't live-update.
         onSubscribeError: (reason) => {
@@ -2663,9 +2853,7 @@ export default {
       if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()
       const unsubscribers = ids.map((id) =>
         this.$realtime.subscribe(`inbox:${id}`, {
-          onEvent: () => {
-            this.loadConversations(true)
-          },
+          onEvent: () => this.reloadConversationsSoon(),
           onSubscribeError: (reason) => {
             console.warn(`Could not subscribe to inbox updates: ${reason}`)
           },

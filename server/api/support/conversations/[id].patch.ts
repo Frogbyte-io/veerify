@@ -54,77 +54,20 @@
  *       404: { description: Conversation not found }
  *       409: { description: snoozedUntil without status on a conversation that is no longer snoozed }
  */
-import { z } from 'zod'
-import { createError } from 'h3'
-import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
+import { conversationPatchSchema, resolveConversationPatch } from '~/server/utils/conversation-patch-input'
 import { requireConversationAccess } from '~/server/utils/support-access'
-import { snoozeEndedError, updateConversation } from '~/server/utils/conversation-update'
-import { SNOOZE_MAX_MS } from '~/lib/support-snooze'
+import { updateConversation } from '~/server/utils/conversation-update'
 import { validateBody } from '~/server/utils/validation'
-
-const bodySchema = z.object({
-  status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),
-  // When a snoozed conversation comes back by itself (#39); null: when the customer replies.
-  snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
-  openIfPast: z.boolean().optional(),
-  priority: z.enum(['low', 'normal', 'high', 'urgent']).nullable().optional(),
-  assigneeUserId: z.string().nullable().optional(),
-  subject: z.string().trim().max(500).nullable().optional(),
-  behaviour: z.enum(['mail', 'helpdesk']).optional(),
-  spam: z.boolean().optional(),
-  deleted: z.boolean().optional(),
-})
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
   const conversationId = getRouterParam(event, 'id') as string
-  const body = await validateBody(event, bodySchema)
+  const body = await validateBody(event, conversationPatchSchema)
 
   const existing = await requireConversationAccess(conversationId, session.user.id)
-
-  // A foreign key proves the user and project exist, not that they belong to
-  // this conversation's project - same cross-tenant gap Stage 01 closed for
-  // contacts and companies.
-  if (body.assigneeUserId) {
-    if (!(await hasProjectAccess(existing.projectId, body.assigneeUserId))) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: 'Bad Request',
-        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Assignee is not a member of this project'),
-      })
-    }
-  }
-
-  const { snoozedUntil, openIfPast, ...rest } = body
-  const patch: Parameters<typeof updateConversation>[0]['patch'] = { ...rest }
-  if (snoozedUntil !== undefined) {
-    // A new wake time alone, on a conversation a reply or the wake job has reopened: the snooze is over (409).
-    if (body.status === undefined && existing.status !== 'snoozed') throw snoozeEndedError()
-    if ((body.status ?? existing.status) !== 'snoozed') {
-      throw createError({
-        statusCode: 400,
-        statusMessage: 'Bad Request',
-        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'snoozedUntil goes with status snoozed'),
-      })
-    }
-    const until = snoozedUntil === null ? null : new Date(snoozedUntil)
-    const now = Date.now()
-    const past = until !== null && until.getTime() <= now
-    if (past && openIfPast && body.status === 'snoozed') {
-      // Undo of a change to a snooze that ended meanwhile: open, as the wake would have left it (#241).
-      patch.status = 'open'
-    } else if (until && (past || until.getTime() > now + SNOOZE_MAX_MS)) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: 'Bad Request',
-        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Snooze until a time in the next 365 days'),
-      })
-    } else {
-      patch.snoozedUntil = until
-    }
-  }
-
+  const patch = await resolveConversationPatch(existing, body)
   const result = await updateConversation({ existing, patch, actor: session.user })
   return createSuccessResponse(result)
 })
