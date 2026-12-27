@@ -251,7 +251,8 @@ export default {
       nextCursor: null,
       status: 'new',
       kind: 'all',
-      source: 'all',
+      // `?source=reddit` (from AI visibility) starts with that filter
+      source: Object.hasOwn(SOURCE_LABELS, this.$route.query.source) ? this.$route.query.source : 'all',
       selected: [],
       busyIds: [],
       bulkBusy: false,
@@ -487,6 +488,10 @@ export default {
 
     setSource(value) {
       this.source = value || 'all'
+      if (this.$route.query.source) {
+        const { source: _source, ...query } = this.$route.query
+        this.$router.replace({ query }).catch(() => {})
+      }
       this.reload()
     },
 

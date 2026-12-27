@@ -35,8 +35,13 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     projectId,
     origin: `https://visibility-${RUN}.example.com`,
     verificationToken: randomUUID(),
+    // Mentions opens only for a verified site
+    verifiedAt: new Date(),
   })
-  await db.insert(marketingTerm).values({ id: randomUUID(), siteId, kind: 'brand', label: 'Acme', aliases: [] })
+  await db.insert(marketingTerm).values([
+    { id: randomUUID(), siteId, kind: 'brand', label: 'Acme', aliases: [] },
+    { id: randomUUID(), siteId, kind: 'competitor', label: 'Rival', aliases: [], competitorDomain: 'rival.example' },
+  ])
   await db.insert(aiVisibilityPrompt).values([
     { id: guide, siteId, text: 'Which tool collects feedback best?', createdAt: new Date(RUN - 2000) },
     { id: price, siteId, text: 'Which feedback tool is cheapest?', createdAt: new Date(RUN - 1000) },
@@ -65,6 +70,17 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     answer: `Seeded ${runId === latest ? 'latest' : 'older'} answer`,
     brandMentioned,
     citationDomains: [`${provider}-source.example`],
+    citations: [
+      { url: `https://${provider}-source.example/list?utm_source=openai`, title: 'A list' },
+      ...(brandMentioned
+        ? [{ url: `https://visibility-${RUN}.example.com/pricing` }]
+        : [
+            { url: 'https://www.g2.com/best' },
+            { url: 'https://www.reddit.com/r/x' },
+            { url: 'https://rival.example/' },
+          ]),
+    ],
+    competitorsMentioned: brandMentioned ? [] : [{ label: 'Rival' }],
   })
   // Latest run: 1 of 4 mentions. Both runs: 3 of 8.
   await db
@@ -116,7 +132,9 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     await page.getByTestId('visibility-filter-provider').click()
     await page.getByRole('option', { name: 'OpenAI' }).click()
     await expect(rate).toHaveText('100%')
-    await expect(page.getByTestId('visibility-results')).not.toContainText('gemini-source.example')
+    await page.getByTestId('visibility-sources-domains').click()
+    await expect(page.getByTestId('visibility-sources')).toContainText('openai-source.example')
+    await expect(page.getByTestId('visibility-sources')).not.toContainText('gemini-source.example')
     await expect(page).toHaveURL(/tag=Guides/)
     await expect(page).toHaveURL(/engine=openai/)
     await expect(page).toHaveURL(/range=30d/)
@@ -161,6 +179,41 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     await page.getByLabel('New name for Guides').fill('How to / 100%')
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(rows.getByTestId('task-label-chip-How to / 100%')).toHaveCount(2)
+    const tags = page.getByTestId('visibility-tags-dialog')
+    await tags.getByRole('button', { name: 'Close' }).click()
+    await expect(tags).toBeHidden()
+  })
+
+  await test.step('sources: gaps, pages, own site and where to act', async () => {
+    const sources = page.getByTestId('visibility-sources')
+    const gaps = page.getByTestId('visibility-source-row-gaps')
+    await sources.getByTestId('visibility-sources-gaps').click()
+    await expect(sources).toContainText('3 of 4 answers')
+    // Latest run: g2 and Reddit in 3 answers for 2 prompts; never the competitor's own site.
+    await expect(gaps.first()).toContainText('g2.com')
+    await expect(gaps.first()).toContainText('Rival (3)')
+    await expect(gaps.filter({ hasText: 'rival.example' })).toHaveCount(0)
+
+    await sources.getByTestId('visibility-sources-pages').click()
+    await expect(sources).toContainText('openai-source.example/list')
+    await expect(sources).not.toContainText('utm_source')
+    await sources.getByTestId('visibility-sources-own').click()
+    await expect(page.getByTestId('visibility-source-row-own')).toContainText('/pricing')
+    await expect(page.getByTestId('visibility-competitor-prompt')).toHaveCount(2)
+
+    await sources.getByTestId('visibility-sources-gaps').click()
+    await gaps.first().getByTestId('visibility-source-prompts').click()
+    await page.getByRole('button', { name: 'Which feedback tool is cheapest?' }).last().click()
+    const dialog = page.getByTestId('visibility-answers-dialog')
+    await expect(dialog.getByTestId('visibility-answer')).toHaveCount(2)
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toBeHidden()
+
+    await gaps.filter({ hasText: 'g2.com' }).getByTestId('visibility-source-action').click()
+    await expect(page.getByTestId('launch-card-g2')).toBeInViewport({ timeout: 30_000 })
+    await page.goBack()
+    await gaps.filter({ hasText: 'reddit.com' }).getByTestId('visibility-source-action').click()
+    await expect(page.getByTestId('mentions-source-filter')).toContainText('Reddit', { timeout: 30_000 })
   })
 
   await db.delete(marketingSite).where(eq(marketingSite.id, siteId))

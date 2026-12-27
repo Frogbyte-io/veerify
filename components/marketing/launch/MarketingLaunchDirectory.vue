@@ -1,5 +1,11 @@
 <template>
-  <div class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" :data-testid="`launch-card-${item.id}`">
+  <div
+    :class="[
+      'flex flex-col gap-3 rounded-lg border bg-card p-4',
+      highlighted ? 'border-primary ring-1 ring-primary' : 'border-border',
+    ]"
+    :data-testid="`launch-card-${item.id}`"
+  >
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
         <h3 class="truncate text-sm font-semibold">{{ item.name }}</h3>
@@ -149,6 +155,8 @@ export default {
   props: {
     item: { type: Object, required: true },
     projectId: { type: String, required: true },
+    /** Linked to from another page */
+    highlighted: { type: Boolean, default: false },
   },
 
   emits: ['changed', 'forbidden'],
