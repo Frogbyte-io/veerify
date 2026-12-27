@@ -20,14 +20,21 @@ export interface ProjectPaths {
  * Tab links of a project's public site. Custom domains address sub-pages
  * without the project slug (`/changelog`, `/<product>`), workspace subdomains
  * with it (`/<project>/changelog`, `/<project>/<product>`).
+ *
+ * A status page on its own domain splits the site over two hosts: `statusUrl` is where the status page lives when
+ * that is another host, `siteUrl` the rest of the site when the visitor is on the status page's domain.
  */
-export function projectPaths(projectSlug: string, onCustomDomain: boolean): ProjectPaths {
-  const base = onCustomDomain ? '' : `/${projectSlug}`
+export function projectPaths(
+  projectSlug: string,
+  onCustomDomain: boolean,
+  { siteUrl, statusUrl }: { siteUrl?: string | null; statusUrl?: string | null } = {}
+): ProjectPaths {
+  const base = siteUrl || (onCustomDomain ? '' : `/${projectSlug}`)
   return {
     feedback: base || '/',
     roadmap: `${base}/roadmap`,
     changelog: `${base}/changelog`,
-    status: `${base}/status`,
+    status: statusUrl || `${base}/status`,
     testimonials: `${base}/testimonials`,
     product: (productSlug: string) => `${base}/${productSlug}`,
     post: (item) => `${base}/${FEEDBACK_POST_SEGMENT}/${feedbackPostRef(item)}`,

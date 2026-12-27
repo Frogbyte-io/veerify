@@ -26,4 +26,5 @@ export default defineNuxtPlugin(() => {
   }
 
   useState<string | null>('publicProjectSlug', () => null)
+  useState<boolean>('publicStatusDomain', () => false)
 })

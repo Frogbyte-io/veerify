@@ -43,6 +43,7 @@ import { authClient } from '~/lib/auth-client'
 // these (reserved when a product is created).
 //   org subdomain:  /<project>[/<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
 //   custom domain:  /[<product> | /p/<post> | /roadmap | /changelog[/<entry>] | /status | /testimonials]
+//   status domain:  / (the status page; `/status` works too)
 // `/p/<post>` is one feedback item (lib/public-site-path.ts); it opens over the feedback tab.
 import { FEEDBACK_POST_SEGMENT, PUBLIC_SUB_PAGES as SUB_PAGES } from '~/lib/public-site-path'
 
@@ -54,6 +55,9 @@ export default {
     },
     publicProjectSlug() {
       return useState('publicProjectSlug').value
+    },
+    onStatusDomain() {
+      return useState('publicStatusDomain').value === true
     },
     slugParts() {
       const params = useRoute().params.slug
@@ -71,6 +75,9 @@ export default {
     },
     subPage() {
       const first = this.restParts[0] || null
+      if (this.onStatusDomain) {
+        return !first || (first === 'status' && this.restParts.length === 1) ? 'status' : 'not-found'
+      }
       if (SUB_PAGES.includes(first)) return first
       if (first === FEEDBACK_POST_SEGMENT && this.restParts.length === 2) return 'post'
       // Any other first segment is a product board; more segments are a 404

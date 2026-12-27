@@ -15,6 +15,7 @@ const due = (hostname: string, over: Partial<DueDomain> = {}): DueDomain => ({
   projectId: `project-${hostname}`,
   organizationId: 'org-1',
   projectName: 'Acme feedback',
+  kind: 'custom_subdomain',
   hostname,
   providerDomainId: `cf-${hostname}`,
   status: 'dns_required',

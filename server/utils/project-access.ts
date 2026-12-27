@@ -497,7 +497,7 @@ export async function findPublicProjectByDomain(hostname: string) {
   if (!normalizedHostname) return null
 
   const [result] = await db
-    .select({ project, organization, domainStatus: projectDomain.status })
+    .select({ project, organization, domainStatus: projectDomain.status, domainKind: projectDomain.kind })
     .from(projectDomain)
     .innerJoin(project, eq(projectDomain.projectId, project.id))
     .innerJoin(organization, eq(project.organizationId, organization.id))

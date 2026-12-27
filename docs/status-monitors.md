@@ -67,6 +67,12 @@ A project can show chosen monitors to its customers at `/<project>/status` on th
 its custom domain. Set it up in Status settings → Status page (project admins): give a monitor a public name and
 switch it on. The page is a tab of the public site and uses the project's branding.
 
+- It can have a domain of its own (Status settings → Status page → Custom domain), next to the project's custom domain:
+  a subdomain such as `status.example.com` that shows only the status page, at `/`. Add the DNS records shown, then
+  Check DNS; with Cloudflare for SaaS the refresh job (`domains:status-refresh`) follows it too and emails the
+  workspace's owners and admins the first time it goes live. While it is active it is the canonical address: the
+  sitemap, the Status tab, llms.txt, "Open page" and the badge link use it, and `/<project>/status` keeps working with a canonical
+  link to it. It is a `domain` row of kind `status_page` (`server/services/domains/status-domain.ts`).
 - It exists while Status is on, the project is public and at least one monitor is published. A private project can
   prepare the page; visitors get nothing until the project is made public (Project settings → General).
 - Visitors see the public name, the current state, one uptime bar per UTC day for 90 days and the outages of those
@@ -107,6 +113,10 @@ below). All work with personal API keys, so agents can use them through MCP `sea
 | `DELETE` | `monitors/[monitorId]`                 | Delete, with its checks and incidents                                                       |
 | `POST`   | `monitors/[monitorId]/check`           | Check now (6/min per monitor)                                                               |
 | `POST`   | `monitors/[monitorId]/heartbeat-token` | New ping URL                                                                                |
+| `GET`    | `domain`                               | The status page's own domain and its DNS records, or `null`                                 |
+| `PUT`    | `domain`                               | Connect `{ hostname }`, replacing the current one                                           |
+| `DELETE` | `domain`                               | Remove it                                                                                   |
+| `POST`   | `domain/verify`                        | Check DNS now                                                                               |
 | `GET`    | `incidents`                            | Latest 50 incidents                                                                         |
 | `POST`   | `incidents/[incidentId]/acknowledge`   | Stop reminders                                                                              |
 | `GET`    | `subscription`                         | `{ subscribed, canManage, subscribers }`; `subscribers` (current members only) for admins   |

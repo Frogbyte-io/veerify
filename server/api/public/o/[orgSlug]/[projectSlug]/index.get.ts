@@ -6,7 +6,8 @@
  *     summary: A public project with its public products, tools and branding
  *     description: >
  *       Stats and counts only cover non-hidden feedback of public products.
- *       Private products are not listed.
+ *       Private products are not listed. `project.statusDomain` is the status page's own domain while it is
+ *       active, else null.
  *     operationId: getPublicProject
  *     parameters:
  *       - { in: path, name: orgSlug, required: true, schema: { type: string } }
@@ -22,6 +23,7 @@ import { listPublicProducts, resolvePublicProject } from '~/server/utils/project
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory } from '~/server/database/schema/feedback'
 import { testimonial } from '~/server/database/schema/marketing'
+import { activeStatusDomain } from '~/server/services/domains/status-domain'
 import { hasPublicStatusPage } from '~/server/services/status/public-page'
 import { isModuleEnabledForProject } from '~/server/utils/public-modules'
 import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
@@ -88,6 +90,8 @@ export default defineEventHandler(async (event) => {
       slug: proj.slug,
       description: proj.description,
       customDomain: proj.customDomain,
+      // The status page's own domain, while it is active
+      statusDomain: await activeStatusDomain(proj.id),
       settings: proj.settings,
     },
     organization: {

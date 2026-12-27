@@ -7,6 +7,7 @@ import { publicFeedbackCondition } from '~/server/utils/feedback-public-status'
 import { listPublicStatuses } from '~/server/utils/project-statuses'
 import { listPublishedEntries } from '~/server/services/changelog/public'
 import type { PublicStatusPage } from '~/lib/public-status'
+import { activeStatusDomain } from '~/server/services/domains/status-domain'
 import { loadPublicStatusPage } from '~/server/services/status/public-page'
 import { resolveProjectModules, type ModuleSettings } from '~/lib/modules'
 
@@ -55,6 +56,8 @@ export type PublicProjectSnapshot = {
     slug: string
     description: string | null
     customDomain: string | null
+    /** The status page's own domain, while it is active */
+    statusDomain: string | null
     settings: Record<string, unknown> | null
     /** Server-side only: these must not be named on public pages */
     hiddenFeedbackStatuses: string[]
@@ -146,6 +149,7 @@ export async function loadPublicProjectSnapshot(orgSlug: string, projectSlug: st
       slug: proj.slug,
       description: proj.description,
       customDomain: proj.customDomain,
+      statusDomain: await activeStatusDomain(proj.id),
       settings,
       hiddenFeedbackStatuses: proj.hiddenFeedbackStatuses,
       updatedAt: proj.updatedAt,

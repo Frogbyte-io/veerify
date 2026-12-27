@@ -33,7 +33,8 @@ export default {
     },
   },
   mounted() {
-    if (this.target) navigateTo(this.target, { replace: true })
+    // The status page may live on its own domain
+    if (this.target) navigateTo(this.target, { replace: true, external: /^https?:/.test(this.target) })
   },
 }
 </script>

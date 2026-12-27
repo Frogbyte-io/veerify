@@ -14554,7 +14554,7 @@ export const openapiPaths = {
         "Public"
       ],
       "summary": "A public project with its public products, tools and branding",
-      "description": "Stats and counts only cover non-hidden feedback of public products. Private products are not listed.\n",
+      "description": "Stats and counts only cover non-hidden feedback of public products. Private products are not listed. `project.statusDomain` is the status page's own domain while it is active, else null.\n",
       "operationId": "getPublicProject",
       "parameters": [
         {
@@ -15706,6 +15706,199 @@ export const openapiPaths = {
         },
         "409": {
           "description": "The caller can open no project"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/domain": {
+    "delete": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Remove the status page domain",
+      "description": "Disconnects the status page's own domain. The page stays on the project's public site. Does nothing when there is none. Project admins only; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "removeStatusPageDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`null`: the project has no status page domain any more"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Status is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Get the status page domain",
+      "description": "The domain of its own that opens this project's public status page (for example `status.example.com`), or `null`. Only `status: active` serves the page; `dns_required` and `ownership_verification_required` wait for `dnsRecords`. Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getStatusPageDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ hostname, status, dnsRecords: [{ type, name, value }], resolvedTo, message, lastCheckedAt }` or null"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Status is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Connect a status page domain",
+      "description": "Connects a subdomain that opens the public status page at its root, replacing the current one. It must differ from the project's own custom domain. Create the returned `dnsRecords`, then call `POST /api/status/projects/{projectId}/domain/verify`. Once `active` it is the page's canonical address; the page also stays on the project's public site. Project admins only; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "connectStatusPageDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "hostname"
+              ],
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ hostname, status, dnsRecords: [{ type, name, value }], resolvedTo, message, lastCheckedAt }`"
+        },
+        "400": {
+          "description": "Not a valid subdomain"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Status is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "The domain is in use by another project or as the custom domain of this one"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/domain/verify": {
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Check the status page domain",
+      "description": "Checks DNS and the provider's state of the status page domain now and stores the result. With Cloudflare for SaaS the state is also refreshed in the background. Project admins only; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "verifyStatusPageDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ hostname, status, dnsRecords: [{ type, name, value }], resolvedTo, message, lastCheckedAt }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Status is off"
+        },
+        "404": {
+          "description": "Project not found, or it has no status page domain"
+        },
+        "409": {
+          "description": "The domain was changed or removed meanwhile"
         }
       }
     }

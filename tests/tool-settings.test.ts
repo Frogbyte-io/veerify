@@ -99,6 +99,10 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   // Status settings
   ['get', '/api/status/projects/{projectId}/subscription'],
   ['put', '/api/status/projects/{projectId}/subscription'],
+  ['get', '/api/status/projects/{projectId}/domain'],
+  ['put', '/api/status/projects/{projectId}/domain'],
+  ['delete', '/api/status/projects/{projectId}/domain'],
+  ['post', '/api/status/projects/{projectId}/domain/verify'],
   ['get', '/api/projects/{slug}/discord-webhooks'],
   ['patch', '/api/projects/{slug}/discord-webhooks/{webhookId}'],
   // Newsletter settings

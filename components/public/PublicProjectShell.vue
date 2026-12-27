@@ -10,36 +10,39 @@
         <Icon :name="currentThemeIcon" class="w-4 h-4" />
         {{ currentThemeLabel }}
       </button>
-      <Skeleton v-if="!sessionChecked" class="h-8 w-28" />
-      <!-- Logged-in state -->
-      <template v-else-if="currentUser">
+      <!-- Nothing to sign in for on a status page domain -->
+      <template v-if="!onStatusDomain">
+        <Skeleton v-if="!sessionChecked" class="h-8 w-28" />
+        <!-- Logged-in state -->
+        <template v-else-if="currentUser">
+          <a
+            :href="mainAppUrl + '/dashboard'"
+            class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent transition-colors bg-background/80 backdrop-blur-sm"
+          >
+            <Icon name="lucide:layout-dashboard" class="w-4 h-4" />
+            Dashboard
+          </a>
+          <div
+            class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm text-muted-foreground bg-background/80 backdrop-blur-sm"
+          >
+            <Avatar class="h-5 w-5">
+              <AvatarImage v-if="currentUser.image" :src="currentUser.image" />
+              <AvatarFallback class="text-[9px]">{{ currentUserInitials }}</AvatarFallback>
+            </Avatar>
+            {{ currentUser.name }}
+          </div>
+        </template>
+        <!-- Logged-out state -->
         <a
-          :href="mainAppUrl + '/dashboard'"
-          class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent transition-colors bg-background/80 backdrop-blur-sm"
+          v-else
+          :href="mainAppUrl + '/login?redirect=' + authRedirectTarget"
+          data-testid="public-auth-cta"
+          class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
         >
-          <Icon name="lucide:layout-dashboard" class="w-4 h-4" />
-          Dashboard
+          <Icon name="lucide:log-in" class="w-4 h-4" />
+          Sign in / Join
         </a>
-        <div
-          class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm text-muted-foreground bg-background/80 backdrop-blur-sm"
-        >
-          <Avatar class="h-5 w-5">
-            <AvatarImage v-if="currentUser.image" :src="currentUser.image" />
-            <AvatarFallback class="text-[9px]">{{ currentUserInitials }}</AvatarFallback>
-          </Avatar>
-          {{ currentUser.name }}
-        </div>
       </template>
-      <!-- Logged-out state -->
-      <a
-        v-else
-        :href="mainAppUrl + '/login?redirect=' + authRedirectTarget"
-        data-testid="public-auth-cta"
-        class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-      >
-        <Icon name="lucide:log-in" class="w-4 h-4" />
-        Sign in / Join
-      </a>
     </div>
 
     <!-- Project error -->
@@ -226,6 +229,7 @@
 <script>
 import { completePublicAuthHandoffFromUrl, fetchPublicAuthSession } from '~/lib/public-auth-handoff'
 import { publicApiBase, publicCache, publicCacheKey, publicCacheScope, publicTabRequest } from '~/lib/public-cache'
+import { buildPublicBoardUrl, buildPublicStatusUrl } from '~/lib/public-board-url'
 import { projectPaths, shellTitle } from '~/lib/public-shell'
 
 function normalizeProject(data) {
@@ -299,8 +303,29 @@ export default {
     onCustomDomain() {
       return import.meta.client && this.projectData?.project?.customDomain === window.location.hostname
     },
+    // The host is the status page's own domain: the other tabs live on the project's public site
+    onStatusDomain() {
+      return useState('publicStatusDomain').value === true
+    },
     paths() {
-      return projectPaths(this.projectSlug, this.onCustomDomain)
+      const project = this.projectData?.project
+      if (!import.meta.client || !project || (!this.onStatusDomain && !project.statusDomain)) {
+        return projectPaths(this.projectSlug, this.onCustomDomain)
+      }
+      const site = {
+        orgSlug: this.orgSlug,
+        project,
+        appDomain: useRuntimeConfig().public.appDomain || 'localhost',
+        protocol: window.location.protocol,
+        port: window.location.port,
+      }
+      return projectPaths(
+        this.projectSlug,
+        this.onCustomDomain,
+        this.onStatusDomain
+          ? { siteUrl: buildPublicBoardUrl(site), statusUrl: '/' }
+          : { statusUrl: buildPublicStatusUrl({ ...site, statusDomain: project.statusDomain }) }
+      )
     },
     // Tool switches as the server resolves them (defaults included)
     modules() {
@@ -520,7 +545,7 @@ export default {
       this.applyTheme(cycle[this.activeTheme] || 'system')
     },
     async checkCurrentUser() {
-      if (!import.meta.client) return
+      if (!import.meta.client || this.onStatusDomain) return
       const handoffCompleted = await completePublicAuthHandoffFromUrl().catch(() => false)
       try {
         const sessionResult = await fetchPublicAuthSession()

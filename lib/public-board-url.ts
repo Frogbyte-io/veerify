@@ -40,6 +40,15 @@ function resolveActiveCustomDomain(input: PublicBoardUrlInput): string | null {
 }
 
 /**
+ * Public URL of a project's status page: the root of its own domain once that is active, else `<board>/status`.
+ * No trailing slash.
+ */
+export function buildPublicStatusUrl(input: PublicBoardUrlInput & { statusDomain?: string | null }) {
+  if (!input.statusDomain) return `${buildPublicBoardUrl(input)}/status`
+  return `${normalizeProtocol(input.protocol)}//${input.statusDomain}${buildPortSuffix(input.port)}`
+}
+
+/**
  * Public URL of a project's board (or of one product's board). No trailing slash.
  *
  *   custom domain:       https://feedback.acme.com[/<product>]

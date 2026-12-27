@@ -58,6 +58,8 @@ function quote(text: string) {
 export type ProjectUrls = {
   /** Board URL of the project, no trailing slash */
   base: string
+  /** The status page: `<base>/status`, or the root of its own domain */
+  status: string
   /** Changelog RSS feed, when the changelog is on */
   rss: string | null
 }
@@ -200,7 +202,7 @@ function pagesSection(s: PublicProjectSnapshot, urls: ProjectUrls) {
     lines.push(`- [Changelog](${urls.base}/changelog): release notes and product updates`)
     if (urls.rss) lines.push(`- [Changelog RSS feed](${urls.rss})`)
   }
-  if (s.status) lines.push(`- [Status](${urls.base}/status): current state, uptime and recent outages`)
+  if (s.status) lines.push(`- [Status](${urls.status}): current state, uptime and recent outages`)
   return lines
 }
 
@@ -274,7 +276,7 @@ function renderStatus(s: PublicProjectSnapshot, urls: ProjectUrls, status: Publi
     '',
     `> ${OVERALL_LABELS[status.overall]} (as of ${minute(status.updatedAt)})`,
     '',
-    `Live status: ${urls.base}/status`,
+    `Live status: ${urls.status}`,
     '',
     '## Components',
     '',
@@ -434,7 +436,7 @@ export function projectSitemapEntries(s: PublicProjectSnapshot, urls: ProjectUrl
       entries.push({ loc: `${urls.base}/changelog/${entry.slug}`, lastmod: entry.publishedAt, priority: 0.6 })
     }
   }
-  if (s.status) entries.push({ loc: `${urls.base}/status`, changefreq: 'daily', priority: 0.6 })
+  if (s.status) entries.push({ loc: urls.status, changefreq: 'daily', priority: 0.6 })
   if (!entries.length) entries.push({ loc: urls.base, priority: 1 })
   entries.push({ loc: `${urls.base}/llms.txt`, priority: 0.3 })
   return entries
@@ -598,7 +600,12 @@ export function buildPublicHeadTags(
 ): HeadTags | null {
   const name = oneLine(s.project.name)
   // A post's canonical URL carries its current title slug, whatever slug was requested
-  const pageUrl = page.kind === 'post' && post ? postUrl(urls, post) : `${urls.base}${publicPagePath(page)}`
+  const pageUrl =
+    page.kind === 'post' && post
+      ? postUrl(urls, post)
+      : page.kind === 'status'
+        ? urls.status
+        : `${urls.base}${publicPagePath(page)}`
   const publisher = { '@type': 'Organization', name: oneLine(s.organization.name) }
   const website = { '@type': 'WebSite', name, url: urls.base, publisher }
   let title: string
@@ -738,6 +745,8 @@ export function buildPublicHeadTags(
  * Served by the subdomain middleware, like `Accept: text/markdown` on the page itself.
  */
 export function markdownUrl(urls: ProjectUrls, page: PublicPage, post: PublicFeedbackPost | null = null) {
+  // On its own domain the status page is the root
+  if (page.kind === 'status' && new URL(urls.status).pathname === '/') return `${urls.status}/index.md`
   // A post links to its canonical slug, like the canonical URL
   const canonicalPage: PublicPage = page.kind === 'post' && post ? { kind: 'post', ref: feedbackPostRef(post) } : page
   const path = publicPagePath(canonicalPage)

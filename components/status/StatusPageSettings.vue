@@ -80,6 +80,14 @@
       </template>
     </SettingsSection>
 
+    <StatusPageDomain
+      v-if="!isLoading && !error"
+      :project-id="project.id"
+      :can-manage="canManage"
+      :page-is-live="published.length > 0 && project.isPublic === true"
+      @change="domain = $event"
+    />
+
     <SettingsSection
       v-if="published.length > 0 && project.isPublic && pageUrl"
       title="Badge"
@@ -106,7 +114,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { buildPublicBoardUrl } from '~/lib/public-board-url'
+import { buildPublicStatusUrl } from '~/lib/public-board-url'
 import { publicApiBase } from '~/lib/public-cache'
 import { monitorTypeOption } from '~/lib/status-monitors'
 
@@ -124,6 +132,8 @@ export default {
       isLoading: true,
       error: null,
       canManage: false,
+      // The page's own domain (StatusPageDomain), or null
+      domain: null,
       monitors: [],
       // Public name drafts by monitor id; an unpublished monitor starts with its own name as the suggestion
       names: {},
@@ -138,14 +148,14 @@ export default {
     },
     pageUrl() {
       if (!import.meta.client || !this.organization?.slug) return ''
-      const board = buildPublicBoardUrl({
+      return buildPublicStatusUrl({
         orgSlug: this.organization.slug,
         project: this.project,
         appDomain: useRuntimeConfig().public.appDomain || 'localhost',
         protocol: window.location.protocol,
         port: window.location.port,
+        statusDomain: this.domain?.status === 'active' ? this.domain.hostname : null,
       })
-      return `${board}/status`
     },
     badgeUrl() {
       const path = `${publicApiBase(this.organization.slug, this.project.slug)}/status/badge.svg`
