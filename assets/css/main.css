@@ -203,3 +203,8 @@
     font-family: var(--font-sans);
   }
 }
+
+/* Toasts sit above the phone tab bar, never on it: they would block its tabs until they are gone. */
+body:has([data-testid='mobile-tab-bar'][data-variant='bar']) [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: calc(var(--mobile-tab-bar-height) + 0.75rem);
+}
