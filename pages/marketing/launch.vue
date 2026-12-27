@@ -124,6 +124,11 @@ import { LAUNCH_CATEGORIES, LAUNCH_STATUSES } from '~/lib/marketing-launch'
 export default {
   name: 'MarketingLaunchPage',
 
+  // With `?item=` the page scrolls to that item itself; the router's scroll to the top could land after it.
+  beforeRouteEnter(to) {
+    if (to.query.item) to.meta.scrollToTop = false
+  },
+
   created() {
     useHead({ title: 'Launch kit · Marketing' })
   },
@@ -229,7 +234,9 @@ export default {
       // The list replaces the skeleton first
       this.isLoading = false
       await this.$nextTick()
-      document.querySelector(`[data-testid="launch-card-${CSS.escape(item)}"]`)?.scrollIntoView({ block: 'center' })
+      const card = document.querySelector(`[data-testid="launch-card-${CSS.escape(item)}"]`)
+      if (card) card.scrollIntoView({ block: 'center' })
+      else window.scrollTo({ top: 0 })
     },
 
     /** Reload after a change without swapping the cards for skeletons. */

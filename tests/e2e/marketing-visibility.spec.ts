@@ -35,6 +35,8 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     projectId,
     origin: `https://visibility-${RUN}.example.com`,
     verificationToken: randomUUID(),
+    // Mentions opens only for a verified site
+    verifiedAt: new Date(),
   })
   await db.insert(marketingTerm).values([
     { id: randomUUID(), siteId, kind: 'brand', label: 'Acme', aliases: [] },
@@ -177,6 +179,9 @@ test('tags, imports and filters AI visibility prompts and results', async ({ pag
     await page.getByLabel('New name for Guides').fill('How to / 100%')
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(rows.getByTestId('task-label-chip-How to / 100%')).toHaveCount(2)
+    const tags = page.getByTestId('visibility-tags-dialog')
+    await tags.getByRole('button', { name: 'Close' }).click()
+    await expect(tags).toBeHidden()
   })
 
   await test.step('sources: gaps, pages, own site and where to act', async () => {
