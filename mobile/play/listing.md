@@ -10,7 +10,7 @@ in Play Console.
 - **Tags:** pick from what Play Console offers
 - **Icon:** `icon-512.png`
 - **Feature graphic:** `feature-1024x500.png`
-- **Phone screenshots:** `screenshots/`
+- **Phone screenshots:** `screenshots/`, in order (1080×1920, from the app on an emulator with sample data)
 
 **Short description** (max 80):
 
