@@ -19,6 +19,8 @@ import { db } from './helpers/db'
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const RUN = Date.now()
+/** Unsubscribing holds for the whole workspace, so every run needs its own address */
+const CLIENT = `client-${RUN}@example.com`
 const DAY_MS = 24 * 60 * 60 * 1000
 
 test('exports, schedules and shares the marketing report', async ({ page, browser }) => {
@@ -93,9 +95,9 @@ test('exports, schedules and shares the marketing report', async ({ page, browse
     await expect(toggle).toBeEnabled({ timeout: 30_000 })
     await toggle.click()
     await expect(page.getByText('Nobody gets it yet.')).toBeVisible()
-    await page.getByTestId('report-email').fill('client@example.com')
+    await page.getByTestId('report-email').fill(CLIENT)
     await page.getByTestId('report-email-add').click()
-    await expect(page.getByTestId('report-recipient')).toContainText('client@example.com')
+    await expect(page.getByTestId('report-recipient')).toContainText(CLIENT)
     await expect(page.getByText('The next one goes out on')).toBeVisible()
   })
 

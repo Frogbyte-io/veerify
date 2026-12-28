@@ -28,10 +28,10 @@
         </header>
 
         <dl
-          class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3"
+          class="grid grid-cols-2 overflow-hidden rounded-lg border bg-card sm:grid-cols-3"
           data-testid="shared-report-figures"
         >
-          <div v-for="figure in report.figures" :key="figure.id" class="bg-card p-4">
+          <div v-for="figure in report.figures" :key="figure.id" class="-mr-px -mb-px border-r border-b p-4">
             <dt class="text-[13px] text-muted-foreground">{{ figure.label }}</dt>
             <dd class="mt-1 text-2xl font-semibold tabular-nums">{{ figure.value }}</dd>
             <dd v-if="figure.change"><MarketingMetricChange :change="figure.change" /></dd>

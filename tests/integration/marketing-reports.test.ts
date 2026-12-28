@@ -54,7 +54,7 @@ const siteRef = { id: site, origin: 'https://acme.example' }
 
 async function rowsOf(name: ExportName, filters: Record<string, unknown> = {}) {
   const { filters: schema, rows, header } = EXPORTS[name]
-  const load = rows as (site: typeof siteRef, filters: unknown) => AsyncIterable<CsvValue[][]>
+  const load = rows as (...args: [typeof siteRef, unknown]) => AsyncIterable<CsvValue[][]>
   const all: Record<string, CsvValue>[] = []
   for await (const batch of load(siteRef, schema.parse(filters))) {
     for (const row of batch) {
@@ -109,17 +109,15 @@ beforeAll(async () => {
     { id: id('r1'), createdAt: at('2026-12-16T12:00') },
     { id: id('r2'), createdAt: at('2026-12-23T12:00') },
   ]
-  await db
-    .insert(aiVisibilityRun)
-    .values(
-      runs.map((run) => ({
-        ...run,
-        siteId: site,
-        trigger: 'manual' as const,
-        status: 'done' as const,
-        providers: ['openai', 'gemini'],
-      }))
-    )
+  await db.insert(aiVisibilityRun).values(
+    runs.map((run) => ({
+      ...run,
+      siteId: site,
+      trigger: 'manual' as const,
+      status: 'done' as const,
+      providers: ['openai', 'gemini'],
+    }))
+  )
   await db.insert(aiVisibilityAnswer).values(
     runs.flatMap((run, week) =>
       prompts.flatMap((promptId, index) =>
