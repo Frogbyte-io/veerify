@@ -4,6 +4,14 @@
       {{ summary.total }} found: {{ summary.bySeverity.error }} errors, {{ summary.bySeverity.warning }} warnings,
       {{ summary.bySeverity.notice }} notices.
     </template>
+    <template v-if="issues.length" #actions>
+      <MarketingExportButton
+        :project-id="projectId"
+        :items="[{ name: 'issues', label: 'Issues' }]"
+        :query="{ auditId }"
+        size="sm"
+      />
+    </template>
     <div v-if="!issues.length" class="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
       <Icon name="lucide:circle-check" class="h-4 w-4 text-success" />
       No issues found.
@@ -62,6 +70,8 @@ export default {
   name: 'MarketingAuditIssues',
 
   props: {
+    projectId: { type: String, required: true },
+    auditId: { type: String, required: true },
     issues: { type: Array, default: () => [] },
     summary: { type: Object, default: null },
   },

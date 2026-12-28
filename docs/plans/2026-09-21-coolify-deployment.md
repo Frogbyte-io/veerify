@@ -376,6 +376,7 @@ Vercel Cron, which need `CRON_SECRET`; Nitro does not.
 | `marketing:audit-schedule`      | hourly, :05            | Database only (queues first and weekly audits, never-audited sites first)                                                                                                  |
 | `marketing:search-sync`         | hourly, :20            | Google OAuth and Search Console egress, `GOOGLE_*`, `SECRETS_ENCRYPTION_KEY`; 100 sites per run, 5 at a time                                                               |
 | `marketing:mentions-digest`     | hourly 07:00-11:00 UTC | Working SMTP; emails team admins who have not opted out, 10 sends at a time; one send per team and day, resumes if a run ran out of time                                   |
+| `marketing:reports`             | hourly at :10          | Working SMTP; weekly reports go out on Monday and monthly ones on the first, from 07:00 UTC; one send per project and period, retried for two days when every email fails  |
 | `marketing:retention`           | daily 03:30 UTC        | Database only (anonymises old review requests and testimonial emails, prunes competitor changes and usage/ledger rows)                                                     |
 
 All ten are registered in both `nuxt.config.ts` and `vercel.json`.

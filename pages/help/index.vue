@@ -372,6 +372,21 @@
                 </p>
               </div>
             </div>
+
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:mail" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+              <div>
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Reports and exports</h4>
+                <p class="text-[13px] text-muted-foreground">
+                  Send a weekly or monthly report by email to colleagues and people outside the project, or share a
+                  read-only page with a link you can revoke. Export CSV on the AI visibility, Site audit and Mentions
+                  pages downloads what the page shows.
+                  <NuxtLink to="/marketing/settings?tab=reports" class="text-primary hover:underline">
+                    Open report settings
+                  </NuxtLink>
+                </p>
+              </div>
+            </div>
           </div>
         </div>
 
