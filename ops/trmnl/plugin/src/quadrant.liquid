@@ -1,0 +1,20 @@
+{% if updated == blank or reachable == false or clear %}
+  {% render "message", updated: updated, reachable: reachable, errors: errors, inbox: inbox %}
+{% else %}
+  <div class="vf-quad-small-only layout layout--col layout--center gap--xsmall">
+    {% if tasks %}
+      {% assign due = tasks.overdue | plus: tasks.today %}
+      <span class="value value--large value--tnums">{{ due }}</span>
+      <span class="label">due{% if tasks.overdue > 0 %}, {{ tasks.overdue }} late{% endif %}</span>
+    {% endif %}
+    {% if inbox.enabled %}<span class="description">{{ inbox.waiting }} waiting in the Inbox</span>{% endif %}
+    {% for line in errors %}<span class="description" data-clamp="1">No data: {{ line | escape }}</span>{% endfor %}
+  </div>
+  <div class="vf-quad-rich layout layout--col layout--top layout--stretch-x">
+    {% render "stats", tasks: tasks, inbox: inbox, size: "value--small" %}
+    {% render "due_chart", tasks: tasks, height: 42 %}
+    {% render "next_tasks", tasks: tasks, max: 2 %}
+    {% render "inbox_line", inbox: inbox, errors: errors %}
+  </div>
+{% endif %}
+{% render "title", updated: updated %}

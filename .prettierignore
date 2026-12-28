@@ -6,3 +6,6 @@ dist
 server/database/migrations
 server/generated/openapi-routes.ts
 mobile/android
+
+# Written by ops/trmnl/sample.mjs
+ops/trmnl/plugin/.trmnlp.yml

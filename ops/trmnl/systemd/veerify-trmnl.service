@@ -1,0 +1,21 @@
+[Unit]
+Description=Post your Veerify tasks and inbox counts to a TRMNL webhook plugin
+Documentation=file:///opt/veerify-trmnl/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/veerify-trmnl/env
+# Root-only files, handed to the script in $CREDENTIALS_DIRECTORY. The key can do everything its owner can.
+LoadCredential=veerify-key:/etc/veerify-trmnl/key
+LoadCredential=trmnl-webhook:/etc/veerify-trmnl/webhook
+ExecStart=/usr/bin/env node /opt/veerify-trmnl/publish.mjs
+TimeoutStartSec=180
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

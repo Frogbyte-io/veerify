@@ -1,0 +1,133 @@
+{% comment %}
+  Shared markup. `render` arguments cannot take filters, so callers build composite strings with `assign` first.
+  Charts are inline SVG and plain boxes: no JavaScript, so e-ink renders are deterministic.
+{% endcomment %}
+
+<style>
+  /* Prefixed: a mashup puts several plugins on one page. */
+  .vf-col { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 3px; }
+  .vf-row { display: flex; justify-content: space-between; align-items: baseline; width: 100%; gap: 12px; }
+  .vf-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .vf-when { flex: none; }
+  .vf-split { display: grid; grid-template-columns: 3fr 2fr; column-gap: 28px; width: 100%; }
+  .vf-days { display: grid; grid-template-columns: repeat(8, 1fr); column-gap: 8px; width: 100%; text-align: center; }
+  .vf-bar { display: block; width: 100%; }
+  /* Quadrant: a compact page on the TRMNL X, the due count alone on 800x480. */
+  .vf-quad-rich { display: none; }
+  .screen--lg .vf-quad-rich { display: flex; justify-content: space-between; }
+  .screen--lg .vf-quad-small-only { display: none; }
+  /* The full view grows to fill the TRMNL X. */
+  .screen--lg .view--full .vf-full { justify-content: space-between; }
+  .screen--lg .view--full .vf-col { gap: 8px; }
+  .screen--lg .view--full .vf-bar { height: 190px; }
+</style>
+
+{% template stat %}
+<div class="vf-col">
+  <span class="value value--tnums {{ size | default: 'value--small lg:value--large' }}">{{ value | default: "–" }}</span>
+  <span class="label lg:label--large">{{ label }}</span>
+</div>
+{% endtemplate %}
+
+{% comment %} The four headline numbers. A section without data shows dashes, a workspace without an inbox its tasks. {% endcomment %}
+{% template stats %}
+<div class="grid grid--cols-{{ cols | default: 4 }} gap--small">
+  {% render "stat", size: size, label: "Overdue", value: tasks.overdue %}
+  {% render "stat", size: size, label: "Due today", value: tasks.today %}
+  {% if inbox and inbox.enabled == false %}
+    {% render "stat", size: size, label: "This week", value: tasks.week %}
+    {% render "stat", size: size, label: "Open tasks", value: tasks.open %}
+  {% else %}
+    {% render "stat", size: size, label: "To reply", value: inbox.waiting %}
+    {% render "stat", size: size, label: "Unassigned", value: inbox.unassigned %}
+  {% endif %}
+</div>
+{% endtemplate %}
+
+{% comment %} My tasks by due date: late ones in black, then today and the six days after it. {% endcomment %}
+{% template due_chart %}
+{% assign h = height | default: 60 %}
+{% if tasks %}
+<div class="vf-col">
+  <div class="vf-row">
+    <span class="label lg:label--large">My tasks by due date</span>
+    <span class="description lg:description--large">{{ tasks.open }} open</span>
+  </div>
+  <div class="vf-days">
+    {% for day in tasks.days %}
+      {% assign y = 100 | minus: day.h %}
+      <svg class="vf-bar" viewBox="0 0 100 102" preserveAspectRatio="none" height="{{ h }}">
+        {% if forloop.first %}
+          <rect x="0" y="{{ y }}" width="100" height="{{ day.h }}" fill="#000"/>
+        {% elsif day.h > 0 %}
+          <defs>
+            <pattern id="vf-hatch-{{ forloop.index }}" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="5" height="14" fill="#000"/>
+            </pattern>
+          </defs>
+          <rect x="1" y="{{ y }}" width="98" height="{{ day.h }}" fill="url(#vf-hatch-{{ forloop.index }})" stroke="#000" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        {% endif %}
+        <line x1="0" y1="101" x2="100" y2="101" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+    {% endfor %}
+    {% for day in tasks.days %}
+      <span class="description lg:description--large">{{ day.label }}</span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endtemplate %}
+
+{% template next_tasks %}
+{% if tasks %}
+<div class="vf-col">
+  <span class="label lg:label--large">Next for me</span>
+  {% for task in tasks.next limit: max %}
+    <div class="vf-row">
+      <span class="vf-title {% if forloop.first %}title title--small lg:title--large{% else %}description lg:description--large{% endif %}">{{ task.title | escape }}</span>
+      <span class="vf-when description lg:description--large">{{ task.when }}</span>
+    </div>
+  {% else %}
+    <span class="description lg:description--large">{% if tasks.open == 0 %}No open tasks{% else %}Everything open is waiting or blocked{% endif %}</span>
+  {% endfor %}
+</div>
+{% endif %}
+{% endtemplate %}
+
+{% comment %} The Inbox in one line; its failure, or that of the tasks, takes the same place. {% endcomment %}
+{% template inbox_line %}
+<div class="vf-col">
+  {% for line in errors %}
+    <span class="description lg:description--large" data-clamp="1">No data: {{ line | escape }}</span>
+  {% endfor %}
+  {% if inbox.enabled %}
+    <div class="vf-row">
+      <span class="label lg:label--large">Inbox</span>
+      <span class="description lg:description--large">{% if inbox.open == 0 %}empty{% else %}{{ inbox.open }} open · {% if inbox.oldest %}longest wait {{ inbox.oldest }}{% else %}nobody waiting{% endif %}{% endif %}</span>
+    </div>
+  {% endif %}
+</div>
+{% endtemplate %}
+
+{% comment %} Every layout's full-screen states: before the first post, no answer at all, and nothing to do. {% endcomment %}
+{% template message %}
+<div class="layout layout--col layout--center gap--small">
+  {% if updated == blank %}
+    <span class="value value--small lg:value--large">Waiting</span>
+    <span class="label lg:label--large">for the first update</span>
+  {% elsif reachable == false %}
+    <span class="value value--small lg:value--large">No data</span>
+    <span class="label lg:label--large" data-clamp="1">{{ errors.first | escape }}</span>
+  {% else %}
+    <span class="value value--small lg:value--large">All clear</span>
+    <span class="label lg:label--large">No open tasks{% if inbox.enabled %}, nobody waiting{% endif %}</span>
+  {% endif %}
+</div>
+{% endtemplate %}
+
+{% template title %}
+<div class="title_bar">
+  <span class="title">Veerify</span>
+  <span class="instance">{{ updated }}</span>
+</div>
+{% endtemplate %}
