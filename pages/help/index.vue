@@ -249,9 +249,10 @@
                   results show a mention rate and share of voice rather than a single yes or no. Results come from the
                   provider APIs, so they approximate what people see in the consumer apps. Tag your prompts by topic,
                   market or product line, and filter the results by tag, engine, language and time. You can also import
-                  prompts from a CSV file. Under Sources you see which sites the assistants cite. Gaps lists the ones
-                  they rely on when they recommend a competitor and not you, with a link to where you can do something
-                  about it.
+                  prompts from a CSV file. The comparison table and the chart show how visibility, position, share of
+                  voice and sentiment change over time for you and your competitors. Under Sources you see which sites
+                  the assistants cite. Gaps lists the ones they rely on when they recommend a competitor and not you,
+                  with a link to where you can do something about it.
                   <NuxtLink to="/marketing/ai-visibility" class="text-primary hover:underline">
                     Open AI visibility
                   </NuxtLink>

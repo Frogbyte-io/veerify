@@ -664,3 +664,85 @@ describe('buildAnalysis extraction hardening', () => {
     expect(out.brandSentiment).toBe('positive')
   })
 })
+
+describe('sentiment score and framing quote (#62)', () => {
+  const terms: MarketingTermInput[] = [
+    { id: 'b', kind: 'brand', label: 'Veerify', aliases: [] },
+    { id: 'c', kind: 'competitor', label: 'Acme', aliases: [] },
+    { id: 'd', kind: 'competitor', label: 'Other', aliases: [] },
+  ]
+  const text = [
+    'Two tools stand out:',
+    '',
+    '1. **Veerify** is [easy to set up](https://x.example). It costs more, though.',
+    '2. Acme is dated.',
+    '',
+    'Small teams love Veerify for its “calm” inbox.',
+  ].join('\n')
+  const base = { recommended: ['Veerify', 'Acme'], brandSentiment: 'positive' as const }
+
+  it('stores the scores of the brand and of the competitors the answer names', () => {
+    const out = buildAnalysis(text, [], terms, {
+      ...base,
+      sentimentScore: 81.6,
+      framingQuote: 'Small teams love Veerify for its “calm” inbox.',
+      competitorSentiment: [
+        { name: 'acme', score: 20 },
+        { name: 'Other', score: 90 },
+      ],
+    })
+    expect(out.sentimentScore).toBe(82)
+    expect(out.framingQuote).toBe('Small teams love Veerify for its “calm” inbox.')
+    expect(out.competitorsMentioned).toEqual([{ termId: 'c', label: 'Acme', rank: 2, sentimentScore: 20 }])
+  })
+
+  it('accepts a quote whose markdown was left out, and never one that is not in the answer', () => {
+    const quote = (framingQuote: string | null) =>
+      buildAnalysis(text, [], terms, { ...base, framingQuote }).framingQuote
+    expect(quote('"Veerify is easy to set up."')).toBe('Veerify is easy to set up.')
+    const first = 'Veerify is easy to set up.'
+    expect(quote('Veerify is the best tool ever made.')).toBe(first)
+    expect(quote('Acme is dated.')).toBe(first)
+    expect(quote(null)).toBe(first)
+  })
+
+  it('has no score or quote when the brand is not named, and shortens a very long quote', () => {
+    const out = buildAnalysis('Acme is fine.', [], terms, {
+      ...base,
+      sentimentScore: 50,
+      framingQuote: 'Acme is fine.',
+    })
+    expect([out.sentimentScore, out.framingQuote]).toEqual([null, null])
+    const long = buildAnalysis(`Veerify ${'very '.repeat(100)}good.`, [], terms, null)
+    expect(long.sentimentScore).toBeNull()
+    expect(long.framingQuote!.length).toBeLessThanOrEqual(300)
+  })
+
+  it('drops a bad score, quote or competitor entry without losing the ranking', () => {
+    const out = buildAnalysis(text, [], terms, {
+      ...base,
+      sentimentScore: 140,
+      framingQuote: 7,
+      competitorSentiment: [{ name: 'Acme', score: -1 }, 'x', { name: 'Acme', score: 30 }],
+    })
+    expect(out).toMatchObject({ brandRank: 1, brandSentiment: 'positive', sentimentScore: null })
+    expect(out.competitorsMentioned[0]!.sentimentScore).toBe(30)
+    expect(buildAnalysis(text, [], terms, { ...base, competitorSentiment: 'none' }).brandRank).toBe(1)
+  })
+
+  it('names at most 20 competitors in the instructions', () => {
+    const prompt = buildExtractionSystemPrompt(
+      'Veerify',
+      Array.from({ length: 25 }, (_, i) => `Rival ${i + 1}.`)
+    )
+    expect(prompt).toContain('"Rival 20."')
+    expect(prompt).not.toContain('"Rival 21."')
+    expect(buildExtractionSystemPrompt('Veerify')).toContain('empty array')
+  })
+
+  it('requires every property, as strict output needs', () => {
+    expect([...(EXTRACTION_SCHEMA.required as string[])].sort()).toEqual(
+      Object.keys(EXTRACTION_SCHEMA.properties as object).sort()
+    )
+  })
+})

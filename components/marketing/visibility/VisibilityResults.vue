@@ -95,32 +95,6 @@
           No answered prompts in this run.
         </p>
       </SettingsSection>
-
-      <SettingsSection title="Share of voice" description="Mentions of your brand compared with competitors." padded>
-        <div class="space-y-3">
-          <p v-if="summary.shareOfVoice.length <= 1" class="text-xs text-muted-foreground">
-            Add competitors in Marketing settings to compare against them.
-          </p>
-          <div
-            v-for="entry in summary.shareOfVoice"
-            :key="entry.label"
-            class="space-y-1"
-            data-testid="visibility-sov-row"
-          >
-            <div class="flex justify-between text-sm">
-              <span class="truncate">{{ entry.label }}</span>
-              <span class="tabular-nums text-muted-foreground">{{ percent(entry.share) }} ({{ entry.mentions }})</span>
-            </div>
-            <div class="h-2 overflow-hidden rounded-full bg-muted">
-              <div class="h-full rounded-full bg-primary" :style="{ width: `${Math.round(entry.share * 100)}%` }" />
-            </div>
-          </div>
-        </div>
-      </SettingsSection>
-
-      <SettingsSection title="Trend" :description="trendDescription" padded>
-        <VisibilitySparkline :points="data.trend" />
-      </SettingsSection>
     </template>
   </div>
 </template>
@@ -146,11 +120,6 @@ export default {
   computed: {
     summary() {
       return this.data.summary
-    },
-    trendDescription() {
-      return this.ranged
-        ? 'Mention rate of each finished run in this time.'
-        : 'Mention rate across your last 12 finished runs.'
     },
   },
 
