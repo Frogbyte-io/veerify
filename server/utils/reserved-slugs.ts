@@ -22,6 +22,10 @@ export const RESERVED_SLUGS = new Set([
   'auth',
   // The page at /app-sign-in would hide a board with this slug.
   'app-sign-in',
+  // Pages of veerify.io's own dashboard host (lib/legal.ts).
+  'privacy',
+  'terms',
+  'delete-account',
   'dashboard',
   'settings',
   'feedback',

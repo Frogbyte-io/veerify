@@ -34,6 +34,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # The Android workflow's cache on main; Maven refuses runners that download everything again.
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle
+            mobile/android/**/gradle-wrapper.properties
 
       - run: npm ci
 

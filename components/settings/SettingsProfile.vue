@@ -1,158 +1,177 @@
 <template>
-  <SettingsSection
-    title="Profile Information"
-    description="Update your account profile information and email address."
-    padded
-  >
-    <!-- Loading state -->
-    <div v-if="isLoading" class="space-y-4">
-      <div class="flex items-center gap-3">
-        <Skeleton class="h-12 w-12 rounded-full" />
-        <Skeleton class="h-8 w-40" />
+  <div class="space-y-6">
+    <SettingsSection
+      title="Profile Information"
+      description="Update your account profile information and email address."
+      padded
+    >
+      <!-- Loading state -->
+      <div v-if="isLoading" class="space-y-4">
+        <div class="flex items-center gap-3">
+          <Skeleton class="h-12 w-12 rounded-full" />
+          <Skeleton class="h-8 w-40" />
+        </div>
+        <div class="space-y-2">
+          <Skeleton class="h-4 w-20" />
+          <Skeleton class="h-8 w-full" />
+        </div>
+        <div class="space-y-2">
+          <Skeleton class="h-4 w-24" />
+          <Skeleton class="h-8 w-full" />
+        </div>
       </div>
-      <div class="space-y-2">
-        <Skeleton class="h-4 w-20" />
-        <Skeleton class="h-8 w-full" />
-      </div>
-      <div class="space-y-2">
-        <Skeleton class="h-4 w-24" />
-        <Skeleton class="h-8 w-full" />
-      </div>
-    </div>
 
-    <!-- Error state -->
-    <div v-else-if="!user" class="py-6 text-center">
-      <p class="text-sm text-muted-foreground">Unable to load profile information</p>
-      <Button variant="outline" class="mt-3" @click="loadProfile"> Try Again </Button>
-    </div>
+      <!-- Error state -->
+      <div v-else-if="!user" class="py-6 text-center">
+        <p class="text-sm text-muted-foreground">Unable to load profile information</p>
+        <Button variant="outline" class="mt-3" @click="loadProfile"> Try Again </Button>
+      </div>
 
-    <!-- Profile form -->
-    <form v-else id="settings-profile-form" @submit.prevent="handleSubmit">
-      <FieldGroup>
-        <Field>
-          <FieldLabel for="avatar-file"> Avatar </FieldLabel>
-          <div class="flex flex-wrap items-center gap-3" data-testid="settings-avatar">
-            <Avatar class="h-12 w-12">
-              <AvatarImage v-if="avatarUrl" :src="avatarUrl" :alt="user.name" />
-              <AvatarFallback>{{ initials }}</AvatarFallback>
-            </Avatar>
-            <input
-              id="avatar-file"
-              ref="avatarInput"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              class="hidden"
-              data-testid="settings-avatar-input"
-              @change="onAvatarFile"
+      <!-- Profile form -->
+      <form v-else id="settings-profile-form" @submit.prevent="handleSubmit">
+        <FieldGroup>
+          <Field>
+            <FieldLabel for="avatar-file"> Avatar </FieldLabel>
+            <div class="flex flex-wrap items-center gap-3" data-testid="settings-avatar">
+              <Avatar class="h-12 w-12">
+                <AvatarImage v-if="avatarUrl" :src="avatarUrl" :alt="user.name" />
+                <AvatarFallback>{{ initials }}</AvatarFallback>
+              </Avatar>
+              <input
+                id="avatar-file"
+                ref="avatarInput"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                class="hidden"
+                data-testid="settings-avatar-input"
+                @change="onAvatarFile"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                :disabled="avatarControlsDisabled"
+                data-testid="settings-avatar-upload"
+                @click="$refs.avatarInput.click()"
+              >
+                <Icon
+                  :name="avatarBusy === 'upload' ? 'lucide:loader-2' : 'lucide:upload'"
+                  :class="['h-4 w-4', avatarBusy === 'upload' && 'animate-spin']"
+                />
+                {{ hasPhoto ? 'Change photo' : 'Upload photo' }}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                :disabled="avatarControlsDisabled"
+                data-testid="settings-avatar-critter"
+                @click="critterPickerOpen = true"
+              >
+                <Icon name="lucide:shuffle" class="h-4 w-4" />
+                Pick a critter
+              </Button>
+              <Button
+                v-if="hasPhoto"
+                type="button"
+                variant="ghost"
+                size="sm"
+                :disabled="avatarControlsDisabled"
+                data-testid="settings-avatar-remove"
+                @click="removeAvatar"
+              >
+                <Icon
+                  :name="avatarBusy === 'remove' ? 'lucide:loader-2' : 'lucide:trash-2'"
+                  :class="['h-4 w-4', avatarBusy === 'remove' && 'animate-spin']"
+                />
+                Remove photo
+              </Button>
+            </div>
+            <SettingsCritterPicker
+              v-model:open="critterPickerOpen"
+              :current-image="avatarUrl"
+              @saved="onAvatarChanged"
             />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="avatarControlsDisabled"
-              data-testid="settings-avatar-upload"
-              @click="$refs.avatarInput.click()"
-            >
-              <Icon
-                :name="avatarBusy === 'upload' ? 'lucide:loader-2' : 'lucide:upload'"
-                :class="['h-4 w-4', avatarBusy === 'upload' && 'animate-spin']"
-              />
-              {{ hasPhoto ? 'Change photo' : 'Upload photo' }}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="avatarControlsDisabled"
-              data-testid="settings-avatar-critter"
-              @click="critterPickerOpen = true"
-            >
-              <Icon name="lucide:shuffle" class="h-4 w-4" />
-              Pick a critter
-            </Button>
-            <Button
-              v-if="hasPhoto"
-              type="button"
-              variant="ghost"
-              size="sm"
-              :disabled="avatarControlsDisabled"
-              data-testid="settings-avatar-remove"
-              @click="removeAvatar"
-            >
-              <Icon
-                :name="avatarBusy === 'remove' ? 'lucide:loader-2' : 'lucide:trash-2'"
-                :class="['h-4 w-4', avatarBusy === 'remove' && 'animate-spin']"
-              />
-              Remove photo
-            </Button>
-          </div>
-          <SettingsCritterPicker v-model:open="critterPickerOpen" :current-image="avatarUrl" @saved="onAvatarChanged" />
-          <FieldDescription>
-            A critter, or a JPEG, PNG or WebP photo up to 2 MB. Shown to people in your workspaces.
-          </FieldDescription>
-        </Field>
+            <FieldDescription>
+              A critter, or a JPEG, PNG or WebP photo up to 2 MB. Shown to people in your workspaces.
+            </FieldDescription>
+          </Field>
 
-        <Field :data-invalid="fieldErrors.name ? 'true' : undefined">
-          <FieldLabel for="name"> Full Name </FieldLabel>
-          <Input
-            id="name"
-            v-model="formData.name"
-            type="text"
-            placeholder="Enter your full name"
-            required
-            :disabled="isSaving"
-            :aria-invalid="fieldErrors.name ? 'true' : undefined"
-            @input="clearFieldError('name')"
-          />
-          <FieldError v-if="fieldErrors.name">
-            {{ fieldErrors.name }}
-          </FieldError>
-        </Field>
+          <Field :data-invalid="fieldErrors.name ? 'true' : undefined">
+            <FieldLabel for="name"> Full Name </FieldLabel>
+            <Input
+              id="name"
+              v-model="formData.name"
+              type="text"
+              placeholder="Enter your full name"
+              required
+              :disabled="isSaving"
+              :aria-invalid="fieldErrors.name ? 'true' : undefined"
+              @input="clearFieldError('name')"
+            />
+            <FieldError v-if="fieldErrors.name">
+              {{ fieldErrors.name }}
+            </FieldError>
+          </Field>
 
-        <Field :data-invalid="fieldErrors.email ? 'true' : undefined">
-          <FieldLabel for="email"> Email Address </FieldLabel>
-          <Input
-            id="email"
-            v-model="formData.email"
-            type="email"
-            placeholder="Enter your email address"
-            required
-            :disabled="isSaving"
-            :aria-invalid="fieldErrors.email ? 'true' : undefined"
-            @input="clearFieldError('email')"
-          />
-          <FieldError v-if="fieldErrors.email">
-            {{ fieldErrors.email }}
-          </FieldError>
-          <div
-            v-else-if="verificationNotice"
-            role="status"
-            class="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-[13px]"
-          >
-            <Icon name="lucide:mail-check" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-            <span>{{ verificationNotice }}</span>
-          </div>
-        </Field>
-      </FieldGroup>
-    </form>
+          <Field :data-invalid="fieldErrors.email ? 'true' : undefined">
+            <FieldLabel for="email"> Email Address </FieldLabel>
+            <Input
+              id="email"
+              v-model="formData.email"
+              type="email"
+              placeholder="Enter your email address"
+              required
+              :disabled="isSaving"
+              :aria-invalid="fieldErrors.email ? 'true' : undefined"
+              @input="clearFieldError('email')"
+            />
+            <FieldError v-if="fieldErrors.email">
+              {{ fieldErrors.email }}
+            </FieldError>
+            <div
+              v-else-if="verificationNotice"
+              role="status"
+              class="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-[13px]"
+            >
+              <Icon name="lucide:mail-check" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+              <span>{{ verificationNotice }}</span>
+            </div>
+          </Field>
+        </FieldGroup>
+      </form>
 
-    <template v-if="!isLoading && user" #footer>
-      <Button type="button" variant="outline" :disabled="isSaving || !hasChanges" @click="resetForm"> Reset </Button>
-      <Button type="submit" form="settings-profile-form" :disabled="isSaving || !hasChanges">
-        <template v-if="isSaving">
-          <Icon name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-          Saving...
-        </template>
-        <template v-else> Save Changes </template>
-      </Button>
-    </template>
-  </SettingsSection>
+      <template v-if="!isLoading && user" #footer>
+        <Button type="button" variant="outline" :disabled="isSaving || !hasChanges" @click="resetForm"> Reset </Button>
+        <Button type="submit" form="settings-profile-form" :disabled="isSaving || !hasChanges">
+          <template v-if="isSaving">
+            <Icon name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Saving...
+          </template>
+          <template v-else> Save Changes </template>
+        </Button>
+      </template>
+    </SettingsSection>
+
+    <SettingsSection v-if="hasLegalPages" title="Delete account">
+      <SettingsRow
+        label="Delete your account"
+        description="See what is deleted and what stays, and send us the request."
+        stack
+      >
+        <Button as-child variant="outline" size="sm" data-testid="settings-delete-account">
+          <NuxtLink to="/delete-account">Delete account</NuxtLink>
+        </Button>
+      </SettingsRow>
+    </SettingsSection>
+  </div>
 </template>
 
 <script>
 import { authClient } from '~/lib/auth-client'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { hasLegalPages } from '~/lib/legal'
 import { parseCritterAvatarUrl } from '~/lib/critter-avatar'
 import { announceUserImage, avatarFileProblem, deleteUserAvatar, uploadUserAvatar } from '~/lib/user-avatar'
 
@@ -187,6 +206,9 @@ export default {
   },
 
   computed: {
+    hasLegalPages() {
+      return hasLegalPages(useRuntimeConfig().public.dashboardDomain)
+    },
     user() {
       return this.session?.user || null
     },
