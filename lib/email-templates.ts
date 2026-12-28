@@ -1,3 +1,5 @@
+import type { MarketingReport } from '~/server/services/marketing/reports/content'
+
 /** Escape user-controlled strings before embedding them in HTML email bodies. */
 function escapeHtml(str: string): string {
   return str
@@ -746,6 +748,113 @@ See all recommendations: ${actionsUrl}`
 `
 
   return { subject, html, text }
+}
+
+interface MarketingReportTemplateOptions {
+  productName: string
+  frequency: 'weekly' | 'monthly'
+  report: Pick<MarketingReport, 'from' | 'to' | 'figures' | 'actions' | 'mentions' | 'issues'>
+  /** Only for people who can open the project */
+  dashboardUrl: string | null
+  unsubscribeUrl: string
+}
+
+const reportDay = (date: Date, withYear = false) =>
+  date.toLocaleDateString('en', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+    ...(withYear ? { year: 'numeric' } : {}),
+  })
+
+/** The weekly or monthly marketing report (#64). Outsiders get it too. */
+export function marketingReportTemplate({
+  productName,
+  frequency,
+  report,
+  dashboardUrl,
+  unsubscribeUrl,
+}: MarketingReportTemplateOptions) {
+  const days = `${reportDay(report.from)} to ${reportDay(report.to, true)}`
+  const subject = `${productName}: ${frequency} marketing report, ${days}`
+  const before = frequency === 'weekly' ? 'the week before' : 'the month before'
+  const pages = (count: number | null) => (count === null ? 'whole site' : `${count} ${count === 1 ? 'page' : 'pages'}`)
+  const moreIssues = report.issues.total - report.issues.items.length
+  const heading = (text: string) => `<h3 style="color:#1a1a1a;margin:28px 0 8px">${escapeHtml(text)}</h3>`
+  const colors = { better: '#15803d', worse: '#b91c1c', same: '#666' }
+
+  const figuresHtml = report.figures
+    .map(
+      ({ label, value, change }) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #eee;color:#444">${escapeHtml(label)}</td>
+        <td style="padding:8px 0;border-bottom:1px solid #eee;color:#1a1a1a;font-weight:600;text-align:right">${escapeHtml(value)}</td>
+        <td style="padding:8px 0 8px 12px;border-bottom:1px solid #eee;font-size:13px;text-align:right;color:${change ? colors[change.direction] : colors.same}">${change ? escapeHtml(changeText(change)) : ''}</td>
+      </tr>`
+    )
+    .join('')
+  const actionsHtml = report.actions
+    .map(
+      ({ title, evidence }) => `<li style="margin:0 0 12px 0">
+        <div style="font-weight:600;color:#1a1a1a">${escapeHtml(title)}</div>
+        <div style="color:#555;font-size:14px">${escapeHtml(evidence)}</div>
+      </li>`
+    )
+    .join('')
+  const mentionsHtml = report.mentions.items
+    .map((item) => {
+      const href = safeHttpUrl(item.url)
+      const name = escapeHtml(item.title || item.excerpt)
+      return `<li style="margin:0 0 12px 0">
+        <div style="font-size:12px;color:#666">${escapeHtml(item.sourceLabel)} &middot; ${escapeHtml(MENTION_KIND_LABELS[item.kind])}</div>
+        <div style="font-weight:600;color:#1a1a1a">${href ? `<a href="${escapeHtml(href)}" style="color:#4f46e5;text-decoration:none">${name}</a>` : name}</div>
+      </li>`
+    })
+    .join('')
+  const issuesHtml = report.issues.items
+    .map(
+      ({ title, severity, pages: count }) =>
+        `<li style="margin:0 0 6px 0;color:#444">${escapeHtml(title)} <span style="color:#666;font-size:13px">(${escapeHtml(severity)}, ${pages(count)})</span></li>`
+    )
+    .join('')
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      <h2 style="color:#1a1a1a;margin-bottom:4px">Marketing report for ${escapeHtml(productName)}</h2>
+      <p style="color:#666;margin-top:0">${escapeHtml(days)}, compared with ${before}</p>
+      <table role="presentation" style="width:100%;border-collapse:collapse">${figuresHtml}</table>
+      ${actionsHtml ? `${heading('What to do next')}<ol style="padding-left:18px;margin:0">${actionsHtml}</ol>` : ''}
+      ${mentionsHtml ? `${heading('Top new mentions')}<ul style="padding-left:18px;margin:0">${mentionsHtml}</ul>` : ''}
+      ${issuesHtml ? `${heading('New site issues')}<ul style="padding-left:18px;margin:0">${issuesHtml}</ul>${moreIssues > 0 ? `<p style="color:#666;font-size:13px">And ${moreIssues} more.</p>` : ''}` : ''}
+      ${dashboardUrl ? `<p style="margin-top:28px"><a href="${escapeHtml(dashboardUrl)}" style="color:#4f46e5">Open Marketing</a></p>` : ''}
+      <hr style="border:none;border-top:1px solid #eee;margin:24px 0"/>
+      <p style="color:#666;font-size:12px">You get this ${frequency} report because the ${escapeHtml(productName)} team added you. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#666">Unsubscribe</a> &middot; Powered by Veerify</p>
+    </div>
+  `
+
+  const section = (title: string, lines: string[]) => (lines.length ? `\n${title}\n\n${lines.join('\n')}\n` : '')
+  const text = `Marketing report for ${productName}
+${days}, compared with ${before}
+
+${report.figures.map(({ label, value, change }) => `${label}: ${value}${change ? ` (${changeText(change)})` : ''}`).join('\n')}
+${section(
+  'What to do next',
+  report.actions.map(({ title, evidence }, index) => `${index + 1}. ${title}\n   ${evidence}`)
+)}${section(
+    'Top new mentions',
+    report.mentions.items.map((item) => `- [${item.sourceLabel}] ${item.title || item.excerpt}\n  ${item.url}`)
+  )}${section('New site issues', [
+    ...report.issues.items.map(({ title, severity, pages: count }) => `- ${title} (${severity}, ${pages(count)})`),
+    ...(moreIssues > 0 ? [`And ${moreIssues} more.`] : []),
+  ])}${dashboardUrl ? `\nOpen Marketing: ${dashboardUrl}\n` : ''}
+You get this ${frequency} report because the ${productName} team added you.
+Unsubscribe: ${unsubscribeUrl}
+`
+  return { subject, html, text }
+}
+
+/** Colour alone does not say whether a change is good. */
+function changeText({ text, direction }: MarketingReport['figures'][number]['change'] & object): string {
+  return direction === 'same' ? text : `${text}, ${direction}`
 }
 
 interface MarketingCredentialInvalidTemplateOptions {

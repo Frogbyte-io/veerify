@@ -51,6 +51,7 @@ export type EmailSuppressionReason = 'unsubscribed' | 'bounced' | 'complaint'
 export type TestimonialStatus = 'pending' | 'approved' | 'rejected'
 export type CustomerLanguageSource = 'feedback' | 'support'
 export type CustomerLanguagePhraseKind = 'pain' | 'feature' | 'praise' | 'comparison'
+export type MarketingReportFrequency = 'weekly' | 'monthly'
 export type GscConnectionStatus = 'connected' | 'needs_property' | 'error'
 
 export type ReviewPlatform = { id: string; label: string; url: string }
@@ -815,5 +816,57 @@ export const marketingRecommendation = pgTable(
   },
   (table) => ({
     uniqueKey: uniqueIndex('marketing_recommendation_site_key_idx').on(table.siteId, table.key),
+  })
+)
+
+// The report email of a site (#64). At most one email per site and period: `digest:report:*` rows in
+// `marketing_usage` are the ledger (server/services/marketing/reports/send.ts).
+export const marketingReportSchedule = pgTable('marketing_report_schedule', {
+  siteId: text('site_id')
+    .primaryKey()
+    .references(() => marketingSite.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').default(false).notNull(),
+  frequency: text('frequency').$type<MarketingReportFrequency>().default('weekly').notNull(),
+  /** When it was turned on or changed: a report that was due before that is not sent */
+  startsAt: timestamp('starts_at').notNull(),
+  createdAt: createdAtColumn(),
+  updatedAt: updatedAtColumn(),
+})
+
+// Someone who gets the report: a person of the project (`userId`) or an outside address (`email`).
+export const marketingReportRecipient = pgTable(
+  'marketing_report_recipient',
+  {
+    id: text('id').primaryKey(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => marketingSite.id, { onDelete: 'cascade' }),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    email: text('email'),
+    unsubscribedAt: timestamp('unsubscribed_at'),
+    createdAt: createdAtColumn(),
+  },
+  (table) => ({
+    uniqueUser: uniqueIndex('marketing_report_recipient_user_idx').on(table.siteId, table.userId),
+    uniqueEmail: uniqueIndex('marketing_report_recipient_email_idx').on(table.siteId, table.email),
+  })
+)
+
+// A read-only report page anyone with the link can open. The token in the link is signed, not stored
+// (server/services/marketing/reports/tokens.ts); deleting the row revokes the link.
+export const marketingReportLink = pgTable(
+  'marketing_report_link',
+  {
+    id: text('id').primaryKey(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => marketingSite.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAtColumn(),
+  },
+  (table) => ({
+    siteIdx: index('marketing_report_link_site_idx').on(table.siteId),
   })
 )

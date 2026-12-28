@@ -175,7 +175,11 @@ export async function loadVisibilityResults(siteId: string, filters: VisibilityF
 const SOURCE_RUN_BATCH = 5
 
 /** The sources cited in the same answers `loadVisibilityResults` shows (#60). */
-export async function loadVisibilitySources(site: { id: string; origin: string }, filters: VisibilityFilterInput) {
+export async function loadVisibilitySources(
+  site: { id: string; origin: string },
+  filters: VisibilityFilterInput,
+  options: { limit?: number } = {}
+) {
   const [selection, allPrompts, competitors] = await Promise.all([
     selectRuns(site.id, filters),
     sitePrompts(site.id),
@@ -212,6 +216,6 @@ export async function loadVisibilitySources(site: { id: string; origin: string }
     truncated: selection.truncated,
     competitorCount: competitors.length,
     prompts: allPrompts.filter((prompt) => answered.has(prompt.id)).map(({ id, text }) => ({ id, text })),
-    ...collector.result(),
+    ...collector.result(options.limit),
   }
 }

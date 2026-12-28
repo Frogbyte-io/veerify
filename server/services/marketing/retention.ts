@@ -7,6 +7,7 @@ import {
   reviewRequest,
   testimonial,
 } from '~/server/database/schema/marketing'
+import { deleteExpiredLinks } from '~/server/services/marketing/reports/store'
 import { createLogger } from '~/server/utils/logger'
 import { hashEmail, REDACTED_EMAIL_PREFIX } from '~/server/utils/marketing-email-hash'
 
@@ -26,6 +27,7 @@ const logger = createLogger('marketing-retention')
  * - Missing hashes are filled lazily right before anonymising (no data migration needed).
  * - The per-workspace `marketing_email_suppression` rows stay: they are the durable opt-out record.
  * - `competitor_change` rows are deleted after 12 months.
+ * - Report share links are deleted 30 days after they expired.
  * - `marketing_usage` rows are deleted once their `YYYY-MM` period is more than 13 months old.
  * - `marketing_usage` `ratelimit:*` counters are deleted 2 days after their last update, `digest:*` ledger
  *   rows after 7 days and `oauth-nonce:*` rows after 1 day.
@@ -89,6 +91,7 @@ export interface RetentionSummary {
   anonymisedRequestsDeleted: number
   testimonialEmailsCleared: number
   competitorChangesDeleted: number
+  reportLinksDeleted: number
   usageRowsDeleted: number
   rateLimitRowsDeleted: number
   digestLedgerRowsDeleted: number
@@ -104,6 +107,7 @@ export interface RetentionDeps {
   deleteAnonymisedRequests(cutoff: Date): Promise<number>
   clearTestimonialEmails(cutoff: Date): Promise<number>
   deleteCompetitorChanges(cutoff: Date): Promise<number>
+  deleteExpiredReportLinks(now: Date): Promise<number>
   deleteUsageBeforePeriod(period: string): Promise<number>
   deleteRateLimitRows(cutoff: Date): Promise<number>
   deleteLedgerRows(prefix: 'digest:' | 'oauth-nonce:', cutoff: Date): Promise<number>
@@ -242,6 +246,7 @@ const defaultDeps: RetentionDeps = {
       .returning({ id: competitorChange.id })
     return rows.length
   },
+  deleteExpiredReportLinks: deleteExpiredLinks,
   async deleteUsageBeforePeriod(period) {
     const rows = await db
       .delete(marketingUsage)
@@ -267,7 +272,8 @@ const defaultDeps: RetentionDeps = {
 
 export async function runMarketingRetention(partial?: Partial<RetentionDeps>): Promise<RetentionSummary> {
   const deps = { ...defaultDeps, ...partial }
-  const cutoffs = retentionCutoffs(deps.now())
+  const now = deps.now()
+  const cutoffs = retentionCutoffs(now)
 
   let hashesBackfilled = 0
   try {
@@ -286,6 +292,7 @@ export async function runMarketingRetention(partial?: Partial<RetentionDeps>): P
     anonymisedRequestsDeleted: await deps.deleteAnonymisedRequests(cutoffs.anonymisedRequests),
     testimonialEmailsCleared: await deps.clearTestimonialEmails(cutoffs.testimonialEmails),
     competitorChangesDeleted: await deps.deleteCompetitorChanges(cutoffs.competitorChanges),
+    reportLinksDeleted: await deps.deleteExpiredReportLinks(now),
     usageRowsDeleted: await deps.deleteUsageBeforePeriod(cutoffs.usagePeriod),
     rateLimitRowsDeleted: await deps.deleteRateLimitRows(cutoffs.rateLimitRows),
     digestLedgerRowsDeleted: await deps.deleteLedgerRows('digest:', cutoffs.digestLedgerRows),
