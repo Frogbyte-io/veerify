@@ -13,6 +13,9 @@ import {
   launchKitItem,
   marketingAnnouncementDraft,
   marketingRecommendation,
+  marketingReportLink,
+  marketingReportRecipient,
+  marketingReportSchedule,
   marketingSite,
   marketingTerm,
   mention,
@@ -205,6 +208,31 @@ export async function exportProductMarketingData(projectId: string, productSlug:
     .from(marketingRecommendation)
     .where(eq(marketingRecommendation.siteId, siteId))
     .orderBy(asc(marketingRecommendation.createdAt))
+
+  // Never the links themselves: whoever has one can open the report
+  exported.reports = {
+    schedules: await db
+      .select({ enabled: marketingReportSchedule.enabled, frequency: marketingReportSchedule.frequency })
+      .from(marketingReportSchedule)
+      .where(eq(marketingReportSchedule.siteId, siteId)),
+    recipients: await db
+      .select({
+        userId: marketingReportRecipient.userId,
+        email: marketingReportRecipient.email,
+        unsubscribedAt: marketingReportRecipient.unsubscribedAt,
+        createdAt: marketingReportRecipient.createdAt,
+      })
+      .from(marketingReportRecipient)
+      .where(eq(marketingReportRecipient.siteId, siteId)),
+    links: await db
+      .select({
+        name: marketingReportLink.name,
+        expiresAt: marketingReportLink.expiresAt,
+        createdAt: marketingReportLink.createdAt,
+      })
+      .from(marketingReportLink)
+      .where(eq(marketingReportLink.siteId, siteId)),
+  }
 
   exported.competitors = {
     watches: await db

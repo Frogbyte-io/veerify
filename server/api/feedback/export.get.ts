@@ -47,6 +47,7 @@
  */
 import { z } from 'zod'
 import { eq, and, desc, asc, or, ilike } from 'drizzle-orm'
+import { csvField } from '~/server/utils/csv'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
@@ -79,15 +80,6 @@ const exportQuerySchema = z
     message: 'Project ID is required',
     path: ['projectId'],
   })
-
-function escapeCsvField(value: string | null | undefined): string {
-  if (value == null) return ''
-  const str = String(value)
-  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
-}
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
@@ -158,17 +150,17 @@ export default defineEventHandler(async (event) => {
   // The App's links: an "issue only" link, else a linked task's issue (07C2).
   const appIssues = await githubIssuesOfFeedback(items.map((item) => item.feedback.id))
   const rows = items.map((item) => [
-    escapeCsvField(item.feedback.title),
-    escapeCsvField(item.feedback.status),
-    escapeCsvField(item.category?.name),
-    escapeCsvField(item.project?.name),
-    escapeCsvField(item.product?.name),
+    csvField(item.feedback.title),
+    csvField(item.feedback.status),
+    csvField(item.category?.name),
+    csvField(item.project?.name),
+    csvField(item.product?.name),
     String(item.feedback.voteCount ?? 0),
     String(item.feedback.commentCount ?? 0),
-    escapeCsvField(item.feedback.authorName),
-    escapeCsvField(item.feedback.authorEmail),
+    csvField(item.feedback.authorName),
+    csvField(item.feedback.authorEmail),
     item.feedback.isPinned ? 'Yes' : 'No',
-    escapeCsvField(appIssues.get(item.feedback.id)?.issueUrl),
+    csvField(appIssues.get(item.feedback.id)?.issueUrl),
     item.feedback.createdAt ? new Date(item.feedback.createdAt).toISOString() : '',
     item.feedback.updatedAt ? new Date(item.feedback.updatedAt).toISOString() : '',
   ])

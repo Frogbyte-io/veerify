@@ -19,7 +19,7 @@
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <Select v-model="split">
+        <Select v-if="!preset" v-model="split">
           <SelectTrigger aria-label="One line per" data-testid="visibility-trend-split"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="competitor">By competitor</SelectItem>
@@ -147,11 +147,13 @@ export default {
   name: 'VisibilityTrends',
 
   props: {
-    projectId: { type: String, required: true },
+    projectId: { type: String, default: '' },
     /** Filters as the API takes them (`visibilityApiQuery`) */
-    query: { type: Object, required: true },
+    query: { type: Object, default: () => ({}) },
     /** Changes when the results above were loaded again */
-    version: { type: Number, required: true },
+    version: { type: Number, default: 0 },
+    /** The trend by competitor when it is there already (a shared report); nothing is loaded then */
+    preset: { type: Object, default: null },
   },
 
   data() {
@@ -260,7 +262,20 @@ export default {
       )
     },
 
+    show(data) {
+      // Other lines: start again. The same kind of lines keep their colours.
+      if (data.split !== this.data?.split) {
+        this.colors = {}
+        this.chosen = false
+      }
+      const keys = data.series.map((item) => item.key)
+      const kept = this.chosen ? keys.filter((key) => this.isShown(key)) : []
+      this.colors = assignColors(kept.length ? kept : defaultLines(data.series), this.colors)
+      this.data = data
+    },
+
     async load() {
+      if (this.preset) return this.show(this.preset)
       const request = ++this.request
       this.isLoading = true
       this.error = null
@@ -269,16 +284,7 @@ export default {
           query: { ...this.query, split: this.split, subject: this.subject },
         })
         if (request !== this.request) return
-        const data = response.data
-        // Other lines: start again. The same kind of lines keep their colours.
-        if (data.split !== this.data?.split) {
-          this.colors = {}
-          this.chosen = false
-        }
-        const keys = data.series.map((item) => item.key)
-        const kept = this.chosen ? keys.filter((key) => this.isShown(key)) : []
-        this.colors = assignColors(kept.length ? kept : defaultLines(data.series), this.colors)
-        this.data = data
+        this.show(response.data)
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Failed to load the trend')
       } finally {

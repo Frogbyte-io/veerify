@@ -107,7 +107,12 @@
             <template v-if="detail.status === 'done'">
               <MarketingAuditScoreCard :audit="detail" :history="audits" />
               <MarketingAuditCrawlerAccess :site-facts="detail.siteFacts" />
-              <MarketingAuditIssues :issues="detail.issues" :summary="detail.summary" />
+              <MarketingAuditIssues
+                :project-id="project.id"
+                :audit-id="detail.id"
+                :issues="detail.issues"
+                :summary="detail.summary"
+              />
               <div class="grid gap-6 md:grid-cols-2">
                 <MarketingAuditSiteFiles :site-facts="detail.siteFacts" />
                 <MarketingAuditVitals :site-facts="detail.siteFacts" />

@@ -96,6 +96,13 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   ['post', '/api/marketing/projects/{projectId}/terms'],
   ['put', '/api/marketing/projects/{projectId}/terms/{termId}'],
   ['delete', '/api/marketing/projects/{projectId}/terms/{termId}'],
+  // Marketing settings: Reports
+  ['get', '/api/marketing/projects/{projectId}/reports'],
+  ['put', '/api/marketing/projects/{projectId}/reports/schedule'],
+  ['post', '/api/marketing/projects/{projectId}/reports/recipients'],
+  ['delete', '/api/marketing/projects/{projectId}/reports/recipients/{recipientId}'],
+  ['post', '/api/marketing/projects/{projectId}/reports/links'],
+  ['delete', '/api/marketing/projects/{projectId}/reports/links/{linkId}'],
   // Status settings
   ['get', '/api/status/projects/{projectId}/subscription'],
   ['put', '/api/status/projects/{projectId}/subscription'],

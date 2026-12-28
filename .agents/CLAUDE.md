@@ -559,6 +559,19 @@ Details and the provider choice: `docs/orders-tracking.md`.
 - AI wording (`marketing_site.ai_recommendations`, off by default) only changes `ai_evidence`, never what is shown or
   its order. It may call the LLM only when that switch is turned on and in the Monday digest.
 
+### Marketing exports and reports (#64)
+
+- CSV files are entries of `EXPORTS` (`server/services/marketing/exports/datasets.ts`), served by one route,
+  `GET …/exports/[dataset]`. Write CSV only through `server/utils/csv.ts`: it streams, and stops cells from running as
+  formulas. A file has what its page shows for the same filters, never keys, tokens or people of the workspace.
+- Reports (`server/services/marketing/reports/`): `content.ts` is one report for the weekly or monthly email and the
+  page behind a share link (`/marketing-report/<token>`). Outsiders read both, so nothing in it may name a person or an
+  address or link into the dashboard. `period.ts` decides what is due; `send.ts` (job `marketing:reports`) claims
+  `digest:report:*` in `marketing_usage`, so a period is sent at most once.
+- Share and unsubscribe tokens are signed ids (`tokens.ts`), never stored; deleting the link's row revokes it. An
+  unsubscribed person of the project keeps their recipient row (only they can turn it on again); an outside address also
+  goes on the workspace's suppression list.
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,
@@ -882,6 +895,10 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/support/views` (+ `/[id]`)                                                                                    | Required | Inbox access: own saved views and shared ones; changing: the owner, or inbox supervisors/admins when shared                                                                                                            |
 | `POST /api/support/conversations/bulk`                                                                              | Required | One change (patch, add or remove a tag) on up to 100 conversations; each checked like its single route (inbox access), per-item results                                                                                |
 | `/api/status/projects/[projectId]/monitors` (+ `/[monitorId]`, `/check`, `/heartbeat-token`)                        | Required | Members read (Status tool on); project admins create, edit, pause, check now. Incidents: members acknowledge                                                                                                           |
+| `GET /api/marketing/projects/[projectId]/exports/[dataset]`                                                         | Required | Project members with Marketing on: CSV of `answers`, `weekly`, `sources`, `issues` or `mentions`, with the page's filters; 30/min                                                                                      |
+| `/api/marketing/projects/[projectId]/reports` (+ `/schedule`, `/recipients`, `/links`)                              | Required | Members see the schedule; project admins see and change recipients and share links                                                                                                                                     |
+| `GET /api/public/marketing-reports/[token]`                                                                         | Token    | The shared report; 404 when revoked, expired or Marketing is off                                                                                                                                                       |
+| `/api/marketing/reports/unsubscribe/[token]`                                                                        | Token    | Report email unsubscribe: page (GET, changes nothing) and RFC 8058 one-click (POST)                                                                                                                                    |
 | `GET/PUT /api/status/projects/[projectId]/subscription`                                                             | Required | Members read and set their own alert emails; project admins also see every subscriber (Status settings)                                                                                                                |
 | `/api/status/projects/[projectId]/domain` (+ `/verify`)                                                             | Required | Members read the status page's own domain; project admins connect, check and remove it                                                                                                                                 |
 | `GET/POST/HEAD /api/public/heartbeat/[token]`                                                                       | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                                                                                                                             |

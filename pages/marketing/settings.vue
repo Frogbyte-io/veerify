@@ -41,6 +41,7 @@
               @changed="onSiteChanged"
             />
             <MarketingSettingsTerms v-show="active === 'terms'" :project="project" :site-added="site !== null" />
+            <MarketingSettingsReports v-show="active === 'reports'" :project="project" :site-added="site !== null" />
             <SettingsSection data-testid="marketing-settings-workspace-note">
               <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <p class="text-sm text-muted-foreground">
@@ -86,6 +87,7 @@ export default {
       tabs: [
         { id: 'site', label: 'Site', icon: 'lucide:globe' },
         { id: 'terms', label: 'Search terms', icon: 'lucide:tags' },
+        { id: 'reports', label: 'Reports', icon: 'lucide:mail' },
       ],
       // A `#site` / `#terms` deep link: SettingsTabs turns it into `?tab=`, then the section's first field is focused.
       focusTarget: '',

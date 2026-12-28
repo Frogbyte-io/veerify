@@ -85,7 +85,7 @@
             <span class="ml-1.5 text-xs opacity-80">{{ counts[option.value] }}</span>
           </Button>
 
-          <div class="ml-auto flex items-center gap-2">
+          <div class="ml-auto flex flex-wrap items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger as-child>
                 <Button variant="outline" size="sm" data-testid="mentions-kind-filter">
@@ -117,6 +117,12 @@
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
+            <MarketingExportButton
+              :project-id="project.id"
+              :items="[{ name: 'mentions', label: 'Mentions' }]"
+              :query="filterQuery()"
+              size="sm"
+            />
           </div>
         </div>
 
@@ -395,10 +401,15 @@ export default {
       await Promise.all([this.reload(), this.loadSources()])
     },
 
-    listQuery(cursor) {
-      const query = { status: this.status, limit: 25 }
+    filterQuery() {
+      const query = { status: this.status }
       if (this.kind !== 'all') query.kind = this.kind
       if (this.source !== 'all') query.source = this.source
+      return query
+    },
+
+    listQuery(cursor) {
+      const query = { ...this.filterQuery(), limit: 25 }
       if (cursor) query.cursor = cursor
       return query
     },

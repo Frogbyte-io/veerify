@@ -6,6 +6,7 @@ import {
   marketingAnnouncementDraft,
   type EmailSuppressionReason,
   marketingEmailSuppression,
+  marketingReportRecipient,
   marketingSite,
   reviewRequest,
   testimonial,
@@ -70,7 +71,8 @@ export async function writeSuppression(
  * address in the workspace's projects, matched case-insensitively by address OR by keyed hash (rows the
  * retention task anonymised only have the hash). A suppression (address and hash) is kept or created so
  * the person is never contacted again; it is the only trace left, as the durable opt-out record. Newsletter
- * subscribers with the address are deleted too, with their subscriptions and consent history.
+ * subscribers with the address are deleted too, with their subscriptions and consent history, and it is taken off every
+ * marketing report.
  *
  * Testimonials are matched by their own `authorEmail` / `authorEmailHash` and by the review request they
  * came from. They are deleted first, so no review request is left referenced and every match is deleted.
@@ -107,6 +109,16 @@ export async function eraseContact(organizationId: string, rawEmail: string): Pr
     const importedPeople = await eraseImportedPeople(organizationId, email, tx)
 
     const newsletterSubscribersDeleted = await eraseNewsletterSubscribers(tx, organizationId, email, emailHashes)
+
+    // Outside addresses that get a marketing report (#64)
+    await tx
+      .delete(marketingReportRecipient)
+      .where(
+        and(
+          eq(marketingReportRecipient.email, email),
+          sql`${marketingReportRecipient.siteId} in (select ${marketingSite.id} from ${marketingSite} where ${marketingSite.projectId} in (${orgProjects}))`
+        )
+      )
 
     await writeSuppression(tx, { organizationId, email, emailHash })
 

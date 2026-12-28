@@ -13,6 +13,7 @@ import {
   getStatusChangeNotificationTemplate,
   getNewCommentNotificationTemplate,
   marketingMentionsDigestTemplate,
+  marketingReportTemplate,
   marketingCredentialInvalidTemplate,
   statusMonitorAlertTemplate,
   marketingReviewRequestTemplate,
@@ -463,6 +464,23 @@ interface MarketingMentionsDigestEmailOptions {
 export async function sendMarketingMentionsDigestEmail(options: MarketingMentionsDigestEmailOptions) {
   const template = marketingMentionsDigestTemplate(options)
   return sendEmail({ to: options.to, subject: template.subject, html: template.html, text: template.text })
+}
+
+type MarketingReportEmailOptions = { to: string } & Parameters<typeof marketingReportTemplate>[0]
+
+/** Sends a marketing report with RFC 8058 one-click unsubscribe headers. */
+export async function sendMarketingReportEmail({ to, ...options }: MarketingReportEmailOptions) {
+  const template = marketingReportTemplate(options)
+  return sendEmail({
+    to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+    headers: {
+      'List-Unsubscribe': `<${options.unsubscribeUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  })
 }
 
 interface MarketingCredentialInvalidEmailOptions {

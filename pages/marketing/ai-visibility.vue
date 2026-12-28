@@ -117,6 +117,9 @@
 
         <!-- Results -->
         <SettingsSection v-if="setup.hasSite" title="Results" bare>
+          <template v-if="summary && summary.run" #actions>
+            <MarketingExportButton :project-id="project.id" :items="exportItems" :query="apiQuery" size="sm" />
+          </template>
           <VisibilityFilterBar
             v-if="summary && (summary.run || hasFilters)"
             class="mb-5"
@@ -214,6 +217,11 @@ export default {
       /** Goes up when new results are shown, so the sources follow them */
       summaryVersion: 0,
       defaultFilters: DEFAULT_VISIBILITY_FILTERS,
+      exportItems: [
+        { name: 'answers', label: 'Answers' },
+        { name: 'weekly', label: 'Weekly figures' },
+        { name: 'sources', label: 'Cited sources' },
+      ],
       dialogOpen: false,
       dialogPrompt: null,
       pollTimer: null,

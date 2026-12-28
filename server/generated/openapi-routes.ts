@@ -706,6 +706,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/marketing-reports": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Email the marketing reports that are due",
+      "operationId": "cronMarketingReports",
+      "responses": {
+        "200": {
+          "description": "Reports job executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/marketing-retention": {
     "get": {
       "tags": [
@@ -4622,6 +4639,153 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/marketing/projects/{projectId}/exports/{dataset}": {
+    "get": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Download Marketing data as CSV",
+      "description": "Has the rows its page shows, for the same filters, without the limits of the page. `answers` (one row per AI answer), `weekly` (weekly AI visibility of the brand and each competitor) and `sources` take `tag`, `provider`, `locale`, `from` and `to`; `issues` takes `auditId` (the latest finished audit by default); `mentions` takes `status`, `kind` and `source`. The file is UTF-8 with a byte order mark. Text that a spreadsheet would run as a formula starts with an apostrophe. Shares are numbers from 0 to 1.\n",
+      "operationId": "exportMarketingCsv",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "dataset",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "answers",
+              "weekly",
+              "sources",
+              "issues",
+              "mentions"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "tag",
+          "description": "answers, weekly, sources: only prompts with this tag (ignoring case)",
+          "schema": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        {
+          "in": "query",
+          "name": "provider",
+          "description": "answers, weekly, sources: only this engine",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "anthropic",
+              "openai",
+              "gemini",
+              "perplexity"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "locale",
+          "description": "answers, weekly, sources: only prompts in this language, e.g. en",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "from",
+          "description": "answers, weekly, sources: a date (UTC) or an ISO date-time",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "to",
+          "description": "answers, weekly, sources: a date (UTC, included) or an ISO date-time",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "auditId",
+          "description": "issues: another audit than the latest finished one",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "description": "mentions",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "new",
+              "seen",
+              "dismissed",
+              "escalated"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "kind",
+          "description": "mentions",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mention",
+              "competitor",
+              "opportunity"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "source",
+          "description": "mentions",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "hackernews",
+              "reddit",
+              "bluesky"
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "CSV attachment (text/csv; charset=utf-8)"
+        },
+        "400": {
+          "description": "A filter is not valid"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "Project, marketing site or export not found"
+        },
+        "429": {
+          "description": "Too many downloads"
+        }
+      }
+    }
+  },
   "/api/marketing/projects/{projectId}/language/apply": {
     "post": {
       "tags": [
@@ -5495,6 +5659,304 @@ export const openapiPaths = {
         },
         "502": {
           "description": "The AI provider failed; the setting stays off"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports": {
+    "get": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Report email and share links",
+      "description": "The schedule of the report email. Project admins also get its `recipients` (`status` is active, unsubscribed or no_access), the `people` of the project who can be added, and the share `links` with their URL.\n",
+      "operationId": "getMarketingReports",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Schedule; recipients and links are null for members"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports/links": {
+    "post": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Create a share link to the report",
+      "description": "A read-only page with the last 30 days, for anyone who has the link, until it expires or is revoked. At most 20 links work at the same time.\n",
+      "operationId": "createMarketingReportLink",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "days"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "days": {
+                  "type": "integer",
+                  "enum": [
+                    7,
+                    30,
+                    90,
+                    365
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The link with its URL"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Project admin required, or Marketing is not enabled"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        },
+        "409": {
+          "description": "Too many links"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports/links/{linkId}": {
+    "delete": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Revoke a share link",
+      "description": "The link answers 404 right away.\n",
+      "operationId": "revokeMarketingReportLink",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "linkId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Revoked"
+        },
+        "403": {
+          "description": "Project admin required, or Marketing is not enabled"
+        },
+        "404": {
+          "description": "Link not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports/recipients": {
+    "post": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Add someone to the report email",
+      "description": "A person of the project (`userId`) or any address (`email`), at most 20. An address of someone in the project is added as that person. Who unsubscribed cannot be added again by someone else.\n",
+      "operationId": "addMarketingReportRecipient",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "One of the two",
+              "properties": {
+                "userId": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ id }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Project admin required, or Marketing is not enabled"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
+        },
+        "409": {
+          "description": "The person unsubscribed or cannot open the project, or the list is full"
+        },
+        "429": {
+          "description": "Too many added today"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports/recipients/{recipientId}": {
+    "delete": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Take someone off the report email",
+      "description": "Someone of the project who unsubscribed stays on the list, so they are not added again by mistake (409).\n",
+      "operationId": "removeMarketingReportRecipient",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "recipientId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Removed"
+        },
+        "403": {
+          "description": "Project admin required, or Marketing is not enabled"
+        },
+        "404": {
+          "description": "Recipient not found"
+        },
+        "409": {
+          "description": "The person unsubscribed"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/reports/schedule": {
+    "put": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Turn the report email on or off",
+      "description": "Weekly reports are about Monday to Sunday and go out on Monday from 07:00 UTC; monthly ones are about a calendar month and go out on the first. Each period is sent at most once. Turning it on starts with the next report.\n",
+      "operationId": "updateMarketingReportSchedule",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "enabled",
+                "frequency"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "frequency": {
+                  "type": "string",
+                  "enum": [
+                    "weekly",
+                    "monthly"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ enabled, frequency, nextSendAt }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Project admin required, or Marketing is not enabled"
+        },
+        "404": {
+          "description": "Project or marketing site not found"
         }
       }
     }
@@ -7958,6 +8420,62 @@ export const openapiPaths = {
         },
         "429": {
           "description": "Rate limited"
+        }
+      }
+    }
+  },
+  "/api/marketing/reports/unsubscribe/{token}": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Unsubscribe page of a marketing report",
+      "description": "Shows an HTML page with a button that POSTs to this URL. GET changes nothing, so mail scanners cannot unsubscribe anyone.\n",
+      "security": [],
+      "operationId": "getMarketingReportUnsubscribePage",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Confirmation page (text/html)"
+        },
+        "404": {
+          "description": "Link not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Unsubscribe from a marketing report",
+      "description": "Also the RFC 8058 one-click target (`List-Unsubscribe-Post`). An address outside the project is added to the workspace's suppression list too, like an unsubscribe from review requests. Responds with an HTML page.\n",
+      "security": [],
+      "operationId": "submitMarketingReportUnsubscribe",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Unsubscribed (text/html)"
+        },
+        "404": {
+          "description": "Link not found"
         }
       }
     }
@@ -15683,6 +16201,38 @@ export const openapiPaths = {
         },
         "429": {
           "description": "Too many pings"
+        }
+      }
+    }
+  },
+  "/api/public/marketing-reports/{token}": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "The report behind a share link",
+      "description": "The last 30 days of a project: figures with the change since the 30 days before, competitors, weekly AI visibility, recommended actions, new mentions and new site issues. Never has keys, email addresses or anything that changes data.\n",
+      "security": [],
+      "operationId": "getSharedMarketingReport",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Report"
+        },
+        "404": {
+          "description": "Not a link, or it is revoked or expired"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     }

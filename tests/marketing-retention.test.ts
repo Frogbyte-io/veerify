@@ -48,6 +48,7 @@ describe('runMarketingRetention', () => {
       deleteAnonymisedRequests: async (c) => ((calls.anon = c), 7),
       clearTestimonialEmails: async (c) => ((calls.testimonial = c), 2),
       deleteCompetitorChanges: async (c) => ((calls.competitor = c), 3),
+      deleteExpiredReportLinks: async (now) => ((calls.links = now), 8),
       deleteUsageBeforePeriod: async (p) => ((calls.usage = p), 4),
       deleteRateLimitRows: async (c) => ((calls.rate = c), 5),
       deleteLedgerRows: async (prefix, c) => ((calls[prefix] = c), prefix === 'digest:' ? 11 : 12),
@@ -59,6 +60,7 @@ describe('runMarketingRetention', () => {
       anonymisedRequestsDeleted: 7,
       testimonialEmailsCleared: 2,
       competitorChangesDeleted: 3,
+      reportLinksDeleted: 8,
       usageRowsDeleted: 4,
       rateLimitRowsDeleted: 5,
       digestLedgerRowsDeleted: 11,
@@ -66,6 +68,7 @@ describe('runMarketingRetention', () => {
     })
     expect(order).toEqual(['backfill', 'expire', 'anonymise'])
     expect(calls.usage).toBe('2025-09')
+    expect(calls.links).toBe(NOW)
     expect((calls.review as Date).toISOString()).toBe('2026-04-15T03:30:00.000Z')
     expect((calls.queued as Date).toISOString()).toBe('2026-09-12T03:30:00.000Z')
     expect((calls.anon as Date).toISOString()).toBe('2023-10-13T03:30:00.000Z')

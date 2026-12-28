@@ -138,7 +138,8 @@ export class SourceCollector {
     }
   }
 
-  result() {
+  /** `limit` rows per list. */
+  result(limit = SOURCE_ROWS_MAX) {
     const domains = [...this.domains]
       .map(([domain, tally]) => this.row(tally, domain))
       .sort((a, b) => b.answers - a.answers || a.domain.localeCompare(b.domain))
@@ -165,13 +166,13 @@ export class SourceCollector {
       /** Answers that name a competitor and not the brand */
       gapAnswers: this.gapAnswers,
       totals: { domains: domains.length, pages: pages.length, gaps: gaps.length, ownPages: own.length },
-      domains: domains.slice(0, SOURCE_ROWS_MAX),
-      pages: pages.slice(0, SOURCE_ROWS_MAX),
-      gaps: gaps.slice(0, SOURCE_ROWS_MAX),
+      domains: domains.slice(0, limit),
+      pages: pages.slice(0, limit),
+      gaps: gaps.slice(0, limit),
       own: {
         /** Our domains, also when an engine named the site but not the page */
         domains: ownDomains,
-        pages: own.slice(0, SOURCE_ROWS_MAX),
+        pages: own.slice(0, limit),
         competitorPrompts: [...this.rivalPrompts]
           .map(([promptId, entry]) => ({
             promptId,
