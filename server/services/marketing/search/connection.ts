@@ -3,6 +3,7 @@ import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
+  aiVisibilityPrompt,
   gscConnection,
   gscDailyMetric,
   gscQueryStat,
@@ -88,6 +89,8 @@ export type DbExecutor = Pick<typeof db, 'select' | 'insert' | 'update' | 'delet
 export async function deleteGscMetrics(siteId: string, executor: DbExecutor = db) {
   await executor.delete(gscDailyMetric).where(eq(gscDailyMetric.siteId, siteId))
   await executor.delete(gscQueryStat).where(eq(gscQueryStat.siteId, siteId))
+  // Prompts taken from a query stay, but no longer say which query it was
+  await executor.update(aiVisibilityPrompt).set({ sourceQuery: null }).where(eq(aiVisibilityPrompt.siteId, siteId))
 }
 
 /**

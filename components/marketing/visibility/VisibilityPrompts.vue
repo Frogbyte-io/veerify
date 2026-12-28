@@ -19,6 +19,18 @@
         variant="outline"
         size="sm"
         class="gap-2"
+        :disabled="isLoading"
+        :aria-expanded="searchOpen"
+        data-testid="visibility-from-search"
+        @click="searchOpen = !searchOpen"
+      >
+        <Icon name="lucide:search" class="h-4 w-4" />
+        From Google searches
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        class="gap-2"
         :disabled="suggesting || isLoading"
         data-testid="visibility-suggest"
         @click="suggest"
@@ -90,8 +102,18 @@
         </div>
       </div>
 
+      <VisibilitySearchSuggestions
+        v-if="searchOpen"
+        :key="projectId"
+        :api="base"
+        :prompts="prompts"
+        :saving="saving"
+        @add="acceptSearch"
+        @close="searchOpen = false"
+      />
+
       <p v-if="prompts.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
-        No prompts yet. Add one above or use Suggest prompts.
+        No prompts yet. Add one above, use Suggest prompts, or take some from your Google searches.
       </p>
 
       <div v-else class="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
@@ -231,6 +253,13 @@
                 localeLabel(prompt.locale)
               }}</span>
             </div>
+            <p
+              v-if="prompt.sourceQuery"
+              class="mt-1 break-words text-xs text-muted-foreground"
+              data-testid="visibility-prompt-search"
+            >
+              {{ searchText(prompt) }}
+            </p>
           </div>
           <div v-if="editingId !== prompt.id" class="flex shrink-0 gap-1">
             <VisibilityTagPicker
@@ -284,6 +313,9 @@ export default {
   data() {
     return {
       prompts: [],
+      /** [{ query, impressions }]: latest Search Console figures of the prompts' queries */
+      searchStats: [],
+      searchOpen: false,
       maxActive: 25,
       isLoading: true,
       error: null,
@@ -344,6 +376,7 @@ export default {
       immediate: true,
       handler() {
         this.suggestions = []
+        this.searchOpen = false
         this.selectedIds = []
         this.listTag = ''
         this.load()
@@ -435,6 +468,7 @@ export default {
         const response = await $fetch(this.base)
         this.prompts = response.data.prompts
         this.maxActive = response.data.maxActive
+        this.searchStats = response.data.searchStats
       } catch (err) {
         this.error = this.errorMessage(err, 'Failed to load prompts')
       } finally {
@@ -442,13 +476,13 @@ export default {
       }
     },
 
-    async create(text, source, tags = []) {
+    async create(text, source, extra = {}) {
       this.saving = true
       this.formError = null
       try {
         const response = await $fetch(this.base, {
           method: 'POST',
-          body: { text, source, tags, active: this.activeCount < this.maxActive },
+          body: { text, source, ...extra, active: this.activeCount < this.maxActive },
         })
         this.prompts.push(response.data.prompt)
         this.$emit('changed')
@@ -466,7 +500,19 @@ export default {
     },
 
     async accept(item) {
-      if (await this.create(item.text, 'suggested', item.tags)) this.dismiss(item.text)
+      if (await this.create(item.text, 'suggested', { tags: item.tags })) this.dismiss(item.text)
+    },
+
+    async acceptSearch(item) {
+      const added = await this.create(item.text, 'gsc', { locale: item.locale, sourceQuery: item.query })
+      if (added) this.searchStats.push({ query: item.query, impressions: item.impressions })
+      else toast.error(this.formError)
+    },
+
+    searchText(prompt) {
+      const stats = this.searchStats.find((item) => item.query === prompt.sourceQuery)
+      const count = stats ? `${new Intl.NumberFormat().format(stats.impressions)} impressions` : 'No recent impressions'
+      return `${count} on Google for “${prompt.sourceQuery}”`
     },
 
     dismiss(text) {

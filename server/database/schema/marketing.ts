@@ -36,7 +36,8 @@ export type SeoAuditTrigger = 'auto' | 'schedule' | 'manual'
 export type SeoAuditMode = 'basic' | 'full'
 export type SeoAuditStatus = 'queued' | 'crawling' | 'analyzing' | 'done' | 'failed' | 'cancelled'
 export type MarketingTermKind = 'brand' | 'competitor' | 'keyword'
-export type AiVisibilityPromptSource = 'user' | 'suggested'
+/** `gsc`: from a Search Console query (#63) */
+export type AiVisibilityPromptSource = 'user' | 'suggested' | 'gsc'
 export type AiVisibilityRunStatus = 'queued' | 'running' | 'done' | 'failed' | 'partial'
 export type AiVisibilityAnswerStatus = 'pending' | 'done' | 'failed'
 export type MentionSource = 'hackernews' | 'reddit' | 'bluesky'
@@ -258,6 +259,8 @@ export const aiVisibilityPrompt = pgTable(
       .default(sql`'{}'::text[]`),
     active: boolean('active').default(true).notNull(),
     source: text('source').$type<AiVisibilityPromptSource>().default('user').notNull(),
+    /** The Search Console query of a `gsc` prompt (#63); cleared with the site's search data. */
+    sourceQuery: text('source_query'),
     createdAt: createdAtColumn(),
   },
   (table) => ({

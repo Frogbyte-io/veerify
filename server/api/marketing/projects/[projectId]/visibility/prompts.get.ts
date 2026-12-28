@@ -4,6 +4,9 @@
  *   get:
  *     tags: [Marketing]
  *     summary: List AI visibility prompts for a product
+ *     description: >
+ *       `searchStats` has the latest 28-day Search Console figures of the queries (`sourceQuery`) that prompts
+ *       come from. A query Google no longer reports is left out.
  *     operationId: listVisibilityPrompts
  *     parameters:
  *       - in: path
@@ -20,6 +23,7 @@ import { db } from '~/server/database/drizzle'
 import { aiVisibilityPrompt } from '~/server/database/schema/marketing'
 import { requireVisibilityRequest } from '~/server/services/marketing/visibility/access'
 import { MAX_ACTIVE_PROMPTS } from '~/server/services/marketing/visibility/prompts'
+import { loadSearchStats } from '~/server/services/marketing/visibility/search-suggestions'
 import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
@@ -31,5 +35,12 @@ export default defineEventHandler(async (event) => {
     .where(eq(aiVisibilityPrompt.siteId, site.id))
     .orderBy(asc(aiVisibilityPrompt.createdAt), asc(aiVisibilityPrompt.id))
 
-  return createSuccessResponse({ prompts, maxActive: MAX_ACTIVE_PROMPTS })
+  return createSuccessResponse({
+    prompts,
+    maxActive: MAX_ACTIVE_PROMPTS,
+    searchStats: await loadSearchStats(
+      site.id,
+      prompts.flatMap((prompt) => prompt.sourceQuery ?? [])
+    ),
+  })
 })
