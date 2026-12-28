@@ -538,6 +538,16 @@ Details and the provider choice: `docs/orders-tracking.md`.
   the answer and names the brand (`framingQuote` in `analysis.ts`). What that call sends besides the answer goes into
   `estimateVisibilityReservation`.
 
+### AI visibility prompts from Search Console (#63)
+
+- "From Google searches" on the prompts: rules in `search-prompts.ts` (pure, English and Norwegian; a new pattern is an
+  entry in `RULES`), loading in `search-suggestions.ts`. The rules need no AI key. Queries naming the brand are left out:
+  a prompt with the brand in it would always count as a mention.
+- An accepted prompt has `source: 'gsc'` and `source_query`; its impressions are read from the latest `gsc_query_stat`.
+  `deleteGscMetrics` clears `source_query` with the other search data.
+- "Improve wording with AI" runs only on a click, sends the suggested search terms and never their figures, and shares
+  `requireSuggestionLimit` with Suggest prompts. Never log queries.
+
 ### Marketing recommendations (#61)
 
 "What to do next" per site: `server/services/marketing/recommendations/`, table `marketing_recommendation`.

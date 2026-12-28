@@ -27,7 +27,11 @@
  *                 description: Free-form tags; a tag in use keeps its spelling
  *                 items: { type: string, maxLength: 40 }
  *               locale: { type: string, description: 'Language of the prompt, e.g. `en` or `pt-BR`' }
- *               source: { type: string, enum: [user, suggested] }
+ *               source: { type: string, enum: [user, suggested, gsc] }
+ *               sourceQuery:
+ *                 type: string
+ *                 maxLength: 500
+ *                 description: The Search Console query a `gsc` prompt comes from
  *     responses:
  *       200: { description: Prompt created }
  *       400: { description: Validation failed }
@@ -55,7 +59,8 @@ const bodySchema = z.object({
   active: z.boolean().optional(),
   tags: promptTagsSchema.optional(),
   locale: promptLocaleSchema.optional(),
-  source: z.enum(['user', 'suggested']).optional(),
+  source: z.enum(['user', 'suggested', 'gsc']).optional(),
+  sourceQuery: z.string().trim().min(1).max(500).optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -91,6 +96,7 @@ export default defineEventHandler(async (event) => {
         tags: await siteTagSpelling(site.id, body.tags ?? [], tx),
         ...(body.locale ? { locale: body.locale } : {}),
         source: body.source ?? 'user',
+        sourceQuery: body.source === 'gsc' ? (body.sourceQuery ?? null) : null,
       })
       .returning()
     return inserted

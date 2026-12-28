@@ -22,30 +22,13 @@
  */
 import { requireVisibilityRequest } from '~/server/services/marketing/visibility/access'
 import { suggestPrompts } from '~/server/services/marketing/visibility/suggest'
-import { dayStamp, requireDbLimit } from '~/server/utils/marketing-db-limit'
-import { requireRateLimit } from '~/server/utils/rate-limit'
+import { requireSuggestionLimit } from '~/server/services/marketing/visibility/suggest-limit'
 import { createSuccessResponse } from '~/server/utils/response'
-
-const SUGGESTIONS_PER_DAY = 40
 
 export default defineEventHandler(async (event) => {
   const { site, project, organizationId } = await requireVisibilityRequest(event)
 
-  // Each call spends the workspace's own provider credit: 10 per hour per site
-  await requireRateLimit(event, {
-    maxRequests: 10,
-    windowSeconds: 3600,
-    identifier: 'visibility-suggest',
-    subject: site.id,
-  })
-
-  // Same cap, but counted in the database so it holds across serverless instances
-  await requireDbLimit(
-    organizationId,
-    `ratelimit:suggest:${site.id}:${dayStamp()}`,
-    SUGGESTIONS_PER_DAY,
-    'Daily limit of prompt suggestions reached for this site. Try again tomorrow'
-  )
+  await requireSuggestionLimit(event, { organizationId, siteId: site.id })
 
   const result = await suggestPrompts({
     organizationId,

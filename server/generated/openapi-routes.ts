@@ -6580,6 +6580,7 @@ export const openapiPaths = {
         "Marketing"
       ],
       "summary": "List AI visibility prompts for a product",
+      "description": "`searchStats` has the latest 28-day Search Console figures of the queries (`sourceQuery`) that prompts come from. A query Google no longer reports is left out.\n",
       "operationId": "listVisibilityPrompts",
       "parameters": [
         {
@@ -6655,8 +6656,14 @@ export const openapiPaths = {
                   "type": "string",
                   "enum": [
                     "user",
-                    "suggested"
+                    "suggested",
+                    "gsc"
                   ]
+                },
+                "sourceQuery": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "description": "The Search Console query a `gsc` prompt comes from"
                 }
               }
             }
@@ -6921,6 +6928,74 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or marketing site not found"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/prompts/search-suggestions": {
+    "get": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "AI visibility prompts from Search Console queries (not saved)",
+      "description": "Questions made from the site's own Search Console queries of the latest 28 days, most impressions first: \"best\", \"vs\", \"alternatives to\", how-to and other questions, in English and Norwegian. Queries with the brand name, with fewer than 10 impressions, or already tracked are left out. No AI is used. Each has `text`, `query`, `kind`, `locale`, `impressions`, `clicks` and `position`; save one with `source: gsc` and `sourceQuery`. `status` is `unavailable` (this server has no Search Console), `not_connected`, `no_data` or `ready`.\n",
+      "operationId": "listSearchPromptSuggestions",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Up to 20 suggestions, empty when Search Console is not connected"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "404": {
+          "description": "No marketing site is set up"
+        }
+      }
+    }
+  },
+  "/api/marketing/projects/{projectId}/visibility/prompts/search-suggestions/reword": {
+    "post": {
+      "tags": [
+        "Marketing"
+      ],
+      "summary": "Improve the wording of the Search Console suggestions with AI (not saved)",
+      "description": "The same suggestions as the list, worded by the workspace's own LLM key. Sends the suggested search terms to that provider, never their impressions, clicks or positions. Shares its limit with the prompt suggestions.\n",
+      "operationId": "rewordSearchPromptSuggestions",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Suggestions; one the provider could not improve keeps its own wording"
+        },
+        "403": {
+          "description": "Marketing is not enabled or no project access"
+        },
+        "409": {
+          "description": "No usable LLM key or monthly budget reached or provider out of credit"
+        },
+        "429": {
+          "description": "Rate limit (10 per hour and 40 per day per site) or provider rate limit"
+        },
+        "502": {
+          "description": "Provider error"
         }
       }
     }

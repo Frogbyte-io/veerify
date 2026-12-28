@@ -1,0 +1,1 @@
+ALTER TABLE "ai_visibility_prompt" ADD COLUMN "source_query" text;
