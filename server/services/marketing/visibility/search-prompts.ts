@@ -36,13 +36,14 @@ interface Rule {
 /** Whether "best …" is about several things: the last word before "for", "to", "with" … ends in a plural s. */
 function isPlural(phrase: string): boolean {
   const head = phrase.split(/\s(?:for|to|in|of|with|without|that|on|and)\s/)[0]!.trim()
-  return /^\d/.test(head) || /[^siu]s$/.test(head)
+  return /^\d/.test(head) || (/[^siu]s$/.test(head) && !head.endsWith('saas'))
 }
 
 const best = (word: string, rest: string) => `What ${isPlural(rest) ? 'are' : 'is'} the ${word} ${rest}?`
 
 const versus = (question: (names: string[]) => string) => (match: RegExpExecArray) => {
   const names = match[0]
+    .replace(/ (?:pricing|prices?|reviews?|features)$/, '')
     .split(/\s(?:vs\.?|versus)\s/)
     .map((name) => name.trim())
     .filter(Boolean)

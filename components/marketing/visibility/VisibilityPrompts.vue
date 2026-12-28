@@ -15,32 +15,6 @@
         <Icon name="lucide:file-up" class="h-4 w-4" />
         Import
       </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        class="gap-2"
-        :disabled="isLoading"
-        :aria-expanded="searchOpen"
-        data-testid="visibility-from-search"
-        @click="searchOpen = !searchOpen"
-      >
-        <Icon name="lucide:search" class="h-4 w-4" />
-        From Google searches
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        class="gap-2"
-        :disabled="suggesting || isLoading"
-        data-testid="visibility-suggest"
-        @click="suggest"
-      >
-        <Icon
-          :name="suggesting ? 'lucide:loader-circle' : 'lucide:sparkles'"
-          :class="['h-4 w-4', suggesting && 'animate-spin']"
-        />
-        Suggest prompts
-      </Button>
     </template>
 
     <div v-if="isLoading" class="space-y-2 p-4">
@@ -69,6 +43,34 @@
           >
         </form>
         <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+
+        <div class="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-2"
+            :aria-expanded="searchOpen"
+            data-testid="visibility-from-search"
+            @click="searchOpen = !searchOpen"
+          >
+            <Icon name="lucide:search" class="h-4 w-4" />
+            From Google searches
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-2"
+            :disabled="suggesting"
+            data-testid="visibility-suggest"
+            @click="suggest"
+          >
+            <Icon
+              :name="suggesting ? 'lucide:loader-circle' : 'lucide:sparkles'"
+              :class="['h-4 w-4', suggesting && 'animate-spin']"
+            />
+            Suggest prompts
+          </Button>
+        </div>
 
         <div v-if="suggestError" class="flex items-center gap-2 text-sm text-destructive">
           <span>{{ suggestError }}</span>

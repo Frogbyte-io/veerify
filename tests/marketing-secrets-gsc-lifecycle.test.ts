@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   revokeHang: false,
   logged: [] as unknown[],
   txDeletes: [] as unknown[],
+  txUpdates: [] as unknown[][],
   conn: null as Record<string, unknown> | null,
   selectFails: false,
 }))
@@ -37,7 +38,13 @@ vi.mock('~/server/database/drizzle', () => {
       state.deleted.push(table)
     },
   })
-  const tx = { select, delete: (table: unknown) => ({ where: async () => void state.txDeletes.push(table) }) }
+  const tx = {
+    select,
+    delete: (table: unknown) => ({ where: async () => void state.txDeletes.push(table) }),
+    update: (table: unknown) => ({
+      set: (values: unknown) => ({ where: async () => void state.txUpdates.push([table, values]) }),
+    }),
+  }
   return { db: { select, delete: del, transaction: async (fn: (t: unknown) => unknown) => fn(tx) } }
 })
 
@@ -72,6 +79,7 @@ beforeEach(() => {
   state.revokeHang = false
   state.logged = []
   state.txDeletes = []
+  state.txUpdates = []
   state.conn = null
   state.selectFails = false
   withKey(NEW_KEY, OLD_KEY)
@@ -259,6 +267,8 @@ describe('resetOriginScopedData', () => {
     expect(state.txDeletes).toEqual(
       expect.arrayContaining([schema.gscDailyMetric, schema.gscQueryStat, schema.gscConnection])
     )
+    // Prompts stay, without the query they came from
+    expect(state.txUpdates).toEqual([[schema.aiVisibilityPrompt, { sourceQuery: null }]])
     expect(state.deleted).toContain(schema.seoAudit)
     // Only the own-host watch is deleted
     expect(state.deleted).toContain(schema.competitorWatch)
