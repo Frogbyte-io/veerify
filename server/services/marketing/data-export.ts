@@ -173,6 +173,8 @@ export async function exportProductMarketingData(projectId: string, productSlug:
         brandRank: aiVisibilityAnswer.brandRank,
         competitorsMentioned: aiVisibilityAnswer.competitorsMentioned,
         brandSentiment: aiVisibilityAnswer.brandSentiment,
+        sentimentScore: aiVisibilityAnswer.sentimentScore,
+        framingQuote: aiVisibilityAnswer.framingQuote,
         createdAt: aiVisibilityAnswer.createdAt,
       })
       .from(aiVisibilityAnswer)

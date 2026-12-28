@@ -80,14 +80,54 @@ export const EXTRACTION_SCHEMA: Record<string, unknown> = {
       enum: ['positive', 'neutral', 'negative', null],
       description: 'Sentiment towards the brand when mentioned, or null if not mentioned',
     },
+    sentimentScore: {
+      type: ['integer', 'null'],
+      description: 'How favourably the answer speaks of the brand, 0 to 100, or null if not mentioned',
+    },
+    framingQuote: {
+      type: ['string', 'null'],
+      description: 'The one sentence of the answer that says the most about the brand, copied word for word',
+    },
+    competitorSentiment: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'The competitor, spelled as in the list' },
+          score: { type: 'integer', description: 'How favourably the answer speaks of it, 0 to 100' },
+        },
+        required: ['name', 'score'],
+        additionalProperties: false,
+      },
+      description: 'One entry per listed competitor the answer mentions',
+    },
   },
-  required: ['recommended', 'brandSentiment'],
+  required: ['recommended', 'brandSentiment', 'sentimentScore', 'framingQuote', 'competitorSentiment'],
   additionalProperties: false,
 }
+
+/** Competitors scored per answer, so the reply stays well inside the smallest output limit. */
+export const MAX_SCORED_COMPETITORS = 20
+const MAX_QUOTE_LENGTH = 300
+
+const scoreSchema = z.number().min(0).max(100).transform(Math.round)
 
 const extractionSchema = z.object({
   recommended: z.array(z.string().trim().min(1).max(100)).max(30),
   brandSentiment: z.enum(['positive', 'neutral', 'negative']).nullable(),
+  // A bad score or quote is dropped on its own: the ranking is still worth having
+  sentimentScore: scoreSchema.nullable().optional().catch(null),
+  framingQuote: z.string().nullable().optional().catch(null),
+  competitorSentiment: z
+    .array(
+      z
+        .object({ name: z.string().trim().min(1), score: scoreSchema })
+        .nullable()
+        .catch(null)
+    )
+    .transform((entries) => entries.filter((entry) => entry !== null))
+    .optional()
+    .catch([]),
 })
 
 /** Validates untrusted model output; anything malformed is treated as no extraction. */
@@ -95,6 +135,8 @@ export function parseExtraction(raw: unknown): AnswerExtraction | null {
   const parsed = extractionSchema.safeParse(raw)
   return parsed.success ? parsed.data : null
 }
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 const MIN_RECOMMENDED_LENGTH = 2
 const MIN_ALIAS_LENGTH = 3
@@ -117,11 +159,45 @@ function recommendedMatchesTerm(recommended: string, term: MarketingTermInput): 
   })
 }
 
+/** Markdown marks, list bullets and spacing do not count when a quote is compared with its answer. */
+function plainText(text: string): string {
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`]+/g, '')
+    .replace(/^\s*(?:[-+•>#|]+|\d+[.)])\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function shorten(text: string): string {
+  return text.length > MAX_QUOTE_LENGTH ? `${text.slice(0, MAX_QUOTE_LENGTH - 1).trimEnd()}…` : text
+}
+
+/**
+ * The sentence shown as how the answer framed the brand. The model's pick counts only when it is really in the answer
+ * and names the brand; otherwise it is the first sentence that does.
+ */
+export function framingQuote(
+  text: string,
+  brandTerms: MarketingTermInput[],
+  picked: string | null | undefined
+): string | null {
+  const namesBrand = (sentence: string) => findTermMentions(sentence, brandTerms).length > 0
+  const quote = plainText(picked ?? '').replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+  if (quote && plainText(text).toLowerCase().includes(quote.toLowerCase()) && namesBrand(quote)) return shorten(quote)
+  const sentence = text
+    .split(/\n+/)
+    .flatMap((line) => plainText(line).split(/(?<=[.!?])\s+/))
+    .find(namesBrand)
+  return sentence ? shorten(sentence) : null
+}
+
 /**
  * Build system prompt instructions for the LLM extraction step.
- * Instructs the model to list recommended products and give brand sentiment.
+ * Instructs the model to list recommended products and score how the brand and its competitors are described.
  */
-export function buildExtractionSystemPrompt(brandLabel: string): string {
+export function buildExtractionSystemPrompt(brandLabel: string, competitors: string[] = []): string {
+  const scored = competitors.slice(0, MAX_SCORED_COMPETITORS)
   return `You are analyzing an LLM answer to extract structured data.
 
 List the products or tools the answer recommends in the order they are presented. Use normalized product names only (e.g., "Slack", "Notion", "GitHub").
@@ -132,7 +208,17 @@ Assess the sentiment of the answer towards the brand "${brandLabel}":
 - "negative" if the answer criticizes or discourages ${brandLabel}
 - null if ${brandLabel} is not mentioned at all
 
-Return a JSON object with "recommended" (array of strings) and "brandSentiment" (string or null).`
+Give the same as "sentimentScore" from 0 to 100: 0 to 39 is negative, 40 to 60 neutral, 61 to 100 positive, and 50 is a plain mention without judgement. Use null if ${brandLabel} is not mentioned.
+
+As "framingQuote", copy the one sentence of the answer that says the most about ${brandLabel}, word for word and at most ${MAX_QUOTE_LENGTH} characters. Use null if ${brandLabel} is not mentioned.
+
+${
+  scored.length
+    ? `As "competitorSentiment", score each of these competitors the answer mentions in the same way, and leave out the others: ${scored.map((name) => `"${name}"`).join(', ')}.`
+    : 'Return an empty array as "competitorSentiment".'
+}
+
+Return a JSON object with "recommended" (array of strings), "brandSentiment" (string or null), "sentimentScore" (integer or null), "framingQuote" (string or null) and "competitorSentiment" (array of { "name", "score" }).`
 }
 
 /**
@@ -181,7 +267,7 @@ export function buildAnalysis(
   }
 
   // Determine competitor ranks
-  const competitorsMentioned: { termId: string; label: string; rank: number | null }[] = []
+  const competitorsMentioned: AnswerAnalysis['competitorsMentioned'] = []
 
   for (const compTerm of competitorTerms) {
     if (!mentionMap.has(compTerm.id)) continue
@@ -211,6 +297,8 @@ export function buildAnalysis(
       termId: compTerm.id,
       label: compTerm.label,
       rank: compRank,
+      sentimentScore:
+        extraction?.competitorSentiment?.find((entry) => sameName(entry.name, compTerm.label))?.score ?? null,
     })
   }
 
@@ -220,5 +308,7 @@ export function buildAnalysis(
     competitorsMentioned,
     citationDomains: citationDomains(citations),
     brandSentiment: extraction?.brandSentiment ?? null,
+    sentimentScore: brandMentioned ? (extraction?.sentimentScore ?? null) : null,
+    framingQuote: brandMentioned ? framingQuote(text, brandTerms, extraction?.framingQuote) : null,
   }
 }

@@ -69,7 +69,8 @@ export function estimateVisibilityReservation(
   answerModel: string,
   extractModel: string,
   promptText: string,
-  extractionSystemText: string
+  /** The extraction's instructions and schema: everything it sends besides the answer */
+  extractionRequestText: string
 ): number {
   const limits = LLM_CALL_LIMITS[provider]
   const answer = estimateMaxCostUsdMicros(provider, answerModel, {
@@ -79,7 +80,7 @@ export function estimateVisibilityReservation(
   })
   // The extraction input is the answer text, which is at most the answer output cap
   const extract = estimateMaxCostUsdMicros(provider, extractModel, {
-    maxInputTokens: estimateInputTokens(extractionSystemText) + limits.answerMaxOutputTokens,
+    maxInputTokens: estimateInputTokens(extractionRequestText) + limits.answerMaxOutputTokens,
     maxOutputTokens: limits.extractMaxOutputTokens,
   })
   return answer + extract

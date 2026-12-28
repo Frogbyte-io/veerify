@@ -512,14 +512,23 @@ async function processAnswer(
   const llm = deps.getProvider(provider)
   const answerModel = LLM_MODELS[provider].answer
   const extractModel = LLM_MODELS[provider].extract
-  const extractionSystem = buildExtractionSystemPrompt(context.brandLabel)
+  const extractionSystem = buildExtractionSystemPrompt(
+    context.brandLabel,
+    context.terms.filter((term) => term.kind === 'competitor').map((term) => term.label)
+  )
 
   // Reserve an upper bound for the answer and the extraction together, so concurrent answers cannot
   // all pass the monthly cap check. Settled with the actual cost, released if nothing was spent.
   const reservation = await deps.reserveCallBudget(
     organizationId,
     provider,
-    estimateVisibilityReservation(provider, answerModel, extractModel, context.promptText, extractionSystem),
+    estimateVisibilityReservation(
+      provider,
+      answerModel,
+      extractModel,
+      context.promptText,
+      extractionSystem + JSON.stringify(EXTRACTION_SCHEMA)
+    ),
     key.monthlyBudgetCents
   )
   if (!reservation.ok) {
@@ -893,6 +902,8 @@ export function createDefaultDeps(): RunnerDeps {
           competitorsMentioned: data.analysis.competitorsMentioned,
           citationDomains: data.analysis.citationDomains,
           brandSentiment: data.analysis.brandSentiment,
+          sentimentScore: data.analysis.sentimentScore,
+          framingQuote: data.analysis.framingQuote,
           inputTokens: data.inputTokens,
           outputTokens: data.outputTokens,
           error: null,

@@ -23,13 +23,21 @@ export interface AnswerExtraction {
   recommended: string[]
   /** Sentiment towards the brand, when the brand is mentioned */
   brandSentiment: 'positive' | 'neutral' | 'negative' | null
+  /** 0 to 100 (50 is neutral), when the brand is mentioned */
+  sentimentScore?: number | null
+  /** The sentence that says the most about the brand, copied from the answer */
+  framingQuote?: string | null
+  /** The same score for tracked competitors the answer mentions */
+  competitorSentiment?: { name: string; score: number }[]
 }
 
 export interface AnswerAnalysis {
   brandMentioned: boolean
   /** 1-based position of the brand among recommended products; null if absent */
   brandRank: number | null
-  competitorsMentioned: { termId: string; label: string; rank: number | null }[]
+  competitorsMentioned: { termId: string; label: string; rank: number | null; sentimentScore: number | null }[]
   citationDomains: string[]
   brandSentiment: AnswerExtraction['brandSentiment']
+  sentimentScore: number | null
+  framingQuote: string | null
 }

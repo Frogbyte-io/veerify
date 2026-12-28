@@ -23,7 +23,7 @@ export const MAX_RANGE_RUNS = 60
 type RunRow = typeof aiVisibilityRun.$inferSelect
 
 /** The finished runs the filters are about, newest first: the latest one, or those in the time range. */
-async function selectRuns(siteId: string, filters: VisibilityFilterInput) {
+export async function selectRuns(siteId: string, filters: VisibilityFilterInput, limit?: number) {
   const conditions = finishedRuns(siteId)
   if (filters.from) conditions.push(gte(aiVisibilityRun.createdAt, filters.from))
   if (filters.to) conditions.push(lte(aiVisibilityRun.createdAt, filters.to))
@@ -33,7 +33,7 @@ async function selectRuns(siteId: string, filters: VisibilityFilterInput) {
     .from(aiVisibilityRun)
     .where(and(...conditions))
     .orderBy(desc(aiVisibilityRun.createdAt), desc(aiVisibilityRun.id))
-    .limit(ranged ? MAX_RANGE_RUNS + 1 : 1)
+    .limit(limit ?? (ranged ? MAX_RANGE_RUNS + 1 : 1))
   return { runs: rows.slice(0, MAX_RANGE_RUNS), truncated: rows.length > MAX_RANGE_RUNS, ranged }
 }
 
@@ -41,7 +41,7 @@ function finishedRuns(siteId: string): SQL[] {
   return [eq(aiVisibilityRun.siteId, siteId), inArray(aiVisibilityRun.status, [...FINISHED])]
 }
 
-function sitePrompts(siteId: string) {
+export function sitePrompts(siteId: string) {
   return db
     .select({
       id: aiVisibilityPrompt.id,
@@ -55,7 +55,7 @@ function sitePrompts(siteId: string) {
 }
 
 /** Tag and language belong to the prompt (at most 100 per site), so they narrow the answers by prompt id. */
-function answerConditions(filters: VisibilityFilterInput, prompts: { id: string }[]): SQL[] {
+export function answerConditions(filters: VisibilityFilterInput, prompts: { id: string }[]): SQL[] {
   const conditions: SQL[] = [eq(aiVisibilityAnswer.status, 'done')]
   if (filters.tag || filters.locale) {
     conditions.push(
