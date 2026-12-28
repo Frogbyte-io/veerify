@@ -41,12 +41,19 @@
                 {{ answer.brandMentioned ? 'Brand mentioned' : 'Brand not mentioned' }}
               </Badge>
               <span v-if="answer.brandRank" class="text-muted-foreground">Rank #{{ answer.brandRank }}</span>
-              <span v-if="answer.brandSentiment" class="text-muted-foreground"
-                >Sentiment: {{ answer.brandSentiment }}</span
+              <span v-if="sentiment(answer)" class="text-muted-foreground" data-testid="visibility-answer-sentiment"
+                >Sentiment: {{ sentiment(answer) }}</span
               >
             </template>
           </header>
 
+          <blockquote
+            v-if="answer.framingQuote"
+            class="mb-2 border-l-2 pl-3 text-sm text-muted-foreground"
+            data-testid="visibility-answer-quote"
+          >
+            “{{ answer.framingQuote }}”
+          </blockquote>
           <p v-if="answer.status === 'failed'" class="text-sm text-destructive">{{ answer.error }}</p>
           <!-- Plain text only: provider output is untrusted, never rendered as HTML -->
           <p v-else-if="answer.answer" class="whitespace-pre-wrap break-words text-sm">{{ answer.answer }}</p>
@@ -118,6 +125,13 @@ export default {
   methods: {
     providerLabel(id) {
       return engineLabel(id)
+    },
+
+    /** A score, or the label of answers from before scores. */
+    sentiment(answer) {
+      const score = answer.sentimentScore ?? null
+      if (score === null) return answer.brandSentiment
+      return `${score} of 100`
     },
 
     formatDate(value) {

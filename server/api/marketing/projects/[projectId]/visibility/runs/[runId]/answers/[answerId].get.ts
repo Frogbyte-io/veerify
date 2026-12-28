@@ -49,6 +49,8 @@ export default defineEventHandler(async (event) => {
       competitorsMentioned: aiVisibilityAnswer.competitorsMentioned,
       citationDomains: aiVisibilityAnswer.citationDomains,
       brandSentiment: aiVisibilityAnswer.brandSentiment,
+      sentimentScore: aiVisibilityAnswer.sentimentScore,
+      framingQuote: aiVisibilityAnswer.framingQuote,
       error: aiVisibilityAnswer.error,
     })
     .from(aiVisibilityAnswer)

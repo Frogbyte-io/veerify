@@ -312,7 +312,7 @@ export const aiVisibilityAnswer = pgTable(
     brandMentioned: boolean('brand_mentioned'),
     brandRank: integer('brand_rank'),
     competitorsMentioned: jsonb('competitors_mentioned')
-      .$type<Array<{ termId?: string; label: string; rank?: number | null }>>()
+      .$type<Array<{ termId?: string; label: string; rank?: number | null; sentimentScore?: number | null }>>()
       .notNull()
       .default(sql`'[]'::jsonb`),
     citationDomains: text('citation_domains')
@@ -320,6 +320,10 @@ export const aiVisibilityAnswer = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     brandSentiment: text('brand_sentiment'),
+    /** 0 to 100, how favourably the answer speaks of the brand (#62); null when not measured, also on older answers */
+    sentimentScore: integer('sentiment_score'),
+    /** The sentence of the answer that says the most about the brand (#62) */
+    framingQuote: text('framing_quote'),
     inputTokens: integer('input_tokens').default(0).notNull(),
     outputTokens: integer('output_tokens').default(0).notNull(),
     error: text('error'),

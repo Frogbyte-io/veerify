@@ -530,6 +530,13 @@ Details and the provider choice: `docs/orders-tracking.md`.
   because Gemini hides every link behind a Google redirect. Site types are the static lists in `source-types.ts` (raise
   `SOURCE_TYPES_VERSION` with them). `?item=` on the launch kit and `?source=` on Mentions are its deep links.
 - Never send tags to a provider: suggested tags are matched to existing ones on our side.
+- Trends and the competitor benchmark (#62, `trends.ts`, sums in `trend-math.ts`, `GET …/visibility/trends` and
+  `…/benchmark`) group the stored answers per run in SQL; there is no rollup table (measured with 5,000 sites). A figure
+  nobody measured is null and shown as a gap, never 0: answers from before `sentiment_score`, weeks without a run, and
+  runs from before a competitor was added.
+- `sentiment_score` (0 to 100) and `framing_quote` come from the extraction call. The quote is stored only when it is in
+  the answer and names the brand (`framingQuote` in `analysis.ts`). What that call sends besides the answer goes into
+  `estimateVisibilityReservation`.
 
 ### Marketing recommendations (#61)
 

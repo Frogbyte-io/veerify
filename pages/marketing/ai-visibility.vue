@@ -142,6 +142,11 @@
           />
         </SettingsSection>
 
+        <template v-if="summary && summary.run && summary.summary.prompts.length">
+          <VisibilityBenchmark :project-id="project.id" :query="apiQuery" :version="summaryVersion" />
+          <VisibilityTrends :project-id="project.id" :query="apiQuery" :version="summaryVersion" />
+        </template>
+
         <VisibilitySources
           v-if="summary && summary.run && summary.summary.prompts.length"
           :project-id="project.id"
